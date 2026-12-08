@@ -1,0 +1,19 @@
+{
+ "name": "fir_systolic",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3,
+ "atoms": 13040,
+ "luts": 5620,
+ "ffs": 5582,
+ "adders": 1723,
+ "mults": 32,
+ "ram_slices": 0,
+ "ios": 83,
+ "atoms_no_io": 12957,
+ "nets": 14496,
+ "avg_fanout": 2.6,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {}
+}

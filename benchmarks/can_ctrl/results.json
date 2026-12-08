@@ -1,0 +1,22 @@
+{
+ "name": "can_ctrl",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3,
+ "atoms": 2794,
+ "luts": 1480,
+ "ffs": 828,
+ "adders": 307,
+ "mults": 0,
+ "ram_slices": 99,
+ "ios": 80,
+ "atoms_no_io": 2714,
+ "nets": 2812,
+ "avg_fanout": 3.1,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 3,
+  "$not": 3
+ }
+}

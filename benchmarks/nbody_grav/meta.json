@@ -1,0 +1,4 @@
+{"index": 42, "name": "nbody_grav", "domain": "Astrophysics", "language": "Verilog",
+ "description": "GRAPE-style direct-summation N-body gravity accelerator: 1800 force pipelines (one i-particle each) fed by a broadcast j-particle stream from on-chip j-memory; exact 33-bit position differences, LZC float conversion, 3 squarers + aligned 4-term r^2+eps^2 sum, (r^2)^-3/2 by 1024-entry piecewise-linear BRAM table with interpolation multiply, m*r^-3*dx multipliers, barrel-shift to 64-bit fixed-point accumulators",
+ "verified": true,
+ "notes": "TB (8 pipelines, 60 j-particles incl. a cluster and coincident i/j pairs, 2 softening values): every force component vs a double-precision direct sum, tolerance 2e-5 of sum|terms| (worst seen 4.7e-6). gen_rom.py writes rinv3_rom.vh"}

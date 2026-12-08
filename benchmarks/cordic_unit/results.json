@@ -1,0 +1,21 @@
+{
+ "name": "cordic_unit",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 0,
+ "atoms": 3969,
+ "luts": 1273,
+ "ffs": 104,
+ "adders": 2486,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 106,
+ "atoms_no_io": 3863,
+ "nets": 3945,
+ "avg_fanout": 2.0,
+ "logic_depth": 28,
+ "comb_loops": false,
+ "other_cells": {
+  "$not": 2
+ }
+}

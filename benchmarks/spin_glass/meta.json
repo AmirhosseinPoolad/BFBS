@@ -1,0 +1,4 @@
+{"index": 49, "name": "spin_glass", "domain": "Statistical physics", "language": "Verilog",
+ "description": "Janus-style Monte Carlo engine for the 3D Edwards-Anderson +-J spin glass: 14^3 periodic lattice, 2 replicas sharing quenched couplings, checkerboard Metropolis updating all sites of one parity in every replica each clock, per-site-pair xorshift32 RNGs and exp(-beta dE) threshold compares, host load/readout of spins",
+ "verified": true,
+ "notes": "TB (L = 4, 2 replicas, 3 temperatures, 2 runs): every spin of every replica matches a bit-exact behavioral model (same RNGs and seeding)"}

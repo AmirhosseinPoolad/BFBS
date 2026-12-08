@@ -1,0 +1,3 @@
+{"index": 24, "name": "das_beamformer", "domain": "Array signal processing", "language": "SystemVerilog",
+ "description": "True-time-delay delay-and-sum beamformer for a 16-element sonar/ultrasound line array: 12-bit samples every clock into free-running per-channel delay lines (up to 209 taps), 32 fixed beams over -60..+60 deg (geometry table from gen_steer.py), 16-bit beam sums, per-beam |sum| frame energy and strongest-beam DOA scan, beam/energy readout",
+ "verified": true, "notes": "TB: broadband source from changing directions (incl. off-grid) with channel noise; every cycle a rotating beam output vs delay-and-sum model, all 32 frame energies exact, scan argmax exact and equal to the true source beam for single-direction frames"}

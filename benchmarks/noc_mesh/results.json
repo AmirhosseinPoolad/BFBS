@@ -1,0 +1,22 @@
+{
+ "name": "noc_mesh",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 550,
+ "atoms": 49419,
+ "luts": 24959,
+ "ffs": 9756,
+ "adders": 14606,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 98,
+ "atoms_no_io": 49321,
+ "nets": 38995,
+ "avg_fanout": 3.1,
+ "logic_depth": 41,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 64,
+  "$not": 64
+ }
+}

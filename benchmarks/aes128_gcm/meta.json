@@ -1,0 +1,3 @@
+{"index": 4, "name": "aes128_gcm", "domain": "Cryptography", "language": "Verilog",
+ "description": "AES-128-GCM authenticated encryption: fully pipelined AES (S-boxes in dual-port BRAM ROMs, 1 block/cycle) + single-cycle GF(2^128) GHASH, AAD support, tag generation",
+ "verified": true, "notes": "aes128_gcm.v is generated from aes128_gcm.v.in by gen.py (S-box table); TB vectors: NIST SP800-38D TC2/TC3 + 4 random cases with AAD from python 'cryptography'"}

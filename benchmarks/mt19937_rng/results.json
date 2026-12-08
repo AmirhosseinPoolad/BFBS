@@ -1,0 +1,19 @@
+{
+ "name": "mt19937_rng",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 85,
+ "atoms": 40214,
+ "luts": 20088,
+ "ffs": 20013,
+ "adders": 42,
+ "mults": 1,
+ "ram_slices": 0,
+ "ios": 70,
+ "atoms_no_io": 40144,
+ "nets": 40211,
+ "avg_fanout": 2.5,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {}
+}

@@ -1,0 +1,4 @@
+{"index": 15, "name": "noc_mesh", "domain": "On-chip interconnect", "language": "SystemVerilog",
+ "description": "4x4 2D-mesh network-on-chip: 16 five-port wormhole routers with XY routing, 4-flit input FIFOs, per-output round-robin allocation held per packet, 34-bit flits, valid/ready links, narrow host injection/ejection port",
+ "verified": true,
+ "notes": "TB: 3000 packets (1-6 flits, random src/dst, self-sends, hot-spot phase), random injection and backpressured polling ejection; checks wormhole contiguity, payloads, per-pair order, full delivery"}

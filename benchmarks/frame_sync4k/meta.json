@@ -1,0 +1,3 @@
+{"index": 37, "name": "frame_sync4k", "domain": "Video processing", "language": "Verilog",
+ "description": "Triple-buffered 4K UHD (3840x2160) frame synchronizer / frame-rate converter, 30-bit RGB: three inferred frame-buffer RAMs, tear-free newest-complete-frame selection at each output frame start, triple-buffer role rotation, short-frame discard, black before first frame, dropped/repeated frame counters",
+ "verified": true, "notes": "TB: full-size frames, 67M cycles; phase A input faster than output (drops, initial black frame), phase B aborted frame then output faster (repeats); every one of 58M output pixels vs a policy-level model (pixels encode frame id + position), counters checked"}

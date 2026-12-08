@@ -1,0 +1,3 @@
+{"index": 35, "name": "census_stereo", "domain": "Computer vision", "language": "SystemVerilog",
+ "description": "Census-transform stereo matcher: rectified left/right 8-bit streams (128-px lines), 5x5 census on both via free-running register line buffers, 32-entry right-signature history, 32 Hamming costs, first-minimum winner-take-all linear scan, disparity + cost output",
+ "verified": true, "notes": "TB: synthetic stereo pairs (textured background at d=4, box at d=19, right-image noise), 2 frames; every output disparity/cost vs a census+Hamming+WTA model; >2/3 of pixels recover the true disparity (rest occlusion borders)"}

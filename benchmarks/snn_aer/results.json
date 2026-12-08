@@ -1,0 +1,21 @@
+{
+ "name": "snn_aer",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 8190,
+ "atoms": 9494800,
+ "luts": 4518734,
+ "ffs": 3018773,
+ "adders": 1931915,
+ "mults": 0,
+ "ram_slices": 25300,
+ "ios": 78,
+ "atoms_no_io": 9494722,
+ "nets": 9165147,
+ "avg_fanout": 3.6,
+ "logic_depth": 13,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 23830
+ }
+}

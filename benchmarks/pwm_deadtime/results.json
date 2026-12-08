@@ -1,0 +1,19 @@
+{
+ "name": "pwm_deadtime",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 0,
+ "atoms": 1276,
+ "luts": 382,
+ "ffs": 288,
+ "adders": 568,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 38,
+ "atoms_no_io": 1238,
+ "nets": 1099,
+ "avg_fanout": 2.9,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {}
+}

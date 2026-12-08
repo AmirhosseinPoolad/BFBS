@@ -1,0 +1,3 @@
+{"index": 25, "name": "aabb_collide", "domain": "Robotics", "language": "SystemVerilog",
+ "description": "Broad-phase collision detection: all-pairs 3D axis-aligned bounding-box overlap of 64 moving boxes vs 64 obstacle boxes (16-bit signed coordinates), 4096 tests x 6 comparators evaluated every clock into a registered overlap matrix, per-box hit flags, global hit, row readout, box load port",
+ "verified": true, "notes": "TB: hand cases (touching faces, nested, single-axis separation, extreme coordinates, empty slots) + random boxes incl. flat ones, 20 rounds of random moves; every overlap row, a_hit and any_hit vs a reference AABB test"}

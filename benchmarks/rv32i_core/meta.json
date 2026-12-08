@@ -1,0 +1,3 @@
+{"index": 2, "name": "rv32i_core", "domain": "Processor", "language": "SystemVerilog",
+ "description": "RV32I microcontroller: multi-cycle core (3-4 CPI), 64 KB dual-port unified BRAM memory (fetch + data/loader ports, byte lanes), 2-copy BRAM register file, MMIO output/halt/cycle counter",
+ "verified": true, "notes": "TB runs a C program (sw/prog.c: crc32, sort, sieve, shift-add mul, division, recursion) compiled with clang rv32i; sw/elf2hex.py is a minimal linker; outputs checked against the host-compiled program (sw/expected.txt)"}

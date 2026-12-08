@@ -1,0 +1,19 @@
+{
+ "name": "crc32_eth64",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1,
+ "atoms": 976,
+ "luts": 608,
+ "ffs": 130,
+ "adders": 64,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 174,
+ "atoms_no_io": 802,
+ "nets": 878,
+ "avg_fanout": 3.6,
+ "logic_depth": 15,
+ "comb_loops": false,
+ "other_cells": {}
+}

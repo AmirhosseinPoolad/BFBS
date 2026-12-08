@@ -1,0 +1,19 @@
+{
+ "name": "systolic_mm",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 91,
+ "atoms": 147751,
+ "luts": 56644,
+ "ffs": 56642,
+ "adders": 32806,
+ "mults": 1024,
+ "ram_slices": 512,
+ "ios": 123,
+ "atoms_no_io": 147628,
+ "nets": 163068,
+ "avg_fanout": 2.2,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {}
+}

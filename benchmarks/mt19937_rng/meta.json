@@ -1,0 +1,3 @@
+{"index": 23, "name": "mt19937_rng", "domain": "Random number generation", "language": "SystemVerilog",
+ "description": "MT19937 Mersenne Twister in shift-register form: 624 x 32-bit state as a word-wide shift chain, one recurrence step + tempering per clock (no memory ports), init_genrand seeding with a 32-bit multiplier over 624 clocks",
+ "verified": true, "notes": "TB: array-based mt19937ar.c reference for 3 seeds x 20000 outputs with random enable gaps; seed 5489 gives the published std::mt19937 values (#1 = 3499211612, #10000 = 4123659995)"}

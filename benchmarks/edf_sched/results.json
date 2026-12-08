@@ -1,0 +1,19 @@
+{
+ "name": "edf_sched",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3,
+ "atoms": 5188,
+ "luts": 2470,
+ "ffs": 1511,
+ "adders": 1068,
+ "mults": 0,
+ "ram_slices": 16,
+ "ios": 123,
+ "atoms_no_io": 5065,
+ "nets": 4798,
+ "avg_fanout": 3.2,
+ "logic_depth": 32,
+ "comb_loops": false,
+ "other_cells": {}
+}

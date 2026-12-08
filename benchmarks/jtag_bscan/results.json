@@ -1,0 +1,19 @@
+{
+ "name": "jtag_bscan",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 0,
+ "atoms": 840,
+ "luts": 323,
+ "ffs": 253,
+ "adders": 0,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 264,
+ "atoms_no_io": 576,
+ "nets": 709,
+ "avg_fanout": 3.2,
+ "logic_depth": 2,
+ "comb_loops": false,
+ "other_cells": {}
+}

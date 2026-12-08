@@ -1,0 +1,3 @@
+{"index": 22, "name": "fp32_fma", "domain": "Floating point", "language": "SystemVerilog",
+ "description": "IEEE 754-2008 binary32 fused multiply-add (single rounding), 4 rounding modes, subnormals, signed zeros, inf/NaN (sNaN/qNaN), NV/OF/UF/NX flags; 24x24 product, 78-bit exact alignment frame, LZD, normalize/denormalize, packed rounding; one combinational stage between I/O registers",
+ "verified": true, "notes": "30000 vectors from gen_vectors.py (exact Fraction reference, tininess before rounding): random, special, subnormal, near-cancellation and overflow operands across all modes; result bits and flags must match"}

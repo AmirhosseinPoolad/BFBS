@@ -1,0 +1,21 @@
+{
+ "name": "aes128_gcm",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 39,
+ "atoms": 21740,
+ "luts": 14111,
+ "ffs": 6565,
+ "adders": 100,
+ "mults": 0,
+ "ram_slices": 664,
+ "ios": 300,
+ "atoms_no_io": 21440,
+ "nets": 22265,
+ "avg_fanout": 3.6,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 82
+ }
+}

@@ -1,0 +1,3 @@
+{"index": 30, "name": "dedisperse", "domain": "Radio astronomy", "language": "SystemVerilog",
+ "description": "Incoherent dedispersion engine for pulsar/FRB search: 128-channel 8-bit filterbank arriving channel-serially, 1033 spectra held in a free-running SRL-style sample chain, 32 trial DMs (0..1000 pc/cm^3, cold-plasma delay table) each with a 128:1 delay-tap mux and serial accumulator, strongest-DM comparator tree with threshold trigger",
+ "verified": true, "notes": "TB: noise filterbank with 6 injected dispersed pulses; for 317 spectra all 32 DM sums, best DM/sum and trigger vs a model; every pulse detected at its injected DM"}

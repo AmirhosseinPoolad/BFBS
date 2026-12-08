@@ -1,0 +1,21 @@
+{
+ "name": "sha256d_miner",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 382,
+ "atoms": 460773,
+ "luts": 82557,
+ "ffs": 317903,
+ "adders": 60140,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 173,
+ "atoms_no_io": 460600,
+ "nets": 613084,
+ "avg_fanout": 2.0,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 2419
+ }
+}

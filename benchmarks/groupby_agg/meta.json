@@ -1,0 +1,3 @@
+{"index": 7, "name": "groupby_agg", "domain": "Database", "language": "SystemVerilog",
+ "description": "SQL GROUP BY aggregation engine (SUM/COUNT/MIN/MAX) over 32K direct-addressed groups: 4 tuples/cycle into private per-lane BRAM tables with RMW forwarding, flush merges lanes, streams non-empty groups and clears",
+ "verified": true, "notes": "TB: 3 queries (hot keys with back-to-back repeats, uniform full-domain keys, extreme +/- values), random lane valids and output stalls, checked against a behavioural per-key reference including missing/duplicate records"}

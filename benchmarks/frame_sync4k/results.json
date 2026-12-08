@@ -1,0 +1,21 @@
+{
+ "name": "frame_sync4k",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 9,
+ "atoms": 365108,
+ "luts": 336,
+ "ffs": 93,
+ "adders": 80,
+ "mults": 0,
+ "ram_slices": 364500,
+ "ios": 99,
+ "atoms_no_io": 365009,
+ "nets": 638,
+ "avg_fanout": 2.8,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$not": 2
+ }
+}

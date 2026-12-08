@@ -1,0 +1,21 @@
+{
+ "name": "cm_sketch",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 14,
+ "atoms": 26037,
+ "luts": 4848,
+ "ffs": 3088,
+ "adders": 1332,
+ "mults": 0,
+ "ram_slices": 16384,
+ "ios": 385,
+ "atoms_no_io": 25652,
+ "nets": 13387,
+ "avg_fanout": 2.6,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 27
+ }
+}

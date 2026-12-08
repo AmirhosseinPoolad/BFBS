@@ -1,0 +1,19 @@
+{
+ "name": "bfs_engine",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1,
+ "atoms": 2433,
+ "luts": 427,
+ "ffs": 289,
+ "adders": 126,
+ "mults": 0,
+ "ram_slices": 1458,
+ "ios": 133,
+ "atoms_no_io": 2300,
+ "nets": 1018,
+ "avg_fanout": 2.9,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {}
+}

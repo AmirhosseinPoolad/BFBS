@@ -1,0 +1,19 @@
+{
+ "name": "oem_sorter",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 163,
+ "atoms": 227925,
+ "luts": 131278,
+ "ffs": 49304,
+ "adders": 47082,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 261,
+ "atoms_no_io": 227664,
+ "nets": 229266,
+ "avg_fanout": 3.2,
+ "logic_depth": 14,
+ "comb_loops": false,
+ "other_cells": {}
+}

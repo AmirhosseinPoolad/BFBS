@@ -1,0 +1,3 @@
+{"index": 20, "name": "bfs_engine", "domain": "Graph processing", "language": "SystemVerilog",
+ "description": "Level-synchronous BFS accelerator (Graph500 kernel) over an on-chip CSR graph (16K vertices, 128K edges): BRAM row pointers (dual read), column indices, level and parent arrays, ping-pong frontier queues; one edge per cycle with discovery forwarding; levels/visited/edges-traversed statistics",
+ "verified": true, "notes": "TB: random multigraph (~116K directed edges, self-loops, duplicates) + 220-vertex path + isolated vertices; 4 roots; every level vs reference BFS, every parent is a neighbour one level up, counters checked. Removing the forwarding is caught"}

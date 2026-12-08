@@ -1,0 +1,21 @@
+{
+ "name": "motion_est",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 487,
+ "atoms": 319491,
+ "luts": 93539,
+ "ffs": 82779,
+ "adders": 142608,
+ "mults": 0,
+ "ram_slices": 384,
+ "ios": 181,
+ "atoms_no_io": 319310,
+ "nets": 546789,
+ "avg_fanout": 1.8,
+ "logic_depth": 39,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 7854
+ }
+}

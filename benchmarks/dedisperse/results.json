@@ -1,0 +1,19 @@
+{
+ "name": "dedisperse",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1248,
+ "atoms": 1074606,
+ "luts": 15788,
+ "ffs": 1057782,
+ "adders": 967,
+ "mults": 1,
+ "ram_slices": 0,
+ "ios": 68,
+ "atoms_no_io": 1074538,
+ "nets": 1074608,
+ "avg_fanout": 2.0,
+ "logic_depth": 155,
+ "comb_loops": false,
+ "other_cells": {}
+}

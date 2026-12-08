@@ -1,0 +1,19 @@
+{
+ "name": "dds_nco",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 2,
+ "atoms": 1798,
+ "luts": 605,
+ "ffs": 572,
+ "adders": 392,
+ "mults": 0,
+ "ram_slices": 60,
+ "ios": 169,
+ "atoms_no_io": 1629,
+ "nets": 1649,
+ "avg_fanout": 2.5,
+ "logic_depth": 2,
+ "comb_loops": false,
+ "other_cells": {}
+}

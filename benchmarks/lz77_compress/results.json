@@ -1,0 +1,19 @@
+{
+ "name": "lz77_compress",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 230,
+ "atoms": 128423,
+ "luts": 72031,
+ "ffs": 4817,
+ "adders": 40248,
+ "mults": 8,
+ "ram_slices": 11264,
+ "ios": 55,
+ "atoms_no_io": 128368,
+ "nets": 119322,
+ "avg_fanout": 4.0,
+ "logic_depth": 47,
+ "comb_loops": false,
+ "other_cells": {}
+}

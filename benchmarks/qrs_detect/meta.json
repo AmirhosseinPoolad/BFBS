@@ -1,0 +1,3 @@
+{"index": 39, "name": "qrs_detect", "domain": "Biomedical", "language": "Verilog",
+ "description": "Pan-Tompkins ECG QRS detector, integer form, 1 sample/clock: recursive low-pass, moving-sum high-pass, 5-point derivative, squaring multiplier, 30-sample moving-window integrator (free-running delay lines); peak detection, learning phase, adaptive SPKI/NPKI thresholds, 200 ms refractory, 8-beat RR average, search-back",
+ "verified": true, "notes": "TB: 3 min synthetic 200 Hz ECG (P-QRS-T, varying RR, baseline wander, noise, low-amplitude run, ectopic beat, pause, two weak beats caught by search-back); every detection (time, RR, amplitude, search-back flag) vs bit-exact model; all 202 post-learning beats detected"}

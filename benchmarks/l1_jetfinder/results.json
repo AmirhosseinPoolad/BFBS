@@ -1,0 +1,21 @@
+{
+ "name": "l1_jetfinder",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 2167,
+ "atoms": 618784,
+ "luts": 211689,
+ "ffs": 55383,
+ "adders": 351529,
+ "mults": 2,
+ "ram_slices": 0,
+ "ios": 181,
+ "atoms_no_io": 618603,
+ "nets": 912754,
+ "avg_fanout": 2.4,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 11592
+ }
+}

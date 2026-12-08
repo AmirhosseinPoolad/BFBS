@@ -1,0 +1,19 @@
+{
+ "name": "rv32i_core",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1,
+ "atoms": 1933,
+ "luts": 937,
+ "ffs": 177,
+ "adders": 384,
+ "mults": 0,
+ "ram_slices": 320,
+ "ios": 115,
+ "atoms_no_io": 1818,
+ "nets": 1635,
+ "avg_fanout": 3.7,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {}
+}

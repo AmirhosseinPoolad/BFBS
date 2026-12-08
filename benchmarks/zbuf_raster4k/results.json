@@ -1,0 +1,22 @@
+{
+ "name": "zbuf_raster4k",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 7,
+ "atoms": 224338,
+ "luts": 2193,
+ "ffs": 890,
+ "adders": 2321,
+ "mults": 8,
+ "ram_slices": 218700,
+ "ios": 226,
+ "atoms_no_io": 224112,
+ "nets": 5995,
+ "avg_fanout": 2.5,
+ "logic_depth": 140,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1,
+  "$not": 2
+ }
+}

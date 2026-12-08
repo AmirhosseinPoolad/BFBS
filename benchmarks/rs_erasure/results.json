@@ -1,0 +1,19 @@
+{
+ "name": "rs_erasure",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 601,
+ "atoms": 36390,
+ "luts": 28996,
+ "ffs": 7248,
+ "adders": 13,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 133,
+ "atoms_no_io": 36257,
+ "nets": 36324,
+ "avg_fanout": 3.8,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {}
+}

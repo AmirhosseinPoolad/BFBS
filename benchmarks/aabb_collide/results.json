@@ -1,0 +1,19 @@
+{
+ "name": "aabb_collide",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 404,
+ "atoms": 537184,
+ "luts": 127179,
+ "ffs": 16513,
+ "adders": 393250,
+ "mults": 1,
+ "ram_slices": 0,
+ "ios": 241,
+ "atoms_no_io": 536943,
+ "nets": 610789,
+ "avg_fanout": 2.5,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {}
+}

@@ -1,0 +1,19 @@
+{
+ "name": "tcam_classifier",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3669,
+ "atoms": 2003210,
+ "luts": 1140745,
+ "ffs": 861928,
+ "adders": 302,
+ "mults": 0,
+ "ram_slices": 32,
+ "ios": 203,
+ "atoms_no_io": 2003007,
+ "nets": 2003036,
+ "avg_fanout": 3.0,
+ "logic_depth": 9,
+ "comb_loops": false,
+ "other_cells": {}
+}

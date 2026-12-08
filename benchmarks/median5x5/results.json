@@ -1,0 +1,19 @@
+{
+ "name": "median5x5",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 4,
+ "atoms": 12937,
+ "luts": 3439,
+ "ffs": 8262,
+ "adders": 1216,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 20,
+ "atoms_no_io": 12917,
+ "nets": 13077,
+ "avg_fanout": 2.5,
+ "logic_depth": 53,
+ "comb_loops": false,
+ "other_cells": {}
+}

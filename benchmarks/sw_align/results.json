@@ -1,0 +1,19 @@
+{
+ "name": "sw_align",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 2730,
+ "atoms": 2416306,
+ "luts": 1357443,
+ "ffs": 338350,
+ "adders": 720338,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 175,
+ "atoms_no_io": 2416131,
+ "nets": 2784328,
+ "avg_fanout": 2.4,
+ "logic_depth": 20,
+ "comb_loops": false,
+ "other_cells": {}
+}

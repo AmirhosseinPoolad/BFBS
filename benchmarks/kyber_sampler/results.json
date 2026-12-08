@@ -1,0 +1,21 @@
+{
+ "name": "kyber_sampler",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 8926,
+ "atoms": 8016468,
+ "luts": 5322638,
+ "ffs": 2624203,
+ "adders": 48412,
+ "mults": 0,
+ "ram_slices": 21127,
+ "ios": 88,
+ "atoms_no_io": 8016380,
+ "nets": 7990923,
+ "avg_fanout": 3.7,
+ "logic_depth": 21,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 1760
+ }
+}

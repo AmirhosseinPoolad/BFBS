@@ -1,0 +1,22 @@
+{
+ "name": "qrs_detect",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1,
+ "atoms": 4115,
+ "luts": 901,
+ "ffs": 2347,
+ "adders": 754,
+ "mults": 1,
+ "ram_slices": 0,
+ "ios": 112,
+ "atoms_no_io": 4003,
+ "nets": 4792,
+ "avg_fanout": 2.2,
+ "logic_depth": 9,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 13,
+  "$not": 10
+ }
+}

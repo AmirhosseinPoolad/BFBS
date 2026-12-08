@@ -1,0 +1,21 @@
+{
+ "name": "das_beamformer",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 9,
+ "atoms": 39380,
+ "luts": 3525,
+ "ffs": 33465,
+ "adders": 2104,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 286,
+ "atoms_no_io": 39094,
+ "nets": 53182,
+ "avg_fanout": 2.0,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 448
+ }
+}

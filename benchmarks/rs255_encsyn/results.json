@@ -1,0 +1,19 @@
+{
+ "name": "rs255_encsyn",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3,
+ "atoms": 1373,
+ "luts": 887,
+ "ffs": 412,
+ "adders": 29,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 45,
+ "atoms_no_io": 1328,
+ "nets": 1341,
+ "avg_fanout": 3.6,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {}
+}

@@ -1,0 +1,21 @@
+{
+ "name": "groupby_agg",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3,
+ "atoms": 14371,
+ "luts": 2876,
+ "ffs": 1084,
+ "adders": 931,
+ "mults": 0,
+ "ram_slices": 9216,
+ "ios": 264,
+ "atoms_no_io": 14107,
+ "nets": 5771,
+ "avg_fanout": 2.7,
+ "logic_depth": 25,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 4
+ }
+}

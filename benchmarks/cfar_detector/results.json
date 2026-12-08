@@ -1,0 +1,22 @@
+{
+ "name": "cfar_detector",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 0,
+ "atoms": 1716,
+ "luts": 189,
+ "ffs": 1246,
+ "adders": 208,
+ "mults": 2,
+ "ram_slices": 0,
+ "ios": 71,
+ "atoms_no_io": 1645,
+ "nets": 1872,
+ "avg_fanout": 2.1,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 2,
+  "$not": 2
+ }
+}

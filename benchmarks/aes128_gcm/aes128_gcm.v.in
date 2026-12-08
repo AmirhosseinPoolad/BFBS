@@ -1,0 +1,251 @@
+// AES-128-GCM authenticated encryption engine (NIST SP 800-38D), full 128-bit blocks.
+//  * Fully pipelined AES-128: 10 rounds, 2 stages per round, S-boxes as synchronous
+//    dual-port ROMs (BRAM), 1 block/cycle, latency 21.
+//  * GHASH: single-cycle GF(2^128) multiplier, one block/cycle.
+//  * Round keys expanded iteratively at init and held in registers.
+// Usage: write key (cfg_addr 0..3, word 0 = key[127:96]) and IV (cfg_addr 4..6, 96 bits),
+// then write cfg_addr 7 to init (computes round keys, H = E(0), E(J0)). When ready=1,
+// stream AAD blocks (in_aad=1) then plaintext blocks; in_last marks the final block of the
+// message. Ciphertext appears on out_data/out_valid, then the tag with out_tag=1.
+// For another message with a new IV, write the IV and re-init.
+module aes128_gcm (
+    input  wire         clk,
+    input  wire         rst,
+    input  wire         cfg_we,
+    input  wire [2:0]   cfg_addr,
+    input  wire [31:0]  cfg_data,
+    output wire         ready,
+    input  wire         in_valid,
+    input  wire         in_aad,
+    input  wire         in_last,
+    input  wire [127:0] in_data,
+    output reg          out_valid,
+    output reg          out_tag,
+    output reg  [127:0] out_data
+);
+    // ---------------------------------------------------------------- helpers
+    function [7:0] xt(input [7:0] b);  // xtime
+        xt = {b[6:0], 1'b0} ^ (b[7] ? 8'h1b : 8'h00);
+    endfunction
+    function [31:0] mixcol(input [31:0] c);
+        reg [7:0] a0, a1, a2, a3;
+        begin
+            {a0, a1, a2, a3} = c;
+            mixcol = {xt(a0) ^ xt(a1) ^ a1 ^ a2 ^ a3,
+                      a0 ^ xt(a1) ^ xt(a2) ^ a2 ^ a3,
+                      a0 ^ a1 ^ xt(a2) ^ xt(a3) ^ a3,
+                      xt(a0) ^ a0 ^ a1 ^ a2 ^ xt(a3)};
+        end
+    endfunction
+    // byte i of the state = s[127-8i -: 8]; row = i%4, col = i/4
+    function [127:0] shiftrows(input [127:0] s);
+        integer r, c;
+        begin
+            for (c = 0; c < 4; c = c + 1)
+                for (r = 0; r < 4; r = r + 1)
+                    shiftrows[127 - 8*(4*c + r) -: 8] = s[127 - 8*(4*((c + r) % 4) + r) -: 8];
+        end
+    endfunction
+    function [127:0] mixcolumns(input [127:0] s);
+        mixcolumns = {mixcol(s[127:96]), mixcol(s[95:64]), mixcol(s[63:32]), mixcol(s[31:0])};
+    endfunction
+    // GF(2^128) multiply, GCM bit order (vector bit 127 = first bit of the block)
+    function [127:0] gf_mul(input [127:0] x, input [127:0] y);
+        integer i;
+        reg [127:0] z, v;
+        begin
+            z = 128'd0; v = y;
+            for (i = 0; i < 128; i = i + 1) begin
+                if (x[127 - i]) z = z ^ v;
+                v = v[0] ? ((v >> 1) ^ {8'he1, 120'd0}) : (v >> 1);
+            end
+            gf_mul = z;
+        end
+    endfunction
+
+    // ---------------------------------------------------------------- config / control
+    localparam S_IDLE = 3'd0, S_KEXP = 3'd1, S_LH = 3'd2, S_LJ = 3'd3, S_WAIT = 3'd4,
+               S_READY = 3'd5, S_DRAIN = 3'd6, S_FIN = 3'd7;
+    reg [2:0]   state;
+    reg [127:0] key;
+    reg [95:0]  iv;
+    (* mem2reg *) reg [127:0] rk [0:10];   // round keys, held in flip-flops
+    reg [127:0] kcur;                       // key-expansion working key
+    reg [3:0]   kr;          // key expansion round
+    reg         kphase;
+    reg [31:0]  ctr;
+    reg [127:0] H, EJ0, X;
+    reg         have_h, have_j;
+    reg [31:0]  n_aad, n_c;
+    reg         fin2;
+
+    // key-expansion S-box lookups (SubWord(RotWord(w3)))
+    wire [31:0] w3 = kcur[31:0];
+    wire [7:0]  kq0, kq1, kq2, kq3;
+    aes_sbox2 ks0 (.clk(clk), .a0(w3[23:16]), .a1(w3[15:8]), .q0(kq0), .q1(kq1));
+    aes_sbox2 ks1 (.clk(clk), .a0(w3[7:0]),   .a1(w3[31:24]), .q0(kq2), .q1(kq3));
+    reg [7:0] rcon;
+    always @(*) begin
+        case (kr)
+            4'd0: rcon = 8'h01; 4'd1: rcon = 8'h02; 4'd2: rcon = 8'h04; 4'd3: rcon = 8'h08;
+            4'd4: rcon = 8'h10; 4'd5: rcon = 8'h20; 4'd6: rcon = 8'h40; 4'd7: rcon = 8'h80;
+            4'd8: rcon = 8'h1b; default: rcon = 8'h36;
+        endcase
+    end
+    wire [31:0] tw  = {kq0 ^ rcon, kq1, kq2, kq3};
+    wire [31:0] nw0 = kcur[127:96] ^ tw;
+    wire [31:0] nw1 = kcur[95:64] ^ nw0;
+    wire [31:0] nw2 = kcur[63:32] ^ nw1;
+    wire [31:0] nw3 = kcur[31:0]  ^ nw2;
+
+    // ---------------------------------------------------------------- AES pipeline
+    // per-stage sideband: kind (1=H, 2=EJ0, 3=data, 4=aad), last, payload
+    localparam NST = 21;
+    reg [2:0]   pk   [0:NST-1];
+    reg         pl   [0:NST-1];
+    reg [127:0] pp   [0:NST-1];
+    reg [127:0] st   [0:10];        // state after AddRoundKey of round r
+    wire [127:0] sb  [1:10];        // SubBytes output (registered inside ROM)
+
+    reg [2:0]   l_kind;
+    reg         l_last;
+    reg [127:0] l_block, l_pay;
+    always @(*) begin
+        l_kind = 3'd0; l_last = 1'b0; l_block = 128'd0; l_pay = in_data;
+        case (state)
+            S_LH: begin l_kind = 3'd1; l_block = 128'd0; end
+            S_LJ: begin l_kind = 3'd2; l_block = {iv, 32'd1}; end
+            S_READY: if (in_valid) begin
+                l_kind = in_aad ? 3'd4 : 3'd3; l_last = in_last; l_block = {iv, ctr};
+            end
+            default: ;
+        endcase
+    end
+
+    integer q;
+    always @(posedge clk) begin
+        if (rst) begin
+            for (q = 0; q < NST; q = q + 1) begin pk[q] <= 3'd0; pl[q] <= 1'b0; end
+        end else begin
+            pk[0] <= l_kind; pl[0] <= l_last;
+            for (q = 1; q < NST; q = q + 1) begin pk[q] <= pk[q-1]; pl[q] <= pl[q-1]; end
+        end
+        pp[0] <= l_pay;
+        for (q = 1; q < NST; q = q + 1) pp[q] <= pp[q-1];
+        st[0] <= l_block ^ rk[0];
+    end
+
+    genvar r, b;
+    generate
+        for (r = 1; r <= 10; r = r + 1) begin : g_round
+            for (b = 0; b < 16; b = b + 2) begin : g_sb
+                aes_sbox2 u (.clk(clk),
+                    .a0(st[r-1][127 - 8*b -: 8]), .a1(st[r-1][127 - 8*(b+1) -: 8]),
+                    .q0(sb[r][127 - 8*b -: 8]),   .q1(sb[r][127 - 8*(b+1) -: 8]));
+            end
+            always @(posedge clk) begin
+                if (r == 10) st[r] <= shiftrows(sb[r]) ^ rk[r];
+                else         st[r] <= mixcolumns(shiftrows(sb[r])) ^ rk[r];
+            end
+        end
+    endgenerate
+
+    wire [2:0]   x_kind = pk[NST-1];
+    wire         x_last = pl[NST-1];
+    wire [127:0] x_ks   = st[10];
+    wire [127:0] x_ct   = st[10] ^ pp[NST-1];
+
+    // ---------------------------------------------------------------- GHASH (shared multiplier)
+    reg  [127:0] g_in;
+    always @(*) begin
+        if (state == S_FIN && !fin2) g_in = X ^ {32'd0, n_aad[24:0], 7'd0, 32'd0, n_c[24:0], 7'd0};
+        else if (x_kind == 3'd3)      g_in = X ^ x_ct;
+        else                          g_in = X ^ pp[NST-1];
+    end
+    wire [127:0] g_out = gf_mul(g_in, H);
+    // lengths in bits = blocks * 128: {len(A) 64b, len(C) 64b}; counts < 2^25
+
+    assign ready = (state == S_READY);
+
+    always @(posedge clk) begin
+        if (rst) begin
+            state <= S_IDLE; kr <= 4'd0; kphase <= 1'b0; have_h <= 1'b0; have_j <= 1'b0;
+            out_valid <= 1'b0; out_tag <= 1'b0; fin2 <= 1'b0;
+            X <= 128'd0; n_aad <= 32'd0; n_c <= 32'd0; ctr <= 32'd2;
+        end else begin
+            out_valid <= 1'b0; out_tag <= 1'b0;
+            if (cfg_we) begin
+                case (cfg_addr)
+                    3'd0: key[127:96] <= cfg_data;
+                    3'd1: key[95:64]  <= cfg_data;
+                    3'd2: key[63:32]  <= cfg_data;
+                    3'd3: key[31:0]   <= cfg_data;
+                    3'd4: iv[95:64]   <= cfg_data;
+                    3'd5: iv[63:32]   <= cfg_data;
+                    3'd6: iv[31:0]    <= cfg_data;
+                    default: begin
+                        state <= S_KEXP; kr <= 4'd0; kphase <= 1'b0;
+                        rk[0] <= key; kcur <= key; have_h <= 1'b0; have_j <= 1'b0;
+                        X <= 128'd0; n_aad <= 32'd0; n_c <= 32'd0; ctr <= 32'd2;
+                    end
+                endcase
+            end
+            // pipeline exit
+            case (x_kind)
+                3'd1: begin H <= x_ks; have_h <= 1'b1; end
+                3'd2: begin EJ0 <= x_ks; have_j <= 1'b1; end
+                3'd3: begin X <= g_out; n_c <= n_c + 1'b1;
+                            out_valid <= 1'b1; out_data <= x_ct; end
+                3'd4: begin X <= g_out; n_aad <= n_aad + 1'b1; end
+                default: ;
+            endcase
+            if (!(cfg_we && cfg_addr == 3'd7)) case (state)
+                S_KEXP: begin
+                    kphase <= ~kphase;           // phase 0: ROM read issued, phase 1: data ready
+                    if (kphase) begin
+                        kcur <= {nw0, nw1, nw2, nw3};
+                        for (q = 1; q <= 10; q = q + 1)
+                            if (kr == q - 1) rk[q] <= {nw0, nw1, nw2, nw3};
+                        kr <= kr + 1'b1;
+                        if (kr == 4'd9) state <= S_LH;
+                    end
+                end
+                S_LH:   state <= S_LJ;
+                S_LJ:   state <= S_WAIT;
+                S_WAIT: if (have_h && have_j) state <= S_READY;
+                S_READY: if (in_valid) begin
+                    if (!in_aad) ctr <= ctr + 1'b1;
+                    if (in_last) state <= S_DRAIN;
+                end
+                S_DRAIN: if (x_kind != 3'd0 && x_last) begin state <= S_FIN; fin2 <= 1'b0; end
+                S_FIN: begin
+                    if (!fin2) begin X <= g_out; fin2 <= 1'b1; end
+                    else begin
+                        out_valid <= 1'b1; out_tag <= 1'b1; out_data <= X ^ EJ0;
+                        X <= 128'd0; n_aad <= 32'd0; n_c <= 32'd0; ctr <= 32'd2;
+                        fin2 <= 1'b0; state <= S_READY;
+                    end
+                end
+                default: ;
+            endcase
+        end
+    end
+endmodule
+
+// AES S-box as a synchronous dual-port ROM (maps to one BRAM)
+module aes_sbox2 (
+    input  wire       clk,
+    input  wire [7:0] a0,
+    input  wire [7:0] a1,
+    output reg  [7:0] q0,
+    output reg  [7:0] q1
+);
+    reg [7:0] rom [0:255];
+    initial begin
+@@SBOX@@
+    end
+    always @(posedge clk) begin
+        q0 <= rom[a0];
+        q1 <= rom[a1];
+    end
+endmodule

@@ -1,0 +1,4 @@
+{"index": 40, "name": "snn_aer", "domain": "Neuromorphic computing", "language": "Verilog",
+ "description": "Multi-core spiking neural network accelerator (TrueNorth-style neurosynaptic cores): 92 cores x 256 LIF neurons, per-core 256x256 binary crossbar + axon types in BRAM, per-neuron 4 typed weights/leak/threshold/floor/reset, tick-driven integrate (one active axon per clock, all neurons in parallel) and leak/fire, route RAM per neuron, round-robin AER spike bus broadcast to all cores with host injection/output",
+ "verified": true,
+ "notes": "TB: random network (35% synapse density, random weights/leaks/thresholds, routes to cores and host), 40 ticks with host spike injection, checked per tick against a behavioral tick-level LIF model (host-routed spike sets must match exactly). scripts/sim.sh runs 4 cores x 16 neurons; also passes 5 cores x 32 neurons (-DTB_NC=5 -DTB_N=32 -DTB_AW=5 -DTB_CW=3)"}

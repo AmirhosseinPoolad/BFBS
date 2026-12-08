@@ -1,0 +1,19 @@
+{
+ "name": "ima_adpcm",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 0,
+ "atoms": 618,
+ "luts": 206,
+ "ffs": 80,
+ "adders": 261,
+ "mults": 0,
+ "ram_slices": 38,
+ "ios": 33,
+ "atoms_no_io": 585,
+ "nets": 637,
+ "avg_fanout": 2.2,
+ "logic_depth": 15,
+ "comb_loops": false,
+ "other_cells": {}
+}

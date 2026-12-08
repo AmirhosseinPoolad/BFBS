@@ -1,0 +1,19 @@
+{
+ "name": "fhp_lattice_gas",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 61640,
+ "atoms": 2097251,
+ "luts": 1572895,
+ "ffs": 524305,
+ "adders": 16,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 35,
+ "atoms_no_io": 2097216,
+ "nets": 2097259,
+ "avg_fanout": 4.4,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {}
+}

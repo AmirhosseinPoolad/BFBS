@@ -1,0 +1,3 @@
+{"index": 1, "name": "crc32_eth64", "domain": "Networking", "language": "Verilog",
+ "description": "IEEE 802.3 Ethernet FCS generator/checker, 64-bit AXI-Stream datapath with byte enables, frame/error counters",
+ "verified": true, "notes": "TB: check value '123456789'=CBF43926, 24 random frame lengths vs bitwise reference, residue check and corruption detection"}

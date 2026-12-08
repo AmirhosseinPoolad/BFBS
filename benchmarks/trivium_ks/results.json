@@ -1,0 +1,19 @@
+{
+ "name": "trivium_ks",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 0,
+ "atoms": 923,
+ "luts": 255,
+ "ffs": 471,
+ "adders": 32,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 165,
+ "atoms_no_io": 758,
+ "nets": 930,
+ "avg_fanout": 2.1,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {}
+}
