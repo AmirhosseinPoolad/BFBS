@@ -1,0 +1,21 @@
+{
+ "name": "sudoku_solver",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 43443,
+ "atoms": 451145,
+ "luts": 282836,
+ "ffs": 15660,
+ "adders": 136971,
+ "mults": 0,
+ "ram_slices": 15625,
+ "ios": 53,
+ "atoms_no_io": 451092,
+ "nets": 474846,
+ "avg_fanout": 3.2,
+ "logic_depth": 30,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 6875
+ }
+}

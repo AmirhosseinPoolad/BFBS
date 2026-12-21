@@ -1,0 +1,21 @@
+{
+ "name": "spin_glass",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 584,
+ "atoms": 688582,
+ "luts": 378210,
+ "ffs": 101724,
+ "adders": 208576,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 72,
+ "atoms_no_io": 688510,
+ "nets": 556867,
+ "avg_fanout": 4.2,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 10976
+ }
+}

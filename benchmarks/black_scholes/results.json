@@ -1,0 +1,23 @@
+{
+ "name": "black_scholes",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3800,
+ "atoms": 2616075,
+ "luts": 877214,
+ "ffs": 602671,
+ "adders": 1024213,
+ "mults": 6257,
+ "ram_slices": 105538,
+ "ios": 182,
+ "atoms_no_io": 2615893,
+ "nets": 2923560,
+ "avg_fanout": 2.4,
+ "logic_depth": 38,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1472,
+  "$not": 737,
+  "$scopeinfo": 2576
+ }
+}

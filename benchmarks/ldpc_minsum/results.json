@@ -1,0 +1,21 @@
+{
+ "name": "ldpc_minsum",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 25534,
+ "atoms": 1894624,
+ "luts": 846913,
+ "ffs": 153645,
+ "adders": 893957,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 109,
+ "atoms_no_io": 1894515,
+ "nets": 1906873,
+ "avg_fanout": 2.8,
+ "logic_depth": 18,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 12288
+ }
+}

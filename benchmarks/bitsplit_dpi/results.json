@@ -1,0 +1,21 @@
+{
+ "name": "bitsplit_dpi",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 9947,
+ "atoms": 8208887,
+ "luts": 3139359,
+ "ffs": 717323,
+ "adders": 256000,
+ "mults": 0,
+ "ram_slices": 4096000,
+ "ios": 205,
+ "atoms_no_io": 8208682,
+ "nets": 8208855,
+ "avg_fanout": 3.2,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 1600
+ }
+}

@@ -1,0 +1,23 @@
+{
+ "name": "seismic_fdtd",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3499,
+ "atoms": 4875505,
+ "luts": 2165499,
+ "ffs": 1495311,
+ "adders": 913460,
+ "mults": 6144,
+ "ram_slices": 294912,
+ "ios": 179,
+ "atoms_no_io": 4875326,
+ "nets": 5132859,
+ "avg_fanout": 2.4,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 7168,
+  "$not": 1024,
+  "$scopeinfo": 10240
+ }
+}

@@ -1,0 +1,23 @@
+{
+ "name": "nbody_grav",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 11016,
+ "atoms": 8702282,
+ "luts": 3849985,
+ "ffs": 2860991,
+ "adders": 1899041,
+ "mults": 14400,
+ "ram_slices": 77656,
+ "ios": 209,
+ "atoms_no_io": 8702073,
+ "nets": 9413077,
+ "avg_fanout": 2.8,
+ "logic_depth": 10,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 10800,
+  "$not": 1800,
+  "$scopeinfo": 1800
+ }
+}

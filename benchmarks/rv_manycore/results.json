@@ -1,0 +1,21 @@
+{
+ "name": "rv_manycore",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 12532,
+ "atoms": 8721712,
+ "luts": 5342716,
+ "ffs": 1534553,
+ "adders": 1769472,
+ "mults": 1152,
+ "ram_slices": 73728,
+ "ios": 91,
+ "atoms_no_io": 8721621,
+ "nets": 8744718,
+ "avg_fanout": 3.3,
+ "logic_depth": 77,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 1152
+ }
+}

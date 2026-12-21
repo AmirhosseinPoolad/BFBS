@@ -171,12 +171,27 @@ module sudoku_solver #(
         endcase
     end
 
-    // readout
+    // readout: select the cell's mask (one mux per digit, unused addresses read 0), then encode.
+    // The mask of a fixed cell is one-hot, so the encoder is a plain OR per output bit.
+    wire [NL-1:0] rd_fp = {{(NL-NC){1'b0}}, fixed};
+    wire          rd_fx = rd_fp[rd_cell];
+    wire [N-1:0]  rd_m;
+    generate for (d = 0; d < N; d = d + 1) begin : g_rd
+        wire [NL-1:0] plane;          // candidate bit d of every cell
+        for (c = 0; c < NL; c = c + 1) begin : g_c
+            if (c < NC) begin : g_v
+                assign plane[c] = B[N*c + d];
+            end else begin : g_e
+                assign plane[c] = 1'b0;
+            end
+        end
+        assign rd_m[d] = plane[rd_cell];
+    end endgenerate
+    reg [VW-1:0] rd_enc;
     integer v;
-    always @(posedge clk) begin
-        rd_val <= {VW{1'b0}};
-        for (q = 0; q < NC; q = q + 1)
-            if (rd_cell == q && fixed[q])
-                for (v = 0; v < N; v = v + 1) if (B[N*q + v]) rd_val <= v + 1;
+    always @* begin
+        rd_enc = {VW{1'b0}};
+        for (v = 0; v < N; v = v + 1) rd_enc = rd_enc | ({VW{rd_m[v]}} & (v + 1));
     end
+    always @(posedge clk) rd_val <= rd_fx ? rd_enc : {VW{1'b0}};
 endmodule
