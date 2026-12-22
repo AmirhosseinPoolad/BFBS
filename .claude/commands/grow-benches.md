@@ -4,7 +4,7 @@ argument-hint: "[N]"
 ---
 Target N = $ARGUMENTS (if empty, use N = 50).
 
-Follow the workflow in CLAUDE.md exactly:
+Follow the workflow in AGENTS.md exactly:
 1. Run `python3 scripts/make_table.py` to see the current count and diversity. If the count is
    already >= N, report that and stop.
 2. Repeat until the suite has N benchmarks. In each stage, pick the benchmark with the largest
