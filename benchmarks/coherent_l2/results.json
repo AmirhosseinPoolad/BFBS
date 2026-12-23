@@ -1,0 +1,21 @@
+{
+ "name": "coherent_l2",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 553,
+ "atoms": 111429,
+ "luts": 56362,
+ "ffs": 14282,
+ "adders": 2072,
+ "mults": 0,
+ "ram_slices": 38367,
+ "ios": 346,
+ "atoms_no_io": 111083,
+ "nets": 109534,
+ "avg_fanout": 3.2,
+ "logic_depth": 13,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 7
+ }
+}
