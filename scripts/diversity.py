@@ -6,14 +6,17 @@ iterations:
   size     (log10(atoms) - 2) / 5             100 atoms -> 0, 10M atoms -> 1
   depth    log2(1 + logic_depth) / log2(65)   0 -> 0, 64 levels -> 1
   mix      (LUT, FF, adder, RAM) share of non-IO atoms     / sqrt(2)
+  mult     log10(1 + 1000 * mults / atoms) / 3   none -> 0, 1 per 1000 atoms -> 0.1, 1 per 100 -> 0.35
   fanout   log2(avg_fanout) / 4               1 -> 0, 16 -> 1
   domain   one more group: distance 1 between different domains, 0 within one
+The multiplier axis is a log density because one multiplier atom stands for a whole DSP block: even
+a multiplier-dominated systolic array has under 1% multiplier atoms, invisible in a linear share.
 Similarity is a weighted MIXTURE of per-group kernels, so size dominates automatically:
   k(a, b) = sum_g W_g k_g(a, b) / sum_g W_g
-  W: size 6, depth 1, mix 1, fanout 1, domain 0.5 (domain = half of each other axis)
+  W: size 6, depth 1, mix 1, mult 1, fanout 1, domain 0.5 (domain = half of each other axis)
   k_g = exp(-|x_a,g - x_b,g|^2 / (2 SIGMA_g^2)); SIGMA_size = 0.1 (one decade of atoms = 0.2
   apart, k = 0.14), other groups 0.35; k_domain = 1 for the same domain, 0 otherwise.
-Two designs of the same size keep k >= 6/9.5 however different they are otherwise, so new
+Two designs of the same size keep k >= 6/10.5 however different they are otherwise, so new
 benchmarks gain the most by covering a size the suite lacks.
 The per-axis report uses the unweighted features.
 Vendi = exp(-sum_i l_i log l_i), with l_i the eigenvalues of K / n. It runs from 1 (all
@@ -24,7 +27,8 @@ Usage:
   diversity.py --suggest [K]       the K feature profiles whose addition raises Vendi most
   diversity.py --candidate JSON    predicted Vendi gain of a planned design, e.g.
       '{"atoms": 2e6, "logic_depth": 12, "mix": [0.5, 0.35, 0.1, 0.05],
-        "avg_fanout": 3, "domain": "Genomics"}'
+        "mults": 2000, "avg_fanout": 3, "domain": "Genomics"}'
+      (mults is a count and defaults to 0)
 Metrics come from the quick Yosys generic synthesis (scripts/synth.sh); no place & route.
 """
 import glob, json, math, os, sys
@@ -32,25 +36,27 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SIGMA = 0.35
-GROUPS = {"size": [0], "depth": [1], "mix": [2, 3, 4, 5], "fanout": [6]}
-NF = 7
-W = {"size": 6.0, "depth": 1.0, "mix": 1.0, "fanout": 1.0}    # group weights in the mixture kernel
+GROUPS = {"size": [0], "depth": [1], "mix": [2, 3, 4, 5], "fanout": [6], "mult": [7]}
+NF = 8
+W = {"size": 6.0, "depth": 1.0, "mix": 1.0, "fanout": 1.0, "mult": 1.0}    # group weights in the mixture kernel
 W_DOM = 0.5                                                    # domain: half of each other axis
-SIG = {"size": 0.1, "depth": SIGMA, "mix": SIGMA, "fanout": SIGMA}
+SIG = {"size": 0.1, "depth": SIGMA, "mix": SIGMA, "fanout": SIGMA, "mult": SIGMA}
 R2 = math.sqrt(2)
 
 
-def features(atoms, depth, mix, fanout):
+def features(atoms, depth, mix, fanout, mults=0):
     size = min(max((math.log10(max(atoms, 1)) - 2) / 5, 0), 1)
     dep = min(math.log2(1 + depth) / math.log2(65), 1)
     fo = min(max(math.log2(max(fanout, 1)) / 4, 0), 1)
+    mu = min(math.log10(1 + 1000 * mults / max(atoms, 1)) / 3, 1)
     m = np.asarray(mix, float); m = m / m.sum() if m.sum() else m
-    return np.concatenate([[size, dep], m / R2, [fo]])
+    return np.concatenate([[size, dep], m / R2, [fo, mu]])
 
 
 def from_results(r):
     mix = [r.get("luts", 0), r.get("ffs", 0), r.get("adders", 0), r.get("ram_slices", 0)]
-    return features(r["atoms"], r.get("logic_depth", 0), mix, r.get("avg_fanout", 2))
+    return features(r["atoms"], r.get("logic_depth", 0), mix, r.get("avg_fanout", 2),
+                    r.get("mults", 0))
 
 
 def load():
@@ -115,9 +121,12 @@ def sample_profile(rng):
     """A random but realistic design profile (ranges seen in real RTL on this arch)."""
     mix = np.array([rng.uniform(0.25, 0.75), rng.uniform(0.05, 0.6),
                     rng.uniform(0, 0.35), rng.uniform(0, 0.3) * (rng.random() < 0.6)])
-    return (10 ** rng.uniform(3, 7),                            # 1k .. 10M atoms
+    atoms = 10 ** rng.uniform(3, 7)                             # 1k .. 10M atoms
+    mults = round(atoms * 10 ** rng.uniform(-4, -1.5)) if rng.random() < 0.6 else 0   # up to 1 per 32
+    return (atoms,
             int(round(2 ** rng.uniform(1.6, 5.4))) - 1,         # 2 .. 41 LUT levels
-            mix / mix.sum(), 2 ** rng.uniform(1, 3))            # fanout 2 .. 8
+            mix / mix.sum(), 2 ** rng.uniform(1, 3),            # fanout 2 .. 8
+            mults)
 
 
 def suggest(X, dom, k=3, samples=3000, seed=0):
@@ -129,9 +138,9 @@ def suggest(X, dom, k=3, samples=3000, seed=0):
     print(f"top {k} target profiles (greedy, new domain assumed):")
     for _ in range(k):
         g = [gain(X, dom, f, "<new domain>") for f in feats]
-        i = int(np.argmax(g)); atoms, depth, mix, fo = cands[i]
+        i = int(np.argmax(g)); atoms, depth, mix, fo, mults = cands[i]
         print(f"  {g[i]:+.2f} Vendi: ~{atoms:,.0f} atoms, depth ~{depth}, atoms LUT/FF/adder/RAM "
-              f"{mix[0]:.0%}/{mix[1]:.0%}/{mix[2]:.0%}/{mix[3]:.0%}, fanout ~{fo:.1f}")
+              f"{mix[0]:.0%}/{mix[1]:.0%}/{mix[2]:.0%}/{mix[3]:.0%}, ~{mults:,} multipliers, fanout ~{fo:.1f}")
         X = np.vstack([X, feats[i][None]]); dom.append(f"<new {_}>")
 
 
@@ -141,7 +150,7 @@ def main():
         report(X, dom, names); suggest(X, dom, int(sys.argv[2]) if len(sys.argv) > 2 else 3)
     elif len(sys.argv) > 2 and sys.argv[1] == "--candidate":
         c = json.loads(sys.argv[2])
-        x = features(c["atoms"], c["logic_depth"], c["mix"], c.get("avg_fanout", 3))
+        x = features(c["atoms"], c["logic_depth"], c["mix"], c.get("avg_fanout", 3), c.get("mults", 0))
         print(f"predicted Vendi gain: {gain(X, dom, x, c.get('domain', '<new domain>')):+.3f}")
     else:
         report(X, dom, names)

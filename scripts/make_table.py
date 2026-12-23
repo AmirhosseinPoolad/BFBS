@@ -97,7 +97,7 @@ def main():
         with contextlib.redirect_stdout(buf):
             diversity.report(*diversity.load())
         f.write("".join(f"- {l.strip()}\n" for l in buf.getvalue().splitlines()))
-        f.write("- Method: Vendi score, mixture kernel with weights size 6, depth/mix/fanout 1, domain 0.5 (see `scripts/diversity.py`).\n")
+        f.write("- Method: Vendi score, mixture kernel with weights size 6, depth/mix/mult/fanout 1, domain 0.5 (see `scripts/diversity.py`).\n")
         for title, cnt in (("Size", sizes), ("Domain", doms)):
             f.write(f"- **{title}**: " + ", ".join(f"{k}: {v}" for k, v in sorted(cnt.items())) + "\n")
     write_readme(rows)

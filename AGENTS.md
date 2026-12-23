@@ -77,10 +77,11 @@ similarity matrix. It ranges from 1 (all identical) to N (all fully distinct).
 **Relative diversity = Vendi / N** in (0, 1] is the number to keep high as N grows.
 
 - Each benchmark is a vector on fixed scales: log size, log logic depth, LUT/FF/adder/RAM atom
-  mix, log fanout and domain. Each group spans a distance of about 1.
-  The kernel is a weighted **mixture** of per-group kernels: **size 6, depth 1, mix 1, fanout 1,
-  domain 0.5** (domain is 1 within a domain, 0 across). Size uses an RBF of width one decade
-  (sigma 0.1), the others sigma 0.35. Designs of the same size stay >= 63% similar however else
+  mix, log multiplier density (multipliers per atom), log fanout and domain. Each group spans a
+  distance of about 1.
+  The kernel is a weighted **mixture** of per-group kernels: **size 6, depth 1, mix 1, mult 1,
+  fanout 1, domain 0.5** (domain is 1 within a domain, 0 across). Size uses an RBF of width one decade
+  (sigma 0.1), the others sigma 0.35. Designs of the same size stay >= 57% similar however else
   they differ, so the score automatically rewards spreading sizes most.
 - **Size spread is the priority.** Keep sizes spread across all decades (1k .. 10M atoms); the
   suite skews small, so favor filling the empty large decades (1M .. 10M) over adding more
