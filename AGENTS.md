@@ -17,6 +17,7 @@ benchmarks/<name>/meta.json      hand-written metadata (see below)
 benchmarks/<name>/results.json   written by scripts/netlist_stats.py
 runs/<name>/yosys/               synth log + <name>.json.gz netlist
 BENCHMARKS.md, benchmarks.csv    generated table (scripts/make_table.py)
+README.md                        table between the markers is generated too
 ```
 
 meta.json:
@@ -110,7 +111,7 @@ similarity matrix. It ranges from 1 (all identical) to N (all fully distinct).
 ```
 scripts/sim.sh <name>          # iverilog sim of tb_<name>
 scripts/synth.sh <name>        # quick Yosys generic synthesis, then results.json
-python3 scripts/make_table.py  # regenerate BENCHMARKS.md / benchmarks.csv
+python3 scripts/make_table.py  # regenerate BENCHMARKS.md / benchmarks.csv / README table
 ```
 Yosys is the slang-enabled build at `$VTR_ROOT/build/bin/yosys` (`$VTR_ROOT` default
 `~/Dev/vtr-verilog-to-routing`; override with `$YOSYS`).
