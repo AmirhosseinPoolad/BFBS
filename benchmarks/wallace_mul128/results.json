@@ -1,0 +1,19 @@
+{
+ "name": "wallace_mul128",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 45,
+ "atoms": 28742,
+ "luts": 27204,
+ "ffs": 1020,
+ "adders": 256,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 262,
+ "atoms_no_io": 28480,
+ "nets": 28613,
+ "avg_fanout": 4.4,
+ "logic_depth": 10,
+ "comb_loops": false,
+ "other_cells": {}
+}

@@ -1,0 +1,9 @@
+{
+ "index": 204,
+ "name": "wallace_mul128",
+ "domain": "Computer arithmetic",
+ "language": "SystemVerilog",
+ "description": "128x128 to 256-bit unsigned multiplier in logic: radix-4 Booth recoding (65 partial products), 10-level Wallace tree of 3:2 compressors, final carry-propagate adder; operands and product over 128-bit ports",
+ "verified": true,
+ "notes": "TB: corner cross product and 400 random operand pairs vs simulator 256-bit product"
+}
