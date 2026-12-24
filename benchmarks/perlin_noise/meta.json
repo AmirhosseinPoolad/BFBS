@@ -1,0 +1,9 @@
+{
+ "index": 216,
+ "name": "perlin_noise",
+ "domain": "Procedural generation",
+ "language": "SystemVerilog",
+ "description": "3D improved Perlin noise with 4 fractal octaves in parallel: per octave 7 dual-port permutation-table copies, three quintic fade units, 8 corner gradients and trilinear blend in fixed point, one sample per clock",
+ "verified": true,
+ "notes": "TB: 4000 random and lattice points vs floating-point reference algorithm, max deviation 23 LSB of 2^-16 (truncation; tolerance 32)"
+}

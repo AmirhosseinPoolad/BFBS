@@ -1,0 +1,22 @@
+{
+ "name": "perlin_noise",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 4,
+ "atoms": 13658,
+ "luts": 2651,
+ "ffs": 5574,
+ "adders": 4685,
+ "mults": 76,
+ "ram_slices": 560,
+ "ios": 112,
+ "atoms_no_io": 13546,
+ "nets": 16751,
+ "avg_fanout": 2.0,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 12,
+  "$not": 53
+ }
+}
