@@ -1,0 +1,19 @@
+{
+ "name": "fp8_matmul",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 46,
+ "atoms": 155756,
+ "luts": 56710,
+ "ffs": 49168,
+ "adders": 44911,
+ "mults": 512,
+ "ram_slices": 4096,
+ "ios": 359,
+ "atoms_no_io": 155397,
+ "nets": 158795,
+ "avg_fanout": 2.4,
+ "logic_depth": 13,
+ "comb_loops": false,
+ "other_cells": {}
+}

@@ -1,0 +1,9 @@
+{
+ "index": 209,
+ "name": "fp8_matmul",
+ "domain": "Low-precision AI arithmetic",
+ "language": "SystemVerilog",
+ "description": "FP8 (OCP E4M3) matrix-vector engine: 16 dot-product units x 32 lanes with exact fixed-point products, pipelined adder trees and accumulators, 1024-slice on-chip weight memory, single rounding to binary32, NaN propagation",
+ "verified": true,
+ "notes": "TB: 4x8 instance, 150 random tiles incl. subnormals, cancellation and NaN vs exact double-precision sums with independent binary32 rounding"
+}
