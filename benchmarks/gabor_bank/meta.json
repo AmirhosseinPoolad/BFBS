@@ -1,0 +1,9 @@
+{
+ "index": 206,
+ "name": "gabor_bank",
+ "domain": "Texture analysis",
+ "language": "SystemVerilog",
+ "description": "Gabor filter bank for texture analysis: 4 programmable 9x9 kernels over an 8-bit raster stream with block-RAM line buffers, 324 multipliers, pipelined adder trees, dominant-orientation and energy outputs, 1 pixel/clock",
+ "verified": true,
+ "notes": "TB: 2 frames (noise, oriented stripes) through real quantized Gabor kernels vs direct 2D correlation, with input gaps"
+}

@@ -1,0 +1,19 @@
+{
+ "name": "gabor_bank",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 5,
+ "atoms": 25882,
+ "luts": 3547,
+ "ffs": 15518,
+ "adders": 6360,
+ "mults": 324,
+ "ram_slices": 64,
+ "ios": 69,
+ "atoms_no_io": 25813,
+ "nets": 31030,
+ "avg_fanout": 1.9,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {}
+}
