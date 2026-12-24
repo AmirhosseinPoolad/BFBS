@@ -1,0 +1,9 @@
+{
+ "index": 67,
+ "name": "fm_index",
+ "domain": "Sequence mapping",
+ "language": "SystemVerilog",
+ "description": "Short-read DNA mapper based on FM-index backward search: 32 engines, each with a full copy of the index of a 4.7 Mbase reference in block RAM and a 16-thread barrel pipeline doing one search or LF-walk step per clock; greedy exact seeds on both strands, located through a sampled suffix array, best and runner-up mapping per read",
+ "verified": true,
+ "notes": "Self-checking TB; expected results from gen_vectors.py, which searches the reference text itself instead of using an FM-index. Simulated: 2 engines with 32 buckets, 4 references (random with repeats, tandem repeats without T, 63 bases, a 32-fold period that makes the LF walks almost as long as the text), reads of 0 to 128 bases, input gaps, output blocks, one-clock resets in flight each followed by a full stream, clocks per read checked; and the default size with a reference of 4718590 bases, where only the index words touched by the 33 test reads (each sent four times) are loaded. The run takes about 35 minutes in Icarus: raise SIM_TIMEOUT for scripts/sim.sh."
+}
