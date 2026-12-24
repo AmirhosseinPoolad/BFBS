@@ -1,0 +1,21 @@
+{
+ "name": "lms_dfe",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 5,
+ "atoms": 4921,
+ "luts": 1295,
+ "ffs": 2410,
+ "adders": 723,
+ "mults": 24,
+ "ram_slices": 208,
+ "ios": 261,
+ "atoms_no_io": 4660,
+ "nets": 5626,
+ "avg_fanout": 2.3,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 2
+ }
+}
