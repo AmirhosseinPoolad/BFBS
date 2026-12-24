@@ -1,0 +1,19 @@
+{
+ "name": "mmu_sv39",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 67,
+ "atoms": 21802,
+ "luts": 13292,
+ "ffs": 7664,
+ "adders": 127,
+ "mults": 0,
+ "ram_slices": 344,
+ "ios": 375,
+ "atoms_no_io": 21427,
+ "nets": 21600,
+ "avg_fanout": 3.5,
+ "logic_depth": 10,
+ "comb_loops": false,
+ "other_cells": {}
+}

@@ -1,0 +1,9 @@
+{
+ "index": 78,
+ "name": "mmu_sv39",
+ "domain": "Memory management",
+ "language": "SystemVerilog",
+ "description": "RISC-V Sv39 MMU for a fetch and a data port: fully associative 32-entry L1 TLBs with 4 KB, 2 MB and 1 GB pages, ASIDs, global pages and tree pseudo-LRU, shared 4-way 1024-entry L2 TLB in block RAM, page-table walker with two page-walk caches, permission, SUM/MXR, reserved-bit and access faults (Svade), all four forms of SFENCE.VMA and satp writes ordered with the fetches",
+ "verified": true,
+ "notes": "gen_program.py translates every access straight from memory by the rules of the privileged architecture; TB compares fault code and page number of each answer on random address spaces with PTE edits followed by exactly the fence they need, or by none where rights are only added. The number of memory reads is compared where fences, address-space switches, L2 capacity, walk caches and replacement decide it. Three sizes (2+2, 4+8 and the default 32+32 L1 entries) with input gaps, memory stalls, latency and errors, and sections cut short by one-clock resets. No architecture compliance suite was run"
+}
