@@ -1,0 +1,9 @@
+{
+ "index": 210,
+ "name": "url_bloom",
+ "domain": "URL filtering",
+ "language": "SystemVerilog",
+ "description": "Bloom-filter URL blocklist: 16 byte-stream lanes with dual FNV-1a hashing and double-hashed probes, private 8 x 1 Mbit partitioned filters per lane in block RAM, insert broadcast to all copies, clear sweep",
+ "verified": true,
+ "notes": "TB: 4-lane instance with 16 Kbit partitions, 300 inserts and 1100 concurrent lookups vs reference filter, no false negatives, clear"
+}

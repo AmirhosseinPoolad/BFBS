@@ -1,0 +1,19 @@
+{
+ "name": "url_bloom",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 21,
+ "atoms": 88394,
+ "luts": 6544,
+ "ffs": 9479,
+ "adders": 6574,
+ "mults": 32,
+ "ram_slices": 65536,
+ "ios": 229,
+ "atoms_no_io": 88165,
+ "nets": 29865,
+ "avg_fanout": 2.7,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {}
+}
