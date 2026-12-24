@@ -64,8 +64,8 @@ Flow: quick generic Yosys synthesis (`scripts/synth.sh`): flatten, coarse opt, a
 
 ## Diversity
 
-- diversity: Vendi = 8.26 effective benchmarks of 50  (relative 0.165)
-- per-axis relative Vendi (low = collapsed axis): size 0.12, depth 0.04, mix 0.08, fanout 0.02, domain 0.87
-- Method: Vendi score, mixture kernel with weights size 6, depth/mix/fanout 1, domain 0.5 (see `scripts/diversity.py`).
+- diversity: Vendi = 7.41 effective benchmarks of 50  (relative 0.148)
+- per-axis relative Vendi (low = collapsed axis): size 0.12, depth 0.04, mix 0.08, fanout 0.02, mult 0.02, domain 0.87
+- Method: Vendi score, mixture kernel with weights size 6, depth/mix/mult/fanout 1, domain 0.5 (see `scripts/diversity.py`).
 - **Size**: Large >1M: 13, Medium 100k-1M: 11, Small <100k: 26
 - **Domain**: Arithmetic: 1, Array signal processing: 1, Astrophysics: 1, Audio: 1, Automotive: 1, Biomedical: 1, Communications: 1, Computer graphics: 2, Computer vision: 1, Constraint solving: 1, Cryptanalysis: 1, Cryptocurrency: 1, Cryptography: 2, Data compression: 1, Database: 1, Error correction: 2, Finance: 1, Floating point: 1, Genomics: 1, Geophysics: 1, Graph processing: 1, High-energy physics: 1, Image processing: 1, Machine learning: 1, Motor control: 1, Network security: 1, Networking: 2, Neuromorphic computing: 1, On-chip interconnect: 1, Post-quantum cryptography: 1, Processor: 2, Radar: 1, Radio astronomy: 1, Random number generation: 1, Real-time systems: 1, Robotics: 1, Scientific computing: 1, Signal processing: 1, Sorting: 1, Statistical physics: 1, Storage: 1, Streaming analytics: 1, Test and debug: 1, Video coding: 1, Video processing: 1
