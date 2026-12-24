@@ -1,0 +1,9 @@
+{
+ "index": 202,
+ "name": "siphash_pipe",
+ "domain": "Hash tables",
+ "language": "Verilog",
+ "description": "SipHash-2-4 of 128-bit keys under a loadable 128-bit secret, fully pipelined in 20 half-round stages, one 64-bit hash and bucket index per clock",
+ "verified": true,
+ "notes": "TB: 64 vectors under 4 secrets generated with OpenSSL SIPHASH, incl. the reference key/message pattern"
+}

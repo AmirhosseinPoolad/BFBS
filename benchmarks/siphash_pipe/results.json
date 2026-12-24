@@ -1,0 +1,19 @@
+{
+ "name": "siphash_pipe",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1,
+ "atoms": 12151,
+ "luts": 3057,
+ "ffs": 6317,
+ "adders": 2560,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 217,
+ "atoms_no_io": 11934,
+ "nets": 12066,
+ "avg_fanout": 2.0,
+ "logic_depth": 1,
+ "comb_loops": false,
+ "other_cells": {}
+}
