@@ -1,0 +1,22 @@
+{
+ "name": "kv_store",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 22,
+ "atoms": 23788,
+ "luts": 3711,
+ "ffs": 3070,
+ "adders": 116,
+ "mults": 0,
+ "ram_slices": 16650,
+ "ios": 241,
+ "atoms_no_io": 23547,
+ "nets": 7917,
+ "avg_fanout": 3.0,
+ "logic_depth": 9,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 6,
+  "$not": 4
+ }
+}

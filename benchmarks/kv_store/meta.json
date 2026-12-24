@@ -1,0 +1,9 @@
+{
+ "index": 63,
+ "name": "kv_store",
+ "domain": "Key-value storage",
+ "language": "SystemVerilog",
+ "description": "Cuckoo-hash key-value store with 256K entries of 64-bit key and value in block RAM: GET, PUT, ADD and DEL at one per clock in order, H3 hashing into two 4-way tables, displaced entries kept in a searched 8-entry stash and reinserted in free pipeline slots",
+ "verified": true,
+ "notes": "Self-checking TB: every response compared with a dictionary model; stored state audited against hash masks generated in Python (gen_ref.py); placement, stash rotation, latency and wait limits checked. Simulated: three 64-entry configurations (4-way with 4 and 8 stash entries; 2-way, 32-bit key, 16-bit value) with random traffic, response stalls, resets in flight and keys colliding in both hashes; and the default size, filled until keys are refused (first refusal at 98 % occupancy), read back completely, updated and partly deleted. The run takes longer than 10 minutes in Icarus: set SIM_TIMEOUT for scripts/sim.sh."
+}
