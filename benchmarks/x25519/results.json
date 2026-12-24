@@ -1,0 +1,21 @@
+{
+ "name": "x25519",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 6,
+ "atoms": 16114,
+ "luts": 4259,
+ "ffs": 6571,
+ "adders": 4616,
+ "mults": 64,
+ "ram_slices": 527,
+ "ios": 77,
+ "atoms_no_io": 16037,
+ "nets": 20845,
+ "avg_fanout": 2.1,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 7
+ }
+}

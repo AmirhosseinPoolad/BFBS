@@ -1,0 +1,9 @@
+{
+ "index": 218,
+ "name": "x25519",
+ "domain": "Key exchange",
+ "language": "SystemVerilog",
+ "description": "X25519 Diffie-Hellman (RFC 7748): constant-time microprogrammed Montgomery ladder over GF(2^255-19), 256x64-bit-per-clock multiplier of 64 16x16 DSP products with folding, Fermat inversion, full reduction",
+ "verified": true,
+ "notes": "TB: RFC 7748 vectors plus 8 OpenSSL-computed cases (base point, non-canonical u, all-ones scalar, random), constant run time checked"
+}
