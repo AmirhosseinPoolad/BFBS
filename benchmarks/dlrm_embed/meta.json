@@ -1,0 +1,9 @@
+{
+ "index": 70,
+ "name": "dlrm_embed",
+ "domain": "Recommender systems",
+ "language": "SystemVerilog",
+ "description": "DLRM recommendation inference: 16 embedding tables of 65536 rows x 32 int8 in block RAM with multi-hot sum pooling (one row per clock and table), all 136 pairwise dot products of the 17 feature vectors on a ring of 8 x 32 multipliers, and a 16x16 int8 MAC engine shared by the bottom (16-64-32) and top (176-64-32-1) networks, with per-layer rescaling, 11-bit logit and loadable probability calibration table",
+ "verified": true,
+ "notes": "gen_vectors.py computes every query from the definition with exact integers; TB compares each pooled vector, dot-product word, block of hidden outputs, logit and probability. Three sizes: 8 tables x 64 rows x 32 and 4 tables x 256 rows x 8 (gaps, blocked output, full queues, bags of 0 to 256 rows, accumulators at both ends of their range, several models, one-clock resets in 16 chosen states, models loaded back to back), and the default size (46 queries, two models, both ends and the middle of every table, full-scale bags, no resets; only the rows in use are loaded). Tables, weights, biases, scales and calibration are loaded through the configuration port. The sim takes 15 to 20 minutes: set SIM_TIMEOUT above the 600 s default of scripts/sim.sh"
+}
