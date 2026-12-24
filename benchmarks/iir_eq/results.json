@@ -1,0 +1,19 @@
+{
+ "name": "iir_eq",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1,
+ "atoms": 2801,
+ "luts": 598,
+ "ffs": 1259,
+ "adders": 513,
+ "mults": 5,
+ "ram_slices": 323,
+ "ios": 103,
+ "atoms_no_io": 2698,
+ "nets": 2983,
+ "avg_fanout": 2.1,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {}
+}
