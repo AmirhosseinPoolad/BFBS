@@ -1,0 +1,9 @@
+{
+ "index": 201,
+ "name": "philox_rng",
+ "domain": "Monte Carlo methods",
+ "language": "Verilog",
+ "description": "Philox4x32-10 counter-based random number generator (Random123 / NumPy), fully pipelined: 10 rounds of two 32x32 constant multiplies, key/stream/index load, one 128-bit block per clock",
+ "verified": true,
+ "notes": "TB: the 3 Random123 known-answer vectors plus ~3000 blocks against a behavioural model with request gaps"
+}
