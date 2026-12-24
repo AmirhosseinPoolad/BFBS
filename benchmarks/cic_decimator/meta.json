@@ -1,0 +1,4 @@
+{"index": 58, "name": "cic_decimator", "domain": "Data acquisition", "language": "Verilog",
+ "description": "Decimation filter for a 1-bit sigma-delta modulator: 4th-order CIC (34-bit wrapping integrators and combs) with run-time rate 8..256 and rate-independent gain, followed by a 31-tap droop-compensating decimate-by-2 FIR on one shared multiplier with pre-adder; 18-bit saturated output, bypass mode, only settled results after a restart",
+ "verified": true,
+ "notes": "TB: every result, clip flag, latency and result count vs a direct-form model (bits convolved with the boxcar^4 response, then the 31 taps) at all rates in both modes, with random bits, long runs, constants and gaps, 300 restarts/resets at random times; sines through a behavioural 2nd-order modulator check passband gain (+-0.1 dB), stopband (< -60 dB) and SNR (> 80 dB at R = 64). gen_coef.py designs the taps and writes coef.hex, which the model reads"}

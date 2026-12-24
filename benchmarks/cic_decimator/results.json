@@ -1,0 +1,19 @@
+{
+ "name": "cic_decimator",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1,
+ "atoms": 1644,
+ "luts": 582,
+ "ffs": 608,
+ "adders": 390,
+ "mults": 1,
+ "ram_slices": 34,
+ "ios": 29,
+ "atoms_no_io": 1615,
+ "nets": 1663,
+ "avg_fanout": 2.4,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {}
+}
