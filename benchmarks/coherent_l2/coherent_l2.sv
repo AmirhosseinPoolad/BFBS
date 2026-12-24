@@ -43,6 +43,10 @@
 // Event counters (stat_sel, stat_data one clock later): 0 L2 requests, 1 L2 hits, 2 L2 misses,
 // 3 grants without data, 4 probes sent, 5 probe acks with data, 6 PutM, 7 lines written to memory.
 //
+// Memories: the cache tag and data arrays have clocked reads (block RAM). The per-core request FIFOs
+// (4 x 69 bits) and the writeback buffer data (NWB x 512 bits) are small memories with asynchronous
+// reads (distributed RAM).
+//
 // NC, L1_SETS, L1_WAYS, L2_SETS, L2_WAYS and NWB must be powers of two, at least 2. NM is at least 2.
 
 // RAM with one write and one synchronous read port and a write enable per lane of L bits. The
