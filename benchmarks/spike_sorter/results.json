@@ -1,0 +1,19 @@
+{
+ "name": "spike_sorter",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 7,
+ "atoms": 25096,
+ "luts": 8044,
+ "ffs": 9169,
+ "adders": 6424,
+ "mults": 66,
+ "ram_slices": 1196,
+ "ios": 197,
+ "atoms_no_io": 24899,
+ "nets": 24697,
+ "avg_fanout": 2.4,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {}
+}

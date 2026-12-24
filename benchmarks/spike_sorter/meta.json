@@ -1,0 +1,9 @@
+{
+ "index": 220,
+ "name": "spike_sorter",
+ "domain": "Brain-computer interfaces",
+ "language": "SystemVerilog",
+ "description": "Real-time spike sorter for a 64-electrode array: per-channel nonlinear energy detector, history buffer, event queue, 64 parallel squared-distance template matchers with per-channel template memories, pipelined minimum tree",
+ "verified": true,
+ "notes": "TB: 8-channel, 8-template instance, 3000 frames of noisy synthetic recordings with overlapping spikes vs brute-force reference (407 events)"
+}
