@@ -1,0 +1,4 @@
+{"index": 72, "name": "packet_buffer", "domain": "Traffic management", "language": "SystemVerilog",
+ "description": "Shared-memory packet buffer: 8192 cells of 64 bytes, 128 queues linked in block RAM, 128-bit streams, per-queue static and dynamic (share of free memory) admission thresholds with whole-packet drop and constant-time cell return, byte-based deficit round-robin scheduler",
+ "verified": true,
+ "notes": "TB: whole-packet reference model stepped by the design's transactions; every drop (clock, queue, reason), the free cell count in every clock and every output beat compared, all cells free again after each phase. 64 cells / 8 queues: 59k packets with changing limits and quanta, stopped-scheduler backlogs, 300 one-clock resets (half of them with a parameter write waiting), full rate at 64-byte packets. Default size: 16.3k packets, all cells and all 128 queues filled, packets at the 16383-byte limit"}
