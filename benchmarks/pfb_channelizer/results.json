@@ -1,0 +1,21 @@
+{
+ "name": "pfb_channelizer",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 29,
+ "atoms": 43353,
+ "luts": 10228,
+ "ffs": 20234,
+ "adders": 9868,
+ "mults": 124,
+ "ram_slices": 2568,
+ "ios": 331,
+ "atoms_no_io": 43022,
+ "nets": 47956,
+ "avg_fanout": 2.2,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$not": 16
+ }
+}
