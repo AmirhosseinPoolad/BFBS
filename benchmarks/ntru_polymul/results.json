@@ -1,0 +1,19 @@
+{
+ "name": "ntru_polymul",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 25,
+ "atoms": 52664,
+ "luts": 31229,
+ "ffs": 11530,
+ "adders": 9872,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 33,
+ "atoms_no_io": 52631,
+ "nets": 52650,
+ "avg_fanout": 2.9,
+ "logic_depth": 2,
+ "comb_loops": false,
+ "other_cells": {}
+}

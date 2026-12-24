@@ -1,0 +1,9 @@
+{
+ "index": 214,
+ "name": "ntru_polymul",
+ "domain": "Lattice-based encryption",
+ "language": "SystemVerilog",
+ "description": "NTRU polynomial multiplier in Z_4096[x]/(x^821 - 1) with ternary operand: 821 parallel add/subtract accumulators, rotating ternary register, N clocks per product, multiply-accumulate mode, streaming I/O",
+ "verified": true,
+ "notes": "TB: full size, 6 products incl. extreme values, accumulate mode and operand reuse vs schoolbook cyclic convolution"
+}
