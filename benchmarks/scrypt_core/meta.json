@@ -1,0 +1,9 @@
+{
+ "index": 215,
+ "name": "scrypt_core",
+ "domain": "Password hashing",
+ "language": "SystemVerilog",
+ "description": "scrypt ROMix kernel (RFC 7914, N = 1024, r = 1, p = 1): 6 independent lanes, each a 1024x1024-bit block-RAM scratchpad and a Salsa20/8 core at one double round per clock",
+ "verified": true,
+ "notes": "TB: 3 lanes at full N, 3 blocks vs Python model validated against hashlib.scrypt"
+}

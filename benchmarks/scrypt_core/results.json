@@ -1,0 +1,19 @@
+{
+ "name": "scrypt_core",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 33,
+ "atoms": 61238,
+ "luts": 33338,
+ "ffs": 12390,
+ "adders": 9288,
+ "mults": 0,
+ "ram_slices": 6144,
+ "ios": 78,
+ "atoms_no_io": 61160,
+ "nets": 61200,
+ "avg_fanout": 3.0,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {}
+}
