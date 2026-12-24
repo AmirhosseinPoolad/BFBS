@@ -1,0 +1,9 @@
+{
+ "index": 212,
+ "name": "json_tokenizer",
+ "domain": "Data parsing",
+ "language": "SystemVerilog",
+ "description": "JSON structural scanner after simdjson stage 1: 32 bytes per clock, escape chain, string mask by prefix XOR, scalar starts, nesting depth and error checks, block FIFO, flattening to 4 token positions per clock",
+ "verified": true,
+ "notes": "TB: 120 random documents (nested containers, escape runs, corruption) vs byte-serial scanner, 9452 tokens"
+}

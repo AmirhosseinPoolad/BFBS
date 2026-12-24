@@ -1,0 +1,19 @@
+{
+ "name": "json_tokenizer",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 4,
+ "atoms": 7832,
+ "luts": 3643,
+ "ffs": 2044,
+ "adders": 1496,
+ "mults": 0,
+ "ram_slices": 302,
+ "ios": 347,
+ "atoms_no_io": 7485,
+ "nets": 7874,
+ "avg_fanout": 2.6,
+ "logic_depth": 131,
+ "comb_loops": false,
+ "other_cells": {}
+}
