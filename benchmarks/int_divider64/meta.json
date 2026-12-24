@@ -1,0 +1,9 @@
+{
+ "index": 203,
+ "name": "int_divider64",
+ "domain": "Integer division",
+ "language": "Verilog",
+ "description": "Single-cycle 64/64-bit signed/unsigned integer divider and remainder: fully unrolled 64-row restoring array between registers, RISC-V semantics for divide by zero and overflow",
+ "verified": true,
+ "notes": "TB: corner-case cross product and 3500 random operands of random magnitude vs simulator / and %"
+}
