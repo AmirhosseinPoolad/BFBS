@@ -1,0 +1,9 @@
+{
+ "index": 207,
+ "name": "lockin_array",
+ "domain": "Instrumentation",
+ "language": "SystemVerilog",
+ "description": "128-channel digital lock-in amplifier: serial ADC inputs, per-channel gain calibration, I/Q demodulation against a shared table-based reference oscillator, two cascaded one-pole filters per phase, snapshot readout",
+ "verified": true,
+ "notes": "TB: 8-channel instance, 1500 frames bit-exact vs behavioural model plus recovered amplitude/phase check"
+}

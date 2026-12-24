@@ -1,0 +1,22 @@
+{
+ "name": "lockin_array",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 22,
+ "atoms": 91964,
+ "luts": 29758,
+ "ffs": 42043,
+ "adders": 19506,
+ "mults": 384,
+ "ram_slices": 16,
+ "ios": 257,
+ "atoms_no_io": 91707,
+ "nets": 159627,
+ "avg_fanout": 2.0,
+ "logic_depth": 2,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 512,
+  "$not": 512
+ }
+}
