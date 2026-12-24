@@ -1,0 +1,22 @@
+{
+ "name": "evm_core",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 26,
+ "atoms": 27396,
+ "luts": 15040,
+ "ffs": 4620,
+ "adders": 6430,
+ "mults": 10,
+ "ram_slices": 1061,
+ "ios": 235,
+ "atoms_no_io": 27161,
+ "nets": 28915,
+ "avg_fanout": 3.3,
+ "logic_depth": 12,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 5,
+  "$not": 2
+ }
+}

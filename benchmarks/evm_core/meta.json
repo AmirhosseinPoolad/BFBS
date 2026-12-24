@@ -1,0 +1,9 @@
+{
+ "index": 219,
+ "name": "evm_core",
+ "domain": "Smart contracts",
+ "language": "SystemVerilog",
+ "description": "Ethereum virtual machine core: 256-bit stack machine with 512-bit iterative multiply and divide units, MULMOD/EXP, unaligned 256-bit banked memory, hashed key/value storage, jump-destination analysis and gas metering, all state in block RAM",
+ "verified": true,
+ "notes": "TB: 160 bytecode programs (loop, overflow, bad jump, memory limit, random mixes of every supported opcode) vs Python EVM model: status, gas, stack, memory, return range"
+}
