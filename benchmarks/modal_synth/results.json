@@ -1,0 +1,22 @@
+{
+ "name": "modal_synth",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 44,
+ "atoms": 146020,
+ "luts": 52279,
+ "ffs": 65553,
+ "adders": 26589,
+ "mults": 1536,
+ "ram_slices": 0,
+ "ios": 63,
+ "atoms_no_io": 145957,
+ "nets": 219723,
+ "avg_fanout": 2.2,
+ "logic_depth": 2,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 512,
+  "$not": 512
+ }
+}

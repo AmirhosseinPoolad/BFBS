@@ -1,0 +1,9 @@
+{
+ "index": 208,
+ "name": "modal_synth",
+ "domain": "Physical modelling synthesis",
+ "language": "SystemVerilog",
+ "description": "Modal physical-modelling synthesizer: 512 parallel two-pole damped resonators with loadable coefficients driven by a common excitation force, pipelined mixing tree, saturated 24-bit output, one sample per clock",
+ "verified": true,
+ "notes": "TB: 16-mode instance, 6000 samples of impulse and noise excitation bit-exact vs 64-bit model, decay check"
+}
