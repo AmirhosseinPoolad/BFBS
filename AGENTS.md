@@ -26,11 +26,16 @@ scripts—do not edit them by hand.
 Keep memory and compute usage in mind when running simulations or syntheses concurrently
 (especially for large >1M-atom designs).
 
-1. Run `python3 scripts/diversity.py --suggest 3` to get target profiles with the largest Vendi gain.
-2. Pick a real design targeting one of those profiles. Estimate its metrics using the knobs below
-   and compare candidates with `python3 scripts/diversity.py --candidate '<json>'` (a negative gain
-   indicates a near-duplicate).
-3. Write behavioral, portable RTL in `benchmarks/<name>/`:
+1. Check open GitHub issues (`gh issue list`) for benchmarks already in progress by other agents,
+   and run `python3 scripts/diversity.py --suggest 3` to get target profiles with the largest Vendi
+   gain.
+2. Pick a real design targeting one of those profiles, avoiding designs already claimed in open
+   issues. Estimate its metrics using the knobs below and compare candidates with
+   `python3 scripts/diversity.py --candidate '<json>'` (a negative gain indicates a near-duplicate).
+3. Open a GitHub issue (`gh issue create`) for the in-progress benchmark (benchmark `<name>`,
+   domain, brief description, and estimated metrics) before writing RTL so other agents can
+   coordinate and avoid duplicate work.
+4. Write behavioral, portable RTL in `benchmarks/<name>/`:
    - Infer `*` for DSPs and `reg [...] mem [...]` with synchronous reads for BRAM; do not
      instantiate hard macros.
    - Keep I/O modest (well under ~400 pins); use narrow streaming or load interfaces for wide data.
@@ -42,13 +47,15 @@ Keep memory and compute usage in mind when running simulations or syntheses conc
      - In SystemVerilog, use packed arrays (`logic [N-1:0][7:0] x`) for registers; keep unpacked
        arrays for real memories only.
      - Use `localparam`, not functions with `/` or `%`, for elaboration-time index math.
-4. When a golden reference is practical, write a self-checking testbench and run
+5. When a golden reference is practical, write a self-checking testbench and run
    `scripts/sim.sh <name>`. Write `meta.json` with the next free `index` and `verified` matching
    simulation.
-5. Run `scripts/synth.sh <name>` (generic Yosys 6-LUT synthesis + `results.json`; no place & route).
-6. If synthesis fails, fix the RTL and rerun. Do **not** resize, redesign, or swap a design because
+6. Run `scripts/synth.sh <name>` (generic Yosys 6-LUT synthesis + `results.json`; no place & route).
+7. If synthesis fails, fix the RTL and rerun. Do **not** resize, redesign, or swap a design because
    its measured profile or Vendi gain differs from the prediction—keep the measured result.
-7. Run `python3 scripts/make_table.py` to regenerate the tables and diversity report.
+8. Run `python3 scripts/make_table.py` to regenerate the tables and diversity report.
+9. Keep the issue open until the benchmark is merged into `master` (Say `Closes #<issue>` in
+   the PR).
 
 ## Diversity & atom-counting knobs
 

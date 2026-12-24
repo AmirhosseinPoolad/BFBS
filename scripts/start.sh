@@ -2,11 +2,11 @@
 # Usage: scripts/start.sh [--agent agy|codex|claude] [N] [-- extra-cli-args...]
 #        scripts/start.sh [agy|codex|claude] [N] [-- extra-cli-args...]
 #
-# Runs the benchmark-generation loop headless until N benchmarks exist (default 50).
+# Runs the benchmark-generation loop headless to add N new benchmarks (default 50).
 # Agent selection order: --agent / positional agent > $AGENT > auto-detect (agy, codex, claude).
 # Interactive alternatives:
 #   agy / claude : run `/grow-benches N`
-#   codex        : run `$grow-benches` with target N
+#   codex        : run `$grow-benches` to add N new benchmarks
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -40,7 +40,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 N="${N:-50}"
-[[ "$N" =~ ^[1-9][0-9]*$ ]] || { echo "invalid target count: $N" >&2; exit 2; }
+[[ "$N" =~ ^[1-9][0-9]*$ ]] || { echo "invalid count: $N" >&2; exit 2; }
 
 if [[ -z "$agent" ]]; then
   for candidate in agy codex claude; do
@@ -68,7 +68,7 @@ case "$agent" in
     ;;
   codex)
     exec codex exec --sandbox workspace-write "${extra_args[@]}" \
-      "Follow the grow-benches skill (.agents/skills/grow-benches/SKILL.md) and AGENTS.md to grow the benchmark suite to N=$N benchmarks."
+      "Follow the grow-benches skill (.agents/skills/grow-benches/SKILL.md) and AGENTS.md to add N=$N new benchmarks to the suite."
     ;;
   claude)
     exec claude -p "/grow-benches $N" --permission-mode acceptEdits \
