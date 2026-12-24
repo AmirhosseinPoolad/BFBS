@@ -1,0 +1,9 @@
+{
+ "index": 205,
+ "name": "bigint_mul",
+ "domain": "Big-integer arithmetic",
+ "language": "SystemVerilog",
+ "description": "Pipelined 512x512 to 1024-bit integer multiplier: 32x32 array of 16x16 multipliers, even/odd product rows, 5-level registered adder tree, new operands every clock internally, 64-bit serial word ports and tag",
+ "verified": true,
+ "notes": "TB: 60 random, all-ones, sparse and short operand pairs with input gaps vs simulator product"
+}

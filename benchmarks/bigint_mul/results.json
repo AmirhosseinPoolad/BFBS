@@ -1,0 +1,19 @@
+{
+ "name": "bigint_mul",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 14,
+ "atoms": 107103,
+ "luts": 2082,
+ "ffs": 70241,
+ "adders": 33544,
+ "mults": 1024,
+ "ram_slices": 0,
+ "ios": 212,
+ "atoms_no_io": 106891,
+ "nets": 137750,
+ "avg_fanout": 1.8,
+ "logic_depth": 2,
+ "comb_loops": false,
+ "other_cells": {}
+}
