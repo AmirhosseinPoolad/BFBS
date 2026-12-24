@@ -1,0 +1,9 @@
+{
+ "index": 211,
+ "name": "fp128_add",
+ "domain": "Extended precision arithmetic",
+ "language": "SystemVerilog",
+ "description": "IEEE 754 binary128 (quad precision) adder/subtractor: single-path combinational align, add, leading-zero count, subnormal-aware normalize and round between registers, 5 rounding modes, exception flags",
+ "verified": true,
+ "notes": "TB: 4196 vectors from exact Python integer arithmetic: special-value cross product, near cancellation, alignment boundaries, subnormals, overflow, all rounding modes"
+}

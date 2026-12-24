@@ -1,0 +1,19 @@
+{
+ "name": "fp128_add",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 2,
+ "atoms": 3650,
+ "luts": 2407,
+ "ffs": 392,
+ "adders": 582,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 269,
+ "atoms_no_io": 3381,
+ "nets": 3520,
+ "avg_fanout": 3.1,
+ "logic_depth": 62,
+ "comb_loops": false,
+ "other_cells": {}
+}
