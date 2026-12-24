@@ -1,0 +1,21 @@
+{
+ "name": "sm4_ctr",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 4,
+ "atoms": 11071,
+ "luts": 3738,
+ "ffs": 5684,
+ "adders": 202,
+ "mults": 0,
+ "ram_slices": 1184,
+ "ios": 263,
+ "atoms_no_io": 10808,
+ "nets": 10941,
+ "avg_fanout": 2.6,
+ "logic_depth": 2,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 165
+ }
+}

@@ -1,0 +1,9 @@
+{
+ "index": 213,
+ "name": "sm4_ctr",
+ "domain": "National cryptography standards",
+ "language": "Verilog",
+ "description": "SM4 block cipher (GB/T 32907) in counter mode: fully unrolled 32-round pipeline with logic S-boxes, on-chip key schedule, RAM delay line for data, one 128-bit block per clock",
+ "verified": true,
+ "notes": "TB: GB/T 32907 standard vector plus 252 CTR blocks under 4 keys from a Python model validated with the standard's 1,000,000-iteration vector"
+}
