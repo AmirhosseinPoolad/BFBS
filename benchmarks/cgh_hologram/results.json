@@ -1,0 +1,22 @@
+{
+ "name": "cgh_hologram",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 2567,
+ "atoms": 1572455,
+ "luts": 564175,
+ "ffs": 695856,
+ "adders": 242049,
+ "mults": 4288,
+ "ram_slices": 65969,
+ "ios": 118,
+ "atoms_no_io": 1572337,
+ "nets": 1696141,
+ "avg_fanout": 2.4,
+ "logic_depth": 9,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1,
+  "$not": 17
+ }
+}

@@ -1,0 +1,9 @@
+{
+ "index": 81,
+ "name": "cgh_hologram",
+ "domain": "Holography",
+ "language": "SystemVerilog",
+ "description": "Computer-generated hologram of up to 4096 light points: systolic array of 64 x 32 pixels, each adding one point per clock (Fresnel phase, cos/sin table in block RAM, two multiply-accumulators); 26-clock CORDIC lanes turn the complex sums into 8-bit phase (kinoform) or clipped real part, 8 pixels per clock",
+ "verified": true,
+ "notes": "Self-checking TB with its own reference (direct sum over the points, $cos/$sin/$atan2): complex sums compared exactly at the shadow registers, output pixels exactly, except that arg U may be either neighbour within 0.0005 step of a rounding boundary; the angle of every sum before the rounding to 8 bits within 0.0005 step of $atan2; the fixed-point sums are also checked against the wave formula in real arithmetic. Simulated: 8 x 4 pixels with 64 points and 4 x 16 pixels with 16 points, 669 frames each (full scale of both components and signs, all shifts, largest frames, output stalls, points loaded during a frame, one-clock resets at 160 offsets, each followed by complete frames, exact clocks per frame, frames started in the first idle clock, busy in every clock); and the default size with 4 frames of 1 or 2 blocks, 40 to 4096 points, not a complete 2048 x 2048 hologram. The run takes 30 to 45 minutes in Icarus: raise SIM_TIMEOUT for scripts/sim.sh."
+}
