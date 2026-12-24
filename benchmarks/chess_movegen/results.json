@@ -1,0 +1,22 @@
+{
+ "name": "chess_movegen",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 583,
+ "atoms": 139314,
+ "luts": 102110,
+ "ffs": 24874,
+ "adders": 5827,
+ "mults": 0,
+ "ram_slices": 6393,
+ "ios": 110,
+ "atoms_no_io": 139204,
+ "nets": 145904,
+ "avg_fanout": 3.6,
+ "logic_depth": 12,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 413,
+  "$not": 1
+ }
+}
