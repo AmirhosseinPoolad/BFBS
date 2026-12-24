@@ -1,0 +1,21 @@
+{
+ "name": "lorenz_ensemble",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 337,
+ "atoms": 350211,
+ "luts": 236814,
+ "ffs": 10273,
+ "adders": 102534,
+ "mults": 449,
+ "ram_slices": 0,
+ "ios": 141,
+ "atoms_no_io": 350070,
+ "nets": 382247,
+ "avg_fanout": 3.0,
+ "logic_depth": 111,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 448
+ }
+}

@@ -1,0 +1,9 @@
+{
+ "index": 217,
+ "name": "lorenz_ensemble",
+ "domain": "Chaotic dynamics",
+ "language": "SystemVerilog",
+ "description": "Ensemble of 64 Lorenz-63 systems integrated by explicit Euler in binary32: each member has 7 combinational FP multipliers and 7 adders and advances one step per clock, pipelined max tree for ensemble spread",
+ "verified": true,
+ "notes": "TB: 4-member instance, 3000 chaotic steps bit-exact vs NumPy float32 at 5 checkpoints including spread"
+}
