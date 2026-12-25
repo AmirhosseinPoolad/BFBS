@@ -1,0 +1,22 @@
+{
+ "name": "dwt97",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 6,
+ "atoms": 7205,
+ "luts": 1431,
+ "ffs": 3296,
+ "adders": 1343,
+ "mults": 9,
+ "ram_slices": 1002,
+ "ios": 124,
+ "atoms_no_io": 7081,
+ "nets": 6749,
+ "avg_fanout": 2.3,
+ "logic_depth": 9,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 21,
+  "$not": 11
+ }
+}

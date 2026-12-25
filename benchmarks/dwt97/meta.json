@@ -1,0 +1,9 @@
+{
+ "index": 90,
+ "name": "dwt97",
+ "domain": "Image coding",
+ "language": "SystemVerilog",
+ "description": "Forward 2-D 9/7 wavelet transform of JPEG 2000 (irreversible path) for images up to 4096 columns, 1 to 5 levels, one sample per clock: one row and one column lifting engine shared by all levels, line-based with row buffers and column state in block RAM, 22-bit fixed point",
+ "verified": true,
+ "notes": "gen_images.py computes the expected coefficients with a whole-image integer model and compares every image with a double-precision convolution with the 9/7 analysis filters (largest difference 0.59 of a sample step). TB compares every coefficient bit by bit with its level, band and position: 246 images with up to 64 columns (all sizes from 2 x 2 to 12 x 12, the least size of every number of levels, full-scale patterns that drive each lifting step to its largest value, random stalls, refused configurations, one-clock resets at every clock of four images, each followed by a checked image at once or after idle clocks, and the output blocked and released in turn) and 5 images at the default size, among them 4096 x 24 with 5 levels at one sample per clock and 2 x 8191. The sim takes 10 to 15 minutes: set SIM_TIMEOUT above the 600 s default of scripts/sim.sh"
+}
