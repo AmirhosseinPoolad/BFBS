@@ -1,0 +1,9 @@
+{
+ "index": 97,
+ "name": "fp64_divsqrt",
+ "domain": "Floating point",
+ "language": "SystemVerilog",
+ "description": "IEEE 754 binary64 divide and square root unit: radix-4 SRT recurrence with carry-save residual and one digit table for both operations, on-the-fly quotient conversion, all five RISC-V rounding modes, subnormal operands and results, exception flags, 37 clocks per operation",
+ "verified": true,
+ "notes": "gen_vectors.py computes results and flags with exact integer arithmetic, compares them with the host's floating-point unit in the four modes it has, and proves the digit table for every step with rational bounds. TB checks 35056 operations (all pairs of 48 special values, all rounding modes, subnormals, range ends, near-midpoint quotients and roots, borders of the digit table) with result, flags and latency under random stalls, 6000 random operations against the simulator's real arithmetic, and one-clock resets at every clock of an operation"
+}
