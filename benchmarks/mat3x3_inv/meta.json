@@ -1,0 +1,8 @@
+{
+  "name": "mat3x3_inv",
+  "domain": "Geodesy",
+  "language": "Verilog",
+  "description": "Single-cycle combinational 3x3 fixed-point matrix determinant, adjugate, and inverse unit with normalized unrolled restoring reciprocal divider",
+  "verified": true,
+  "notes": "Q1.6 inputs, Q5.6 outputs; verified against bit-exact integer reference and A*A^-1 ~= I across identity, diagonal, rotation/permutation, singular, and 30 random invertible matrices"
+}

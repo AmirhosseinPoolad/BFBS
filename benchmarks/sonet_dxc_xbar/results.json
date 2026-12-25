@@ -1,0 +1,21 @@
+{
+ "name": "sonet_dxc_xbar",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 23,
+ "atoms": 15723,
+ "luts": 13717,
+ "ffs": 1944,
+ "adders": 0,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 62,
+ "atoms_no_io": 15661,
+ "nets": 15699,
+ "avg_fanout": 5.2,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 66
+ }
+}

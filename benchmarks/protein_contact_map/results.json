@@ -1,0 +1,22 @@
+{
+ "name": "protein_contact_map",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 321,
+ "atoms": 505690,
+ "luts": 222715,
+ "ffs": 49386,
+ "adders": 180238,
+ "mults": 6144,
+ "ram_slices": 47104,
+ "ios": 103,
+ "atoms_no_io": 505587,
+ "nets": 733995,
+ "avg_fanout": 2.4,
+ "logic_depth": 43,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 3968,
+  "$scopeinfo": 2176
+ }
+}

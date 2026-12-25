@@ -1,0 +1,23 @@
+{
+ "name": "cdma_rake_bank",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 52,
+ "atoms": 121002,
+ "luts": 97463,
+ "ffs": 14093,
+ "adders": 8326,
+ "mults": 1024,
+ "ram_slices": 0,
+ "ios": 96,
+ "atoms_no_io": 120906,
+ "nets": 508242,
+ "avg_fanout": 1.7,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 16655,
+  "$not": 256,
+  "$scopeinfo": 576
+ }
+}

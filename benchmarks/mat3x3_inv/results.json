@@ -1,0 +1,21 @@
+{
+ "name": "mat3x3_inv",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1,
+ "atoms": 4214,
+ "luts": 2274,
+ "ffs": 206,
+ "adders": 1632,
+ "mults": 30,
+ "ram_slices": 0,
+ "ios": 72,
+ "atoms_no_io": 4142,
+ "nets": 4647,
+ "avg_fanout": 3.0,
+ "logic_depth": 49,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 2
+ }
+}

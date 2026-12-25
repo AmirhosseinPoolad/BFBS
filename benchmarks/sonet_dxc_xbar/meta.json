@@ -1,0 +1,4 @@
+{"name": "sonet_dxc_xbar", "domain": "Telecommunications", "language": "Verilog",
+ "description": "Non-blocking 64x64 SONET/SDH STS-1 digital cross-connect crossbar with programmable unicast/multicast connection map and per-channel BIP-8 parity monitoring",
+ "verified": true,
+ "notes": "TB: 64x64 reset-default identity, multi-frame BIP-8 accumulation and bip_clear, reverse permutation with XOR cancellation, 1-to-64 multicast, 10 random full permutations, and 4 random many-to-one frames"}

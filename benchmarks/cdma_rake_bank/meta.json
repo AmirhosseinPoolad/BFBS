@@ -1,0 +1,4 @@
+{"name": "cdma_rake_bank", "domain": "Cellular baseband", "language": "Verilog",
+ "description": "64-user WCDMA/IS-95 4-finger Rake receiver despreader and complex Maximal Ratio Combining (MRC) baseband bank",
+ "verified": true,
+ "notes": "Verified with N_USERS=4 against integer golden model: orthogonal Walsh-32 codes (zero interference), 4-path complex multipath phase-rotated QPSK recovery, saturation corners, and 20 randomized streaming symbols"}
