@@ -1,0 +1,9 @@
+{
+ "index": 94,
+ "name": "image_warp",
+ "domain": "Geometric imaging",
+ "language": "SystemVerilog",
+ "description": "Lens-distortion and affine image warp for RGB 8:8:8 video, one output pixel per clock: affine map by exact running sums, Brown-Conrady lens model (three radial, two tangential terms) in fixed point, source position with 8 fraction bits, bilinear filter with border colour or edge clamping, two frame buffers of 1024x768 in 4 banks each, staged registers taken over between frames, damaged input frames dropped",
+ "verified": true,
+ "notes": "TB compares every output pixel with a model that evaluates the documented formulas directly, and cfg_ready, s_ready, m_valid and busy with a clock-level model in every clock; four 40x30 pictures (shift, rotation, lens correction, clamped wide view) are also compared with gen_warp.py, which checks its integer results against floating point. Sizes 16x8, 64x36 and 4x2: random frames, register sets, gaps, stalls and damaged frames. 4096x2 and 4x4096: the whole picture upright and turned by 180 degrees, then random frames without output stalls. At 16x8 also every register alone, IN_SIZE written at each clock of a frame, all saturations in both directions, 4096-wide and 4096-high outputs, the last lines of a 4096x4096 output (the lines between skipped by hierarchical access) and a one-clock reset at each of 420 clocks of a run, each followed by a checked run. Default size 1024x768: three full input frames with lens correction, a half turn and a reduction to 160x120; no reset during a run and no saturation there. The sim takes 14 to 23 minutes (raise SIM_TIMEOUT for scripts/sim.sh, e.g. to 3600)"
+}
