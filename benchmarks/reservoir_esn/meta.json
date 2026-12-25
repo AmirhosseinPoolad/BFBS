@@ -1,0 +1,9 @@
+{
+ "index": 98,
+ "name": "reservoir_esn",
+ "domain": "Time-series prediction",
+ "language": "SystemVerilog",
+ "description": "Echo-state network (reservoir computing) of up to 8192 leaky neurons in 64 columns by 128 rows: 512 recurrent and 64 input synapses per clock with free 18-bit weights and source rows and a programmable column rotation per slot, 64 interpolated table activations, leak stage, trained linear readout of up to 64 outputs with 256 multipliers, outputs fed back as inputs for free-running prediction, streaming input and output with a double input buffer, host port for all memories and states",
+ "verified": true,
+ "notes": "TB compares every output word and state read with a 64-bit model of the documented equations, evaluated synapse by synapse, and cfg_ready, busy, s_ready, m_valid and cfg_rvalid with a clock-level model in every clock, so the documented step time is checked too. A trained 128-neuron network from gen_esn.py predicts the Mackey-Glass series for 150 steps from inputs and 100 steps from its own output, bit exact against the script's integer model, which the script checks against floating point. Five sizes with random networks, input gaps and output stalls, from P=K=R=2, D=4 to the default. At P=8 also every width at its largest sums, FREE and STEPS ranges, NIN changed inside a vector, free steps against waiting vectors, and a one-clock reset at each of 260 clocks of a run, each followed by a checked run, and host reads and writes offered during a reset. Default size (P=64, K=8, R=128, D=1024): 16 steps over all synapse addresses in both row lengths, including the largest sums; memories there are loaded by hierarchical copy with about 8000 words replaced through the host port; no reset, input gap or output stall during a run at that size. The sim takes 73 to 80 minutes (raise SIM_TIMEOUT for scripts/sim.sh, e.g. to 10800)"
+}
