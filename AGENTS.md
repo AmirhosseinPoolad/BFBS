@@ -16,15 +16,16 @@ scripts—do not edit them by hand.
 
 `meta.json`:
 ```json
-{"index": 7, "name": "sha256_core", "domain": "Cryptography", "language": "Verilog",
+{"name": "sha256_core", "domain": "Cryptography", "language": "Verilog",
  "description": "FIPS 180-4 SHA-256, one round per cycle", "verified": true,
  "notes": "test vectors: 'abc', 2-block NIST message"}
 ```
 
 ## Workflow
 
-Keep memory and compute usage in mind when running simulations or syntheses concurrently
-(especially for large >1M-atom designs).
+Create a new git branch from `master` before starting (do not commit directly to `master`). Keep
+memory and compute usage in mind when running simulations or syntheses concurrently (especially for
+large >1M-atom designs).
 
 1. Check open GitHub issues (`gh issue list`) for benchmarks already in progress by other agents,
    and run `python3 scripts/diversity.py --suggest 3` to get target profiles with the largest Vendi
@@ -48,14 +49,16 @@ Keep memory and compute usage in mind when running simulations or syntheses conc
        arrays for real memories only.
      - Use `localparam`, not functions with `/` or `%`, for elaboration-time index math.
 5. When a golden reference is practical, write a self-checking testbench and run
-   `scripts/sim.sh <name>`. Write `meta.json` with the next free `index` and `verified` matching
-   simulation.
+   `scripts/sim.sh <name>`. Write `meta.json` with `verified` matching simulation.
 6. Run `scripts/synth.sh <name>` (generic Yosys 6-LUT synthesis + `results.json`; no place & route).
 7. If synthesis fails, fix the RTL and rerun. Do **not** resize, redesign, or swap a design because
    its measured profile or Vendi gain differs from the prediction—keep the measured result.
 8. Run `python3 scripts/make_table.py` to regenerate the tables and diversity report.
-9. Keep the issue open until the benchmark is merged into `master` (Say `Closes #<issue>` in
-   the PR).
+9. Commit the finished benchmark (and regenerated tables) to the branch (do not add any
+   `Co-Authored-By` tags).
+
+When all benchmarks are done, push the branch and open a PR against `master` (`gh pr create`),
+including `Closes #<issue>` for each benchmark's issue so they stay open until merged.
 
 ## Diversity & atom-counting knobs
 

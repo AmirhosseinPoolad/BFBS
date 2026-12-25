@@ -1,3 +1,3 @@
-{"index": 27, "name": "median5x5", "domain": "Image processing", "language": "SystemVerilog",
+{"name": "median5x5", "domain": "Image processing", "language": "SystemVerilog",
  "description": "5x5 median filter for a 256-pixel-wide raster stream, 1 pixel/clock: 4 line buffers + window as a free-running register chain, 25 pixels + 7 pads through an unpipelined 32-key Batcher odd-even merge network (median output cone), interior-pixel valid",
  "verified": true, "notes": "TB: two back-to-back 256x24 frames with salt-and-pepper noise and a constant patch; all 10080 interior outputs vs sorted-neighbourhood median"}

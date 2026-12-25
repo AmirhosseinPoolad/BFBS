@@ -1,3 +1,3 @@
-{"index": 18, "name": "cm_sketch", "domain": "Streaming analytics", "language": "SystemVerilog",
+{"name": "cm_sketch", "domain": "Streaming analytics", "language": "SystemVerilog",
  "description": "Count-Min sketch frequency estimator for 32-bit flow keys: 8 ingest lanes, each with a private 4 x 32768 sketch of 32-bit counters (one dual-port BRAM per lane and row), H3 hashing, read-modify-write with forwarding, merged min-of-sums point query, clear sweep, stream-length counter",
  "verified": true, "notes": "TB: software model of all counters (same H3 constants), skewed key streams with bursts, 720 queries must match the model exactly and be >= the true count; clear and re-stream"}

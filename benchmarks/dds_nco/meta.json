@@ -1,3 +1,3 @@
-{"index": 16, "name": "dds_nco", "domain": "Communications", "language": "Verilog",
+{"name": "dds_nco", "domain": "Communications", "language": "Verilog",
  "description": "4-channel quadrature DDS/NCO: 32-bit phase accumulators with programmable tuning word and phase offset, 12-bit phase into quarter-wave 1024x15 sine ROM (dual-read BRAM per channel for sin/cos), quadrant folding, signed 16-bit outputs",
  "verified": true, "notes": "TB: random FTW/offset programming, en gaps, sync_clr; cycle-accurate model with $sin-built table plus |err|<=52 LSB vs ideal sin/cos"}

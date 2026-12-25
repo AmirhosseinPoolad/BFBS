@@ -1,3 +1,3 @@
-{"index": 21, "name": "sha256d_miner", "domain": "Cryptocurrency", "language": "SystemVerilog",
+{"name": "sha256d_miner", "domain": "Cryptocurrency", "language": "SystemVerilog",
  "description": "Bitcoin proof-of-work scanner: 4 fully unrolled double-SHA256 pipelines (2 x 64 registered rounds, on-the-fly message schedule), one nonce per core per clock from a host-supplied midstate and header tail, configurable share test (H7 mask + H6 target), golden-nonce reporting",
  "verified": true, "notes": "vectors from gen_vectors.py (Python hashlib): Bitcoin genesis header finds nonce 2083236893 at difficulty 1; exact golden-nonce sets for a 1/256 share mask and for a random header across the 2^32 nonce wrap"}

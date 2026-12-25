@@ -1,4 +1,4 @@
-{"index": 43, "name": "seismic_fdtd", "domain": "Geophysics", "language": "Verilog",
+{"name": "seismic_fdtd", "domain": "Geophysics", "language": "Verilog",
  "description": "2D acoustic finite-difference wave propagation for seismic modelling/RTM with temporal blocking: 64 shots, each a 256x256 wavefield RAM {v2, p(t-1), p(t)} streamed through a cascade of 16 time-step engines per pass (8 line buffers + column delays forming an 8th-order 9x9 cross stencil, 4W+5 centre delay, 6 multipliers, leapfrog update with saturation, zero boundaries), in-place write-back",
  "verified": true,
  "notes": "TB (2 shots, 16x12 grid, T=3, 2 passes per run, 2 runs = 12 time steps): every wavefield word compared with a bit-exact behavioral model (Q3.14 8th-order coefficients, random fields and velocity, a saturating source point)"}

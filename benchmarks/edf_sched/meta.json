@@ -1,3 +1,3 @@
-{"index": 36, "name": "edf_sched", "domain": "Real-time systems", "language": "Verilog",
+{"name": "edf_sched", "domain": "Real-time systems", "language": "Verilog",
  "description": "Hardware preemptive EDF scheduler for 16 periodic tasks (RTOS co-processor): per-task period/offset/release/absolute-deadline registers, tick-driven job release, deadline-miss detection, earliest-deadline selection by linear wrap-safe scan (lowest-index ties), completed-job counters in BRAM with RMW forwarding and clear sweep, per-task miss counters",
  "verified": true, "notes": "TB: 3 task sets (harmonic, random, overloaded) with a TB CPU executing jobs for random WCETs; cycle-level EDF model checks run_valid/run_task/now every cycle and per-task completed/miss counters"}

@@ -1,3 +1,3 @@
-{"index": 17, "name": "oem_sorter", "domain": "Sorting", "language": "SystemVerilog",
+{"name": "oem_sorter", "domain": "Sorting", "language": "SystemVerilog",
  "description": "Batcher odd-even merge sorting network for 128 x 32-bit keys: 28 comparator layers (1471 compare-and-swap units), pipeline register every 3 layers, 4-key/beat streaming deserializer and serializer",
  "verified": true, "notes": "TB: 40 frames (random, heavy duplicates, presorted, reverse, mixed-magnitude) with random input gaps, checked against a reference sort"}

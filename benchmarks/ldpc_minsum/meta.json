@@ -1,4 +1,4 @@
-{"index": 48, "name": "ldpc_minsum", "domain": "Error correction", "language": "Verilog",
+{"name": "ldpc_minsum", "domain": "Error correction", "language": "Verilog",
  "description": "Fully parallel QC-LDPC decoder, offset min-sum, one iteration per clock: regular (3,6) code with 3x6 base matrix of 1024x1024 circulants (n = 6144), per-edge message registers, all 3Z check nodes (min1/min2/argmin/sign) and 6Z variable nodes evaluated every clock, hard decisions and full syndrome for early termination, 6-bit LLRs",
  "verified": true,
  "notes": "TB (Z = 32, n = 192): 7 AWGN frames from gen_vectors.py (QC encoder + bit-exact offset min-sum model); success flag, iteration count and all decoded bits match, including non-converging frames"}

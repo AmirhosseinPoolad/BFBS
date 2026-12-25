@@ -22,10 +22,10 @@ def load():
         if not os.path.exists(mp): continue
         m = json.load(open(mp)); r = json.load(open(rp)) if os.path.exists(rp) else {}
         rows.append((m, r))
-    rows.sort(key=lambda mr: mr[0].get("index", 1e9))
+    rows.sort(key=lambda mr: (mr[1].get("atoms") if mr[1].get("atoms") is not None else float("inf"), mr[0]["name"]))
     return rows
 
-COLS = ["#", "Name", "Domain", "Lang", "Atoms", "Size", "Logic depth",
+COLS = ["Name", "Domain", "Lang", "Atoms", "Size", "Logic depth",
         "LUT %", "FF %", "Adder %", "Mult %", "RAM %", "IO %", "Avg fanout",
         "Sim-verified", "Status", "Description"]
 
@@ -34,7 +34,7 @@ def pct(x, tot):
 
 def row(m, r):
     a = r.get("atoms") or 0
-    return [m.get("index", ""), m["name"], m["domain"], m["language"], r.get("atoms", ""),
+    return [m["name"], m["domain"], m["language"], r.get("atoms", ""),
             size_bin(r.get("atoms")), r.get("logic_depth", ""),
             pct(r.get("luts", 0), a), pct(r.get("ffs", 0), a), pct(r.get("adders", 0), a),
             pct(r.get("mults", 0), a), pct(r.get("ram_slices", 0), a), pct(r.get("ios", 0), a),
@@ -64,7 +64,7 @@ def write_readme(rows):
            "**Atoms** is the size after generic Yosys synthesis, counting 6-LUTs, flip-flops, "
            "adder bits, multipliers, RAM slices (one data bit, up to 2048 deep) and I/O bits.", "",
            "| Benchmark | Description | Atoms |", "|---|---|--:|"]
-    for m, r in sorted(rows, key=lambda mr: mr[1].get("atoms") or float("inf")):
+    for m, r in rows:
         desc = m["description"].replace("|", "/")
         out.append(f"| [{m['name']}](benchmarks/{m['name']}) | {desc} | {human(r.get('atoms'))} |")
     with open(path, "w") as f:

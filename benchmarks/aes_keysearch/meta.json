@@ -1,4 +1,4 @@
-{"index": 46, "name": "aes_keysearch", "domain": "Cryptanalysis", "language": "Verilog",
+{"name": "aes_keysearch", "domain": "Cryptanalysis", "language": "Verilog",
  "description": "AES-128 reduced-keyspace known-plaintext key search: 40 fully unrolled 11-stage pipelined AES-128 cores (logic S-boxes, on-the-fly pipelined key expansion), one trial key per core per clock over the low 40 key bits, ciphertext compare and first-hit key capture per core, narrow config/readout",
  "verified": true,
  "notes": "TB (4 cores): vectors from gen_vectors.py (Python cryptography AES): FIPS-197 C.1 key at offset 0, a random key hidden at offset 37 (core and key recovered), and a range without the key (no hit)"}

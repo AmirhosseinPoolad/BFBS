@@ -1,3 +1,3 @@
-{"index": 26, "name": "trivium_ks", "domain": "Cryptography", "language": "Verilog",
+{"name": "trivium_ks", "domain": "Cryptography", "language": "Verilog",
  "description": "Trivium stream cipher (eSTREAM), bit-serial: 288-bit state in three free-running shift registers (93/84/111), key/IV loaded through the register inputs over 111 clocks, 1152 blank rounds, one keystream bit per clock",
  "verified": true, "notes": "TB: direct model of the specification (parallel state init, 4x288 rounds) for 6 key/IV pairs incl. all-zero/all-one and a mid-stream re-init, 10300 keystream bits"}

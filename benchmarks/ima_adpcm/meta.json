@@ -1,3 +1,3 @@
-{"index": 33, "name": "ima_adpcm", "domain": "Audio", "language": "Verilog",
+{"name": "ima_adpcm", "domain": "Audio", "language": "Verilog",
  "description": "16-channel IMA ADPCM (DVI4) audio encoder: channel-interleaved 16-bit PCM -> 4-bit codes, per-channel predictor/step-index state in BRAM, 89-entry step-size ROM, 3-step successive-approximation quantizer, clamped predictor and index updates, 3-stage pipeline, state clear sweep",
  "verified": true, "notes": "TB: 16 channels (sines, full-scale squares driving clamping, silence+noise, noise) round-robin with idle cycles and a mid-stream clear; 24000 codes vs a behavioural IMA reference encoder"}
