@@ -1,0 +1,22 @@
+{
+ "name": "eeg_ica_unmix",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 79,
+ "atoms": 434831,
+ "luts": 54727,
+ "ffs": 260260,
+ "adders": 113612,
+ "mults": 6144,
+ "ram_slices": 0,
+ "ios": 88,
+ "atoms_no_io": 434743,
+ "nets": 526269,
+ "avg_fanout": 2.1,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 19,
+  "$scopeinfo": 48
+ }
+}

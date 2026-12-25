@@ -1,0 +1,8 @@
+{
+ "name": "eeg_ica_unmix",
+ "domain": "Neuroengineering",
+ "language": "Verilog",
+ "description": "Real-time 128-electrode high-density EEG/BCI Independent Component Analysis (ICA) spatial unmixing and ocular/EMG artifact-detection engine (48 independent neural components x 128 signed 8-bit electrodes)",
+ "verified": true,
+ "notes": "self-checking TB (N_SRC=4, N_ELEC=8, LOG_ELEC=3): reset, Walsh-Hadamard orthogonal demixing, artifact threshold sweeps, -128*-128 and +127*+127 signed corners, rounding boundaries, and 20 random EEG frames against exact integer golden reference"
+}
