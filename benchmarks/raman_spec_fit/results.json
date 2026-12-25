@@ -1,0 +1,22 @@
+{
+ "name": "raman_spec_fit",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 46,
+ "atoms": 118166,
+ "luts": 35376,
+ "ffs": 14421,
+ "adders": 31401,
+ "mults": 6144,
+ "ram_slices": 30720,
+ "ios": 104,
+ "atoms_no_io": 118062,
+ "nets": 318356,
+ "avg_fanout": 1.7,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 4608,
+  "$scopeinfo": 32
+ }
+}

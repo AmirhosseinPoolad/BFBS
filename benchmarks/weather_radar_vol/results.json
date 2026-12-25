@@ -1,0 +1,21 @@
+{
+ "name": "weather_radar_vol",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 499,
+ "atoms": 7041883,
+ "luts": 346420,
+ "ffs": 1264689,
+ "adders": 675204,
+ "mults": 36864,
+ "ram_slices": 4718592,
+ "ios": 114,
+ "atoms_no_io": 7041769,
+ "nets": 3174587,
+ "avg_fanout": 1.8,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 576
+ }
+}

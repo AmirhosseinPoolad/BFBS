@@ -1,0 +1,21 @@
+{
+ "name": "parafac_tensor",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 6,
+ "atoms": 6318,
+ "luts": 2852,
+ "ffs": 2162,
+ "adders": 768,
+ "mults": 480,
+ "ram_slices": 0,
+ "ios": 56,
+ "atoms_no_io": 6262,
+ "nets": 20397,
+ "avg_fanout": 1.9,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 288
+ }
+}

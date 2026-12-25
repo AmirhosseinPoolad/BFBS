@@ -1,0 +1,21 @@
+{
+ "name": "ocean_acoust_tomo",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 179,
+ "atoms": 1380427,
+ "luts": 199388,
+ "ffs": 407667,
+ "adders": 400537,
+ "mults": 28672,
+ "ram_slices": 344064,
+ "ios": 99,
+ "atoms_no_io": 1380328,
+ "nets": 1525112,
+ "avg_fanout": 1.8,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 2688
+ }
+}

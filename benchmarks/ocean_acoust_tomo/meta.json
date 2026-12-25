@@ -1,0 +1,4 @@
+{"name": "ocean_acoust_tomo", "domain": "Oceanography", "language": "Verilog",
+ "description": "Ocean acoustic tomography Green's function cross-correlation and sound-speed profile inversion array across 448 parallel ray-path BRAM engines",
+ "verified": true,
+ "notes": "448 ray-path engines x 64 signed 6x6 multipliers (28672 mults) with pre-register adjacent-pair adders and 5-stage pipelined binary adder tree, 4096x384b BRAM per ray (344064 RAM slices), 2-stage 28x16 pipelined readout; TB verifies exact match, anti-correlated negative profiles, tie-breaking, extreme -32*-32 corners, partial/empty scans (n_prof=1,0,16), and 15 random trials"}
