@@ -1,0 +1,9 @@
+{
+ "index": 99,
+ "name": "optical_flow",
+ "domain": "Motion analysis",
+ "language": "SystemVerilog",
+ "description": "Dense optical flow of a 1920x1080 8-bit video stream, iterative Lucas-Kanade at one pixel per clock: on-chip store for the previous frame, 3x3 smoothing and gradients, then three iterations, each with sliding 15x15 window sums (column sums in RAM), a smallest-eigenvalue test and an exact pipelined 2x2 solver; from the second iteration on every pixel of the new frame is fetched at its displaced position by bilinear interpolation from an 18-line, four-bank buffer. Flow in 1/64 pixel up to +-8 pixels with a validity flag, valid/ready streams",
+ "verified": true,
+ "notes": "TB compares every result with gen_flow.py, which evaluates the formulas of the header on whole pictures with integers (single pixels again with plain loops, and known shifts of a texture are recovered to 0.05 pixel); s_ready is compared with a model of the raster in every clock, and each result must come at its exact clock while the output is not stalled. Five small sizes (40x32 with 5x5 windows and 3 iterations, 33x27 with 15x15 and 2, 16x16 and 16x17 with 3x3 and 1, 2 and 4) run 56 pictures: textures with shifts, noise, stripes with the largest sums, flat and saturated areas, thresholds exactly at an eigenvalue; at full speed, with input gaps, output stalls and a blocked output. At 16x16 a one-clock reset at every step of a frame, followed at once by checked frames. The solver also runs alone on 60000 random operand sets up to its full range. Default size: three 1920x1080 pictures at full speed with one checksum per line; no stalls or resets there. The sim takes about 100 minutes (raise SIM_TIMEOUT for scripts/sim.sh, e.g. to 14400)"
+}

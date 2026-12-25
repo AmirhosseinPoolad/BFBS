@@ -1,0 +1,22 @@
+{
+ "name": "optical_flow",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 50,
+ "atoms": 54669,
+ "luts": 12915,
+ "ffs": 18547,
+ "adders": 10820,
+ "mults": 61,
+ "ram_slices": 12263,
+ "ios": 63,
+ "atoms_no_io": 54606,
+ "nets": 46885,
+ "avg_fanout": 2.6,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 26,
+  "$not": 16
+ }
+}
