@@ -1,4 +1,4 @@
-{"index": 44, "name": "rv_manycore", "domain": "Processor", "language": "Verilog",
+{"name": "rv_manycore", "domain": "Processor", "language": "Verilog",
  "description": "SPMD manycore: 32x36 torus of RV32IM cores (2-stage: BRAM fetch at next PC, single-cycle execute with 33x33 multiplier and fully unrolled 32-step restoring divider), flip-flop register files, 8 KB instruction + 8 KB byte-lane data BRAM per core, blocking nearest-neighbour mailboxes (4 x 2-entry FIFOs) via MMIO, broadcast program load, halt/result readout",
  "verified": true,
  "notes": "TB runs sw/prog.c (clang rv32im; sieve, byte/half arrays, insertion sort, RV32M incl. div-by-zero/overflow, then east and south systolic shifts) on 4x4 and 3x5 tori; every core's result matches the host-compiled reference (sw/build.sh -> expected_RxC.txt)"}

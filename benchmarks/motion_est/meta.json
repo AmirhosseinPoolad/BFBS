@@ -1,4 +1,4 @@
-{"index": 13, "name": "motion_est", "domain": "Video coding", "language": "SystemVerilog",
+{"name": "motion_est", "domain": "Video coding", "language": "SystemVerilog",
  "description": "Full-search integer-pel motion estimation: 16x16 block, +/-16 search range (1089 candidates), 33 parallel SAD engines of 256 absolute differences fed by a vertical shift array from a row-wide BRAM, pipelined adder trees, min chain and running minimum; one block per ~55 cycles",
  "verified": true,
  "notes": "TB: 8 blocks (flat ties, random, offset copy + noise, gradient) vs exhaustive SAD search with raster tie break"}

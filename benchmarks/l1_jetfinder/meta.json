@@ -1,3 +1,3 @@
-{"index": 31, "name": "l1_jetfinder", "domain": "High-energy physics", "language": "SystemVerilog",
+{"name": "l1_jetfinder", "domain": "High-energy physics", "language": "SystemVerilog",
  "description": "Level-1 calorimeter trigger jet finder: 32x72 tower grid (phi wraps), 10-bit ET; every tower in parallel tests 5x5 local maximum with tie-break (24 comparators) above a seed threshold and sums its 3x3 jet ET; jet flags/ET registers, row-mask and jet-ET readout, 4-tower/beat load",
  "verified": true, "notes": "TB: 6 events with noise, jets at eta edges and across the phi wrap, equal-energy plateaus (single seed), sub-threshold clusters; all 2304 jet flags and every jet ET vs a reference model"}

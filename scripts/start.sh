@@ -72,7 +72,7 @@ case "$agent" in
     ;;
   claude)
     exec claude -p "/grow-benches $N" --permission-mode acceptEdits \
-      --allowedTools "Bash(scripts/*)" "Bash(python3 scripts/*)" "Bash(iverilog *)" "Bash(vvp *)" "Bash(mkdir *)" Read Write Edit \
+      --allowedTools "Bash(scripts/*)" "Bash(python3 scripts/*)" "Bash(iverilog *)" "Bash(vvp *)" "Bash(mkdir *)" "Bash(git *)" "Bash(gh *)" Read Write Edit \
       "${extra_args[@]}"
     ;;
 esac

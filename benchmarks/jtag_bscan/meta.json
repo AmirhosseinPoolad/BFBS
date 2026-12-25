@@ -1,4 +1,4 @@
-{"index": 14, "name": "jtag_bscan", "domain": "Test and debug", "language": "Verilog",
+{"name": "jtag_bscan", "domain": "Test and debug", "language": "Verilog",
  "description": "IEEE 1149.1 JTAG TAP (16-state controller, 4-bit IR, falling-edge TDO/update) with IDCODE, USERCODE, BYPASS, SAMPLE/PRELOAD, EXTEST, CLAMP, HIGHZ and a 129-cell boundary-scan register (64 in, 64 out, 1 output-enable control cell)",
  "verified": true,
  "notes": "TB: bit-banged JTAG host; IDCODE after TRST and 5-TMS reset, IR capture 0001, bypass for unused opcodes, SAMPLE capture/preload, EXTEST with Pause-DR shift, CLAMP, HIGHZ, tdo_oe"}

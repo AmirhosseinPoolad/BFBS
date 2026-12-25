@@ -1,3 +1,3 @@
-{"index": 19, "name": "can_ctrl", "domain": "Automotive", "language": "SystemVerilog",
+{"name": "can_ctrl", "domain": "Automotive", "language": "SystemVerilog",
  "description": "CAN 2.0A/B bus controller: bit timing with hard sync and SJW resynchronization, std/ext data and remote frames, bit (de)stuffing, CRC-15, arbitration with automatic retransmission, ACK, error frames with TEC/REC, error-passive and bus-off recovery, 4 acceptance filters, 16-frame BRAM RX FIFO, 32-bit register interface",
  "verified": true, "notes": "TB: 3 nodes on a wired-AND bus (one on a 0.4% slower clock); independent bus monitor checks every bit of 40 random frames against a reference stuffed bitstream with CRC-15 from the spec; arbitration (incl. std vs ext same base ID), filters, ACK-error TEC/passive behaviour, injected stuff error + retransmission. Mutations (CRC poly, resync off) are caught"}

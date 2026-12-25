@@ -1,3 +1,3 @@
-{"index": 10, "name": "fhp_lattice_gas", "domain": "Scientific computing", "language": "SystemVerilog",
+{"name": "fhp_lattice_gas", "domain": "Scientific computing", "language": "SystemVerilog",
  "description": "FHP-I lattice-gas cellular automaton (2D hydrodynamics): 256x256 hexagonal torus updated every clock, collision rules with obstacle bounce-back, rule-30 RNG rings for chirality, raster shift-chain load/unload",
  "verified": true, "notes": "TB vs Python reference (gen_vectors.py): random 30% density lattice with 5% obstacles, checkpoints after 1/8/48 steps read back non-destructively via chain loop-back; sim.sh runs 16x16, also checked at 8x12; reference conserves particle count"}
