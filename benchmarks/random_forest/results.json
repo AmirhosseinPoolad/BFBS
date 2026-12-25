@@ -1,0 +1,22 @@
+{
+ "name": "random_forest",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 235,
+ "atoms": 260821,
+ "luts": 58692,
+ "ffs": 93128,
+ "adders": 18700,
+ "mults": 0,
+ "ram_slices": 90151,
+ "ios": 150,
+ "atoms_no_io": 260671,
+ "nets": 261872,
+ "avg_fanout": 2.6,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 5,
+  "$not": 4
+ }
+}
