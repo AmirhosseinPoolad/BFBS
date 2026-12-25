@@ -1,0 +1,21 @@
+{
+ "name": "servo_pid",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 4,
+ "atoms": 3889,
+ "luts": 1306,
+ "ffs": 1106,
+ "adders": 1372,
+ "mults": 6,
+ "ram_slices": 0,
+ "ios": 99,
+ "atoms_no_io": 3790,
+ "nets": 3989,
+ "avg_fanout": 2.7,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 2
+ }
+}
