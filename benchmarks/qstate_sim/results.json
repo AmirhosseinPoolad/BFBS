@@ -1,0 +1,21 @@
+{
+ "name": "qstate_sim",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1994,
+ "atoms": 695940,
+ "luts": 142376,
+ "ffs": 304198,
+ "adders": 144585,
+ "mults": 2051,
+ "ram_slices": 102400,
+ "ios": 330,
+ "atoms_no_io": 695610,
+ "nets": 681075,
+ "avg_fanout": 2.4,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$not": 256
+ }
+}
