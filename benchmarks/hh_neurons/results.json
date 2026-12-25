@@ -1,0 +1,22 @@
+{
+ "name": "hh_neurons",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 678,
+ "atoms": 982310,
+ "luts": 121664,
+ "ffs": 474757,
+ "adders": 243904,
+ "mults": 3072,
+ "ram_slices": 138760,
+ "ios": 153,
+ "atoms_no_io": 982157,
+ "nets": 1008649,
+ "avg_fanout": 2.1,
+ "logic_depth": 12,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 256,
+  "$not": 384
+ }
+}
