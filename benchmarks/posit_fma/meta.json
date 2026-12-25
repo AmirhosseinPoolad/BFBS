@@ -1,0 +1,9 @@
+{
+ "index": 107,
+ "name": "posit_fma",
+ "domain": "Alternative arithmetic",
+ "language": "SystemVerilog",
+ "description": "Fused multiply-add for posit32 (two exponent bits, format and rounding of the 2022 Posit Standard) with a single rounding and optional negation of product and addend, 8 pipeline stages, one operation per clock",
+ "verified": true,
+ "notes": "TB: 13, 16, 32 and 64 bits with 44000 vectors of gen_vectors.py (exact fractions, decoding by the formula of the standard): special values, distances between product and addend over the whole range, ties and their neighbours, cancellation, results beyond maxpos and below minpos, every regime of the result with both signs. 8 bits against an exact integer model in the bench: every pair of factors with 16 addends each. Handshake compared with a model in every clock, with gaps and stalls, and one-clock resets at every offset up to 40 clocks, with and without a stall and an operation offered in the clock of the reset."
+}
