@@ -1,0 +1,21 @@
+{
+ "name": "acoustic_holography",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 130,
+ "atoms": 860256,
+ "luts": 101018,
+ "ffs": 331336,
+ "adders": 329472,
+ "mults": 24576,
+ "ram_slices": 73728,
+ "ios": 126,
+ "atoms_no_io": 860130,
+ "nets": 1130540,
+ "avg_fanout": 1.8,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 3456
+ }
+}

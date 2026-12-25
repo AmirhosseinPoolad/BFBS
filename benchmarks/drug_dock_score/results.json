@@ -1,0 +1,21 @@
+{
+ "name": "drug_dock_score",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 552,
+ "atoms": 9937437,
+ "luts": 375137,
+ "ffs": 1115115,
+ "adders": 552033,
+ "mults": 30720,
+ "ram_slices": 7864320,
+ "ios": 112,
+ "atoms_no_io": 9937325,
+ "nets": 2781076,
+ "avg_fanout": 1.9,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 480
+ }
+}

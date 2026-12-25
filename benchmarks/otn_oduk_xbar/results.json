@@ -1,0 +1,21 @@
+{
+ "name": "otn_oduk_xbar",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 545,
+ "atoms": 205064,
+ "luts": 192962,
+ "ffs": 11972,
+ "adders": 0,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 130,
+ "atoms_no_io": 204934,
+ "nets": 205000,
+ "avg_fanout": 5.6,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 162
+ }
+}

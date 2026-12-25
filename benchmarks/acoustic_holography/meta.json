@@ -1,0 +1,8 @@
+{
+ "name": "acoustic_holography",
+ "domain": "Acoustics",
+ "language": "Verilog",
+ "description": "Near-field Acoustic Holography (NAH) 2D planar microphone-array wavenumber propagator and complex pressure field reconstruction engine (384 grid points x 16 mics x 2048 frequency bins)",
+ "verified": true,
+ "notes": "self-checking TB: zero mic, single-mic impulse, pure real/imag propagation, -32*-32 extreme signed corners, back-to-back multi-frequency streaming scan, and 20 random frames against exact complex inner-product golden model"
+}

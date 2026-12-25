@@ -1,0 +1,19 @@
+{
+ "name": "mceliece_gf2_enc",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 284,
+ "atoms": 39276,
+ "luts": 35608,
+ "ffs": 3585,
+ "adders": 0,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 83,
+ "atoms_no_io": 39193,
+ "nets": 39242,
+ "avg_fanout": 4.3,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {}
+}

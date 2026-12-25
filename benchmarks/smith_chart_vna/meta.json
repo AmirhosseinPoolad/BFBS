@@ -1,0 +1,4 @@
+{"name": "smith_chart_vna", "domain": "Microwave engineering", "language": "Verilog",
+ "description": "Vector Network Analyzer complex S-parameter and Smith-chart converter computing reflection Gamma = b/a (Q1.8), normalized impedance Z = (1+Gamma)/(1-Gamma) (Q5.6), and VSWR (Q6.6) in a single deep combinational stage using normalized unrolled restoring dividers and integer square root",
+ "verified": true,
+ "notes": "TB: matched/short/open/resistive/reactive/zero-inc/corner/streaming + 30 random RF phasor pairs checked bit-exact vs integer golden model and against double-precision complex arithmetic"}
