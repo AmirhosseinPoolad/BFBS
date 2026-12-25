@@ -1,0 +1,9 @@
+{
+ "index": 71,
+ "name": "cnn_accel",
+ "domain": "Convolutional networks",
+ "language": "SystemVerilog",
+ "description": "Int8 CNN accelerator that runs a program of up to 64 layers from on-chip memories: 128 input channels times 128 output channels per clock (16384 multiply-accumulates on 8192 multipliers, two weights packed per multiplier) in 8 systolically skewed columns; convolution, grouped/depthwise convolution, sum and max pooling with stride, dilation and padding, 32-bit accumulators, bias, per-channel M/2^S requantization, zero point and clamp; 8 MiB feature memory in 8 banks and 8 MiB of weights",
+ "verified": true,
+ "notes": "TB computes every output word from the definition of the layer operations and compares it with the words read back through the host port; run time, busy, done and read latency are checked in every clock. Five small sizes (channels/columns 16/2, 32/4, 64/2, 16/2 with 8192 feature words, 64/8): random layer programs with host reads and writes during the runs, largest sums of both signs, 4095-wide and 4095-high pictures, coordinates up to 61410, kernel/stride/dilation/padding 15, 255 groups, one-clock resets at every clock (every 5th at 64/2) of a run, with host reads and writes under way, followed at once by another program. Default size: a 7-layer classifier from gen_net.py (random convolution weights, trained last layer) on two 16x16 pictures against integer results from Python, then six random layers, three layers on 2000- and 257-wide pictures with strides, dilations and padding up to 15, the largest sums of one input word and one reset during a run; there the weights are copied into the memories by hierarchical access, only those of the classifier layer also go through the port. The sim takes about 1 hour, up to 3 hours on a loaded machine (raise SIM_TIMEOUT for scripts/sim.sh, e.g. to 14400)"
+}
