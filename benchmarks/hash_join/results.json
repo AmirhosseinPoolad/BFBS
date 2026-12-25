@@ -1,0 +1,21 @@
+{
+ "name": "hash_join",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 33,
+ "atoms": 49945,
+ "luts": 8118,
+ "ffs": 11035,
+ "adders": 1657,
+ "mults": 0,
+ "ram_slices": 28896,
+ "ios": 239,
+ "atoms_no_io": 49706,
+ "nets": 25416,
+ "avg_fanout": 2.7,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 7
+ }
+}
