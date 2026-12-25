@@ -1,0 +1,22 @@
+{
+ "name": "bezier_eval",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 8,
+ "atoms": 24952,
+ "luts": 4065,
+ "ffs": 15250,
+ "adders": 5252,
+ "mults": 294,
+ "ram_slices": 0,
+ "ios": 91,
+ "atoms_no_io": 24861,
+ "nets": 34167,
+ "avg_fanout": 2.1,
+ "logic_depth": 2,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 74,
+  "$scopeinfo": 72
+ }
+}

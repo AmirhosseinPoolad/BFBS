@@ -1,0 +1,21 @@
+{
+ "name": "hyperspectral_unmix",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 162,
+ "atoms": 1451940,
+ "luts": 404397,
+ "ffs": 514053,
+ "adders": 269189,
+ "mults": 12288,
+ "ram_slices": 251904,
+ "ios": 109,
+ "atoms_no_io": 1451831,
+ "nets": 1559438,
+ "avg_fanout": 1.8,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 384
+ }
+}

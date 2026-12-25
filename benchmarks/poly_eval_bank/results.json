@@ -1,0 +1,21 @@
+{
+ "name": "poly_eval_bank",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 156,
+ "atoms": 132492,
+ "luts": 67622,
+ "ffs": 31016,
+ "adders": 31732,
+ "mults": 2048,
+ "ram_slices": 0,
+ "ios": 74,
+ "atoms_no_io": 132418,
+ "nets": 180335,
+ "avg_fanout": 2.6,
+ "logic_depth": 37,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 2048
+ }
+}

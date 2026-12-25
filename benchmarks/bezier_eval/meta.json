@@ -1,0 +1,8 @@
+{
+  "name": "bezier_eval",
+  "domain": "CAD and geometry",
+  "language": "Verilog",
+  "description": "Parallel 24-curve 3D cubic Bezier curve evaluation engine with shared pipelined Bernstein basis generator",
+  "verified": true,
+  "notes": "Q3.9 signed 3D coordinates, Q0.12 parameter t; self-checking TB verifies t=0, t=0.5, t=4095/4096, and 120+ random queries across all 24 curves against exact integer and floating-point cubic Bezier references"
+}
