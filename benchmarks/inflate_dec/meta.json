@@ -1,0 +1,9 @@
+{
+ "index": 82,
+ "name": "inflate_dec",
+ "domain": "Data compression",
+ "language": "SystemVerilog",
+ "description": "DEFLATE decompressor (RFC 1951) with zlib and gzip framing: stored, fixed and dynamic Huffman blocks, one literal per clock, canonical decode with 15 parallel length comparisons, 32 KB window in 8 byte-wide banks with copies of up to 8 bytes per clock at any distance, CRC-32 and Adler-32 checks",
+ "verified": true,
+ "notes": "gen_streams.py makes 2241 raw, zlib and gzip streams with zlib's compressor and with an own bit writer (every match length, every distance symbol, overlapping copies, code lengths up to 15, single-symbol codes, each error cause, input cut at every byte, random damage). Expected bytes and error codes come from its own bit-serial decoder, whose accept/reject decision and output agree with zlib for every stream but the one with a wrong gzip header CRC, which the design ignores on purpose. TB compares every output word at the default (only) size with random stalls on both sides, checks the clocks of seven streams, and applies 2566 one-clock resets swept over the run of five streams, each followed at once by one or two checked streams. The 32-bit length counter is exercised only up to about 100 KB. The sim takes 15 to 50 minutes depending on the load of the machine: set SIM_TIMEOUT above the 600 s default of scripts/sim.sh"
+}

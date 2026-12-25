@@ -1,0 +1,22 @@
+{
+ "name": "inflate_dec",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 22,
+ "atoms": 11190,
+ "luts": 5511,
+ "ffs": 2247,
+ "adders": 3166,
+ "mults": 0,
+ "ram_slices": 151,
+ "ios": 115,
+ "atoms_no_io": 11075,
+ "nets": 10258,
+ "avg_fanout": 3.3,
+ "logic_depth": 13,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 3,
+  "$not": 2
+ }
+}
