@@ -1,0 +1,19 @@
+{
+ "name": "lpm_router",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 37,
+ "atoms": 43903,
+ "luts": 4339,
+ "ffs": 6526,
+ "adders": 1144,
+ "mults": 0,
+ "ram_slices": 31608,
+ "ios": 286,
+ "atoms_no_io": 43617,
+ "nets": 14364,
+ "avg_fanout": 2.8,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {}
+}
