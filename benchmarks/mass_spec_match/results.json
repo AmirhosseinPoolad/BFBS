@@ -1,0 +1,21 @@
+{
+ "name": "mass_spec_match",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 262,
+ "atoms": 3108365,
+ "luts": 226897,
+ "ffs": 842273,
+ "adders": 441642,
+ "mults": 24576,
+ "ram_slices": 1572864,
+ "ios": 113,
+ "atoms_no_io": 3108252,
+ "nets": 2101095,
+ "avg_fanout": 1.8,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 384
+ }
+}

@@ -1,0 +1,19 @@
+{
+ "name": "cov_matrix_eng",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 8,
+ "atoms": 24679,
+ "luts": 10370,
+ "ffs": 7328,
+ "adders": 6517,
+ "mults": 406,
+ "ram_slices": 0,
+ "ios": 58,
+ "atoms_no_io": 24621,
+ "nets": 29114,
+ "avg_fanout": 2.6,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {}
+}

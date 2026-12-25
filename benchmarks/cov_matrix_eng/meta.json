@@ -1,0 +1,8 @@
+{
+  "name": "cov_matrix_eng",
+  "domain": "Statistical signal processing",
+  "language": "Verilog",
+  "description": "Streaming online sample covariance matrix estimator computing the 28x28 upper-triangle outer-product sum R[i][j] = sum_t x_t[i] * x_t[j] with symmetric pipelined readout",
+  "verified": true,
+  "notes": "self-checking TB tests reset, clear, impulses, orthogonal patterns, extreme signed values (-32/+31), out-of-range reads, full 28x28 symmetry, and 20 random frames"
+}

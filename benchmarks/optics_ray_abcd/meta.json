@@ -1,0 +1,8 @@
+{
+  "name": "optics_ray_abcd",
+  "domain": "Optics",
+  "language": "Verilog",
+  "description": "32-lane 4-surface paraxial ABCD and 3rd-order Seidel aberration optical ray-tracing cascade with shared lens prescription and BRAM ray buffers",
+  "verified": true,
+  "notes": "Signed Q2.9 fixed-point (12-bit); 2-stage pipelined 4-surface cascade (10 multipliers/surface, 1280 total) with spherical aberration, coma, and sticky aperture vignetting; self-checking TB verifies identity, free-space drift, thin-lens focusing, Seidel aberrations, aperture vignetting, and randomized ray bundles"
+}
