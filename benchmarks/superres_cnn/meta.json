@@ -1,0 +1,9 @@
+{
+ "index": 116,
+ "name": "superres_cnn",
+ "domain": "Super-resolution",
+ "language": "SystemVerilog",
+ "description": "Streaming FSRCNN-style convolutional network that doubles the width and height of 8-bit luma images up to 1920 pixels wide, one pixel in and four out per clock: 5x5 extraction, 1x1 shrink, 3x3 mapping, 1x1 expansion and 9x9 stride-2 transposed convolution, 16-bit loadable coefficients, parametric rectifiers and row memories",
+ "verified": true,
+ "notes": "gen_frames.py computes the expected images with whole-image integer convolutions and checks two networks for their function: one equals bilinear interpolation, one fitted by least squares beats bicubic by 2 dB on a synthetic image. No trained network is included. The TB compares every output word: a small network (D 3, S 2, M 2, MAXW 40) with 29 frames at full speed, one of them 8 x 2047, and 28 of them again with gaps and a blocked output that fills the output memory to its last word, one more whose last rows have to wait for room there, then a one-clock reset at each of 202 clocks of a frame; the default network (D 12, S 8, M 1) with 21 frames from 8 x 8 to 1920 x 8 at full speed, then the frame whose last rows wait, one with the output blocked until its memory is full and 6 resets. Coefficient sets cover the widest sums of every layer, shifts 0 and 31, rounding ties and slope -2^15. The sim takes 30 to 65 min depending on the load of the host: set SIM_TIMEOUT above the 600 s default of scripts/sim.sh"
+}
