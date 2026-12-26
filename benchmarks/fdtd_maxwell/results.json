@@ -1,0 +1,22 @@
+{
+ "name": "fdtd_maxwell",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1016,
+ "atoms": 1060650,
+ "luts": 191640,
+ "ffs": 616611,
+ "adders": 160421,
+ "mults": 1920,
+ "ram_slices": 89972,
+ "ios": 86,
+ "atoms_no_io": 1060564,
+ "nets": 1125916,
+ "avg_fanout": 2.3,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 2,
+  "$not": 1
+ }
+}
