@@ -1,0 +1,21 @@
+{
+ "name": "vector_search",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 473,
+ "atoms": 434934,
+ "luts": 63190,
+ "ffs": 164744,
+ "adders": 67126,
+ "mults": 1033,
+ "ram_slices": 138538,
+ "ios": 303,
+ "atoms_no_io": 434631,
+ "nets": 317636,
+ "avg_fanout": 2.6,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 4
+ }
+}
