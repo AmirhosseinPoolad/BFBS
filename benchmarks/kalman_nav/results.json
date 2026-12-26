@@ -1,0 +1,22 @@
+{
+ "name": "kalman_nav",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 23,
+ "atoms": 13987,
+ "luts": 6130,
+ "ffs": 4296,
+ "adders": 3398,
+ "mults": 12,
+ "ram_slices": 0,
+ "ios": 151,
+ "atoms_no_io": 13836,
+ "nets": 14327,
+ "avg_fanout": 3.0,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 6,
+  "$not": 3
+ }
+}

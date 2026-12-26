@@ -1,0 +1,9 @@
+{
+ "index": 115,
+ "name": "kalman_nav",
+ "domain": "Navigation",
+ "language": "SystemVerilog",
+ "description": "Fixed-point Kalman filter for inertial/position fusion on three independent axes: position, velocity and accelerometer bias with the full 3 x 3 covariance, prediction from acceleration samples, gated position and velocity fixes, gain by serial division, six shared 36 x 27 multipliers",
+ "verified": true,
+ "notes": "gen_vectors.py holds an integer model whose shifts follow from the table of formats, and compares it on a simulated 40 s flight with a textbook filter in double precision (position within 0.5 mm, covariance within 0.04 %) and with the true path (errors within 3 sigma, outliers rejected by the gate). TB compares all nine words of the state and covariance and the flags bit by bit after every prediction and fix: the flight, random settings, states and variances over the full range of their formats, directed cases for each limit, flag and rounding below zero, and covariances brought up to the last bit of their formats by long predictions, with fixes there; once without pauses, with the clocks per command checked, and once with random gaps and a blocked output. One-clock resets at 170 successive clocks of a command series, each followed at once by a checked series"
+}
