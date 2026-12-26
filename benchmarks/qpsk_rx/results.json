@@ -1,0 +1,22 @@
+{
+ "name": "qpsk_rx",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 7,
+ "atoms": 5828,
+ "luts": 2301,
+ "ffs": 2263,
+ "adders": 1104,
+ "mults": 14,
+ "ram_slices": 30,
+ "ios": 116,
+ "atoms_no_io": 5712,
+ "nets": 6812,
+ "avg_fanout": 2.6,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 16,
+  "$not": 12
+ }
+}
