@@ -1,0 +1,22 @@
+{
+ "name": "phase_field",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 415,
+ "atoms": 702266,
+ "luts": 68408,
+ "ffs": 383827,
+ "adders": 194484,
+ "mults": 3200,
+ "ram_slices": 52224,
+ "ios": 123,
+ "atoms_no_io": 702143,
+ "nets": 849680,
+ "avg_fanout": 1.9,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 899,
+  "$not": 256
+ }
+}
