@@ -1,0 +1,9 @@
+{
+ "index": 110,
+ "name": "nat_firewall",
+ "domain": "Networking",
+ "language": "SystemVerilog",
+ "description": "Source NAT with port translation and stateful firewall for IPv4 (TCP, UDP, ICMP echo) in a 64-bit Ethernet stream: 262144 sessions in a 4-way table with Toeplitz hash, 16 rules, TCP state, ageing, incremental checksums, counters",
+ "verified": true,
+ "notes": "TB: frames and counters compared with a python model (gen_vectors.py) that builds every translated frame from its fields and computes all checksums anew; its hash is checked with published receive side scaling values. Table sizes of 64 (one public address), 65536 (two) and the default 262144 sessions (eight). All sizes: timeouts met exactly and missed by one tick, TCP opening and closing, wrong remote ends, address checks, checksums around zero, a full set, 400 8-beat frames in a row at one beat per clock, random traffic with gaps and stalls. Small size only: malformed and unsupported frames with their valid neighbours, every rule and rule order, wrap of the time, a full table, a timeout of 65300, input stopped by a blocked output, and one-clock resets at the clocks of a short script during which frames are under way, each followed by the whole script; in a second script 133 resets placed at every clock of a packet's lookup, while sessions end, with every place of the table taken, and after every register has been changed (all reset values are checked). Run time 9 to 17 minutes depending on the host; raise SIM_TIMEOUT (scripts/sim.sh stops at 600 s by default)."
+}

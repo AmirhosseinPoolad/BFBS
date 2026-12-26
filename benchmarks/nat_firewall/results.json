@@ -1,0 +1,22 @@
+{
+ "name": "nat_firewall",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 52,
+ "atoms": 31349,
+ "luts": 8114,
+ "ffs": 5873,
+ "adders": 1603,
+ "mults": 0,
+ "ram_slices": 15541,
+ "ios": 218,
+ "atoms_no_io": 31131,
+ "nets": 16557,
+ "avg_fanout": 2.9,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 4,
+  "$not": 1
+ }
+}
