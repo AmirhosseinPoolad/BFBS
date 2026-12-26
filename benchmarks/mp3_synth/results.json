@@ -1,0 +1,22 @@
+{
+ "name": "mp3_synth",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 5,
+ "atoms": 7141,
+ "luts": 1962,
+ "ffs": 1718,
+ "adders": 1323,
+ "mults": 8,
+ "ram_slices": 2057,
+ "ios": 73,
+ "atoms_no_io": 7068,
+ "nets": 6058,
+ "avg_fanout": 2.3,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 10,
+  "$not": 4
+ }
+}
