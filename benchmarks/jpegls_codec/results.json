@@ -1,0 +1,22 @@
+{
+ "name": "jpegls_codec",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 4,
+ "atoms": 3028,
+ "luts": 1351,
+ "ffs": 805,
+ "adders": 731,
+ "mults": 0,
+ "ram_slices": 89,
+ "ios": 52,
+ "atoms_no_io": 2976,
+ "nets": 3142,
+ "avg_fanout": 2.8,
+ "logic_depth": 13,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 6,
+  "$not": 5
+ }
+}
