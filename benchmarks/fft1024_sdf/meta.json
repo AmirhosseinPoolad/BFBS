@@ -1,0 +1,9 @@
+{
+ "index": 124,
+ "name": "fft1024_sdf",
+ "domain": "Spectral analysis",
+ "language": "SystemVerilog",
+ "description": "Streaming windowed 1024-point FFT / inverse FFT for two complex 16-bit channels, radix-2^2 single-path delay feedback pipeline, one sample per channel and clock: window ROM (rectangular, Hann, Hamming, Blackman, chosen per frame), feedback delays in RAM, four complex twiddle multipliers per channel with quarter-wave ROMs, full word growth to 28 bits without scaling, double reorder buffer to natural order, valid/ready handshakes",
+ "verified": true,
+ "notes": "TB compares every output bit, last and tag with a frame-wise integer model (gen_fft.py), which is itself compared with the defining sum in floating point. Sizes 16, 64 and 256 points with 1, 3 and 1 channels and the default 1024 points with 2 channels, each: frames without a gap (exact latency, no gaps in the output), pauses between and inside frames, random and closed output with the number of samples taken, one-clock resets with a sample offered, followed by frames at once and after a silence (at every offset of five frames at 16 and 64 points, every 7th at 256, every 311th at 1024). The sim takes about 8 minutes, close to the 600 s limit of scripts/sim.sh; raise SIM_TIMEOUT, e.g. to 1800, on a slower host"
+}
