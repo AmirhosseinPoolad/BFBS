@@ -1,0 +1,9 @@
+{
+ "index": 86,
+ "name": "fmcw_radar",
+ "domain": "Automotive radar",
+ "language": "SystemVerilog",
+ "description": "FMCW radar processor for 8 receivers and 2 time-multiplexed transmitters: windowed 512-point range and 128-point Doppler transforms, two-bank radar cube in block RAM, CFAR detection along range and Doppler, 64-beam angle estimation with motion compensation",
+ "verified": true,
+ "notes": "TB: synthetic scenes of point targets and noise. Cube values after both transforms against windowed Fourier sums in real numbers, within a limit derived from the word lengths, and their mean error over frames of small noise; target list, powers, angle and beam power exactly against direct sums over the cube values; known targets at the positions put in; frame time and clocks per target. Three small configurations. Two of them (NR 32 and 16, ND 16 and 32) check every cube value, with random thresholds and shifts, thresholds met exactly, saturation, the highest power, high levels in the training cells with one threshold factor high and the other low, equal powers and beams, a full target list, input gaps and output stalls. The third (NR 16, ND 16) resets for one clock at every third clock of two overlapping frames, and at every clock around the end of a frame, in two of three cases with a sample offered in the clock of the reset, and compares the frames that follow, by content and, after every eighth reset and those at the end of a frame, by the time of three frames without a gap. The default size runs two frames, one with known targets and one with eight targets at random places, with the transforms checked on a sample of the cube values; it is not reset under load and does not check the mean error. Long simulation: 35 to 60 minutes, so SIM_TIMEOUT has to be raised (for example SIM_TIMEOUT=7200)."
+}
