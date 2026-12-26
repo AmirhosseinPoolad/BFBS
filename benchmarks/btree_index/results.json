@@ -1,0 +1,19 @@
+{
+ "name": "btree_index",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 73,
+ "atoms": 41580,
+ "luts": 12142,
+ "ffs": 5134,
+ "adders": 3798,
+ "mults": 0,
+ "ram_slices": 20131,
+ "ios": 375,
+ "atoms_no_io": 41205,
+ "nets": 24664,
+ "avg_fanout": 3.2,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {}
+}
