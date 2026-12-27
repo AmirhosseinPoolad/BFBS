@@ -1,0 +1,8 @@
+{
+  "name": "cpri_axc_xbar",
+  "domain": "Wireless fronthaul",
+  "language": "Verilog",
+  "description": "5G/LTE CPRI/eCPRI 32x32 20-bit complex I/Q Antenna-Carrier (AxC) non-blocking crosspoint switching fabric with programmable unicast/multicast route map, per-output frame-sync marker detection, and per-output 10-bit folded I/Q XOR parity monitoring",
+  "verified": true,
+  "notes": "Self-checking testbench verifies reset identity, reverse permutation, 1-to-32 multicast, frame-sync marker detection (20'hABCDE), multi-frame parity accumulation, standalone and simultaneous par_clear, and 15 random permutations."
+}

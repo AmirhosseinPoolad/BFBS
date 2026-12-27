@@ -1,0 +1,22 @@
+{
+ "name": "star_tracker_match",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 493,
+ "atoms": 1491556,
+ "luts": 219705,
+ "ffs": 442029,
+ "adders": 428313,
+ "mults": 57344,
+ "ram_slices": 344064,
+ "ios": 101,
+ "atoms_no_io": 1491455,
+ "nets": 2727121,
+ "avg_fanout": 1.7,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 28672,
+  "$scopeinfo": 4032
+ }
+}

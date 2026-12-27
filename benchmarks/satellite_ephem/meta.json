@@ -1,0 +1,8 @@
+{
+  "name": "satellite_ephem",
+  "domain": "Orbital mechanics",
+  "language": "Verilog",
+  "description": "GNSS broadcast ephemeris Keplerian anomaly and harmonic perturbation solver using two unrolled Newton-Raphson iterations with Taylor sin/cos and combinational restoring dividers",
+  "verified": true,
+  "notes": "self-checking testbench verifies circular/eccentric orbits, harmonic perturbations, streaming, and 30 random parameter sets against integer golden model and real Kepler solver"
+}

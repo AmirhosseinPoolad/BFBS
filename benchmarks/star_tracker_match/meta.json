@@ -1,0 +1,8 @@
+{
+  "name": "star_tracker_match",
+  "domain": "Spacecraft guidance",
+  "language": "Verilog",
+  "description": "Dual-boresight lost-in-space spacecraft star-tracker catalog matcher across 448 parallel celestial-sphere BRAM sector engines (64-feature signed 6x6 correlation per camera)",
+  "verified": true,
+  "notes": "self-checking TB verifies dual-camera independent matching, all-negative scores, lowest-ID tie-breaking, -32*-32 corners, empty/single/partial/full scans, and 15 random trials"
+}
