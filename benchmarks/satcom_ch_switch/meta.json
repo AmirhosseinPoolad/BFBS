@@ -1,0 +1,8 @@
+{
+  "name": "satcom_ch_switch",
+  "domain": "Satellite communications",
+  "language": "Verilog",
+  "description": "High-Throughput Satellite (HTS) digital transparent processor (DTP) 32-uplink x 16-downlink-beam sub-channel crosspoint switch and complex I/Q amplitude equalizer (128 crosspoints, 256 signed 6x6 gain multipliers, pipelined beam combiners)",
+  "verified": true,
+  "notes": "Self-checking testbench verifies reset/disabled defaults, unicast and 1-to-16 multicast beam switching, complex I/Q equalizer scaling and sign inversion, enable gating, exact +511/-512 saturation/clip boundaries (I-only, Q-only, and both) with max 1024 power envelope peak, peak hold with standalone and simultaneous peak_clear, 4-frame back-to-back streaming with mid-stream updates, and 25 random trials against an exact golden model."
+}

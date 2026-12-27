@@ -1,0 +1,8 @@
+{
+ "name": "tokamak_mhd_recon",
+ "domain": "Fusion plasma physics",
+ "language": "Verilog",
+ "description": "Real-time Tokamak magnetic-confinement plasma equilibrium and poloidal/toroidal MHD flux-surface reconstructor: 512 parallel flux-grid BRAM engines scanning 65,536 64-probe Green's-function kernel rows against broadcast Mirnov/Rogowski coil vectors (65,536 signed 6x6 multipliers, 6.55M RAM slices) with a shared unrolled restoring safety-factor q divider on readout",
+ "verified": true,
+ "notes": "512 flux-grid engines x 128 signed 6x6 multipliers (65536 mults), 65536x384b Green's-function kernel BRAM + 65536x16b poloidal-flux BRAM per engine (6553600 RAM slices), dual reset-free 6-stage pipelined signed adder trees, 4-cycle aligned 2-stage readout mux (32x16->1) + shared 16-step restoring safety-factor q divider (signed Q5.8); TB verifies kernel/coil loading, full/partial/empty/clamped scans, busy write protection, output BRAM readback, lowest-ID tie-breaking, all-negative fluxes, 18-bit q-divider corners + 500 random vectors, 64-probe 18-bit flux truncation, and 15 random trials against golden model"
+}

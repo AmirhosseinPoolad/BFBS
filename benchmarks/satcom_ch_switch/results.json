@@ -1,0 +1,22 @@
+{
+ "name": "satcom_ch_switch",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 39,
+ "atoms": 35492,
+ "luts": 24363,
+ "ffs": 7971,
+ "adders": 2816,
+ "mults": 256,
+ "ram_slices": 0,
+ "ios": 86,
+ "atoms_no_io": 35406,
+ "nets": 40146,
+ "avg_fanout": 3.7,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 64,
+  "$scopeinfo": 289
+ }
+}

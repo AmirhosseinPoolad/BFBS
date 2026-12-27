@@ -1,0 +1,21 @@
+{
+ "name": "tokamak_mhd_recon",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1142,
+ "atoms": 9501496,
+ "luts": 261745,
+ "ffs": 1713758,
+ "adders": 906681,
+ "mults": 65536,
+ "ram_slices": 6553600,
+ "ios": 176,
+ "atoms_no_io": 9501320,
+ "nets": 3875013,
+ "avg_fanout": 1.8,
+ "logic_depth": 30,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 513
+ }
+}

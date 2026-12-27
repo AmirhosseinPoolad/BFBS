@@ -1,0 +1,19 @@
+{
+ "name": "dmx_light_matrix",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 14,
+ "atoms": 3700,
+ "luts": 2645,
+ "ffs": 556,
+ "adders": 400,
+ "mults": 32,
+ "ram_slices": 0,
+ "ios": 67,
+ "atoms_no_io": 3633,
+ "nets": 3979,
+ "avg_fanout": 4.0,
+ "logic_depth": 9,
+ "comb_loops": false,
+ "other_cells": {}
+}

@@ -1,0 +1,22 @@
+{
+ "name": "lidar_echo_decomp",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 138,
+ "atoms": 286245,
+ "luts": 56847,
+ "ffs": 137631,
+ "adders": 42476,
+ "mults": 8192,
+ "ram_slices": 40960,
+ "ios": 139,
+ "atoms_no_io": 286106,
+ "nets": 564028,
+ "avg_fanout": 1.8,
+ "logic_depth": 33,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 6144,
+  "$scopeinfo": 3648
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "name": "midi_arp_router",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3,
+ "atoms": 3635,
+ "luts": 2437,
+ "ffs": 847,
+ "adders": 147,
+ "mults": 0,
+ "ram_slices": 128,
+ "ios": 76,
+ "atoms_no_io": 3559,
+ "nets": 3889,
+ "avg_fanout": 3.8,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 16,
+  "$scopeinfo": 19
+ }
+}
