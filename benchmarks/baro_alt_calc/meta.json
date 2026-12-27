@@ -1,0 +1,4 @@
+{"name": "baro_alt_calc", "domain": "Avionics instrumentation", "language": "Verilog",
+ "description": "Dual-pitot ISA barometric pressure-to-altitude, vertical-speed, and air-density computer with unrolled restoring divider, fourth-root square-root cascade, and cubic Horner polynomials",
+ "verified": true,
+ "notes": "self-checking testbench verifies sea-level ISA, climb/descent tracking, pitot fault threshold, zero-QNH protection, saturation corners, config writes, streaming/bubbles, and 48 random vectors"}

@@ -1,0 +1,8 @@
+{
+  "name": "dna_barcode_demux",
+  "domain": "Single-cell transcriptomics",
+  "language": "Verilog",
+  "description": "End-to-end single-cell RNA-seq demultiplexing, 1-bp barcode error-correction, 16-mer transcriptome pseudo-alignment, 4-way UMI PCR-deduplication, and sparse cell-by-gene expression count-matrix accelerator (5 heterogeneous subsystems, 5.91M RAM slices, 0 multipliers)",
+  "verified": true,
+  "notes": "self-checking TB verifies empty run, QC front-end (Phred low-Q popcount, homopolymer/dinucleotide, poly-T, adapter), exhaustive 32-bp 1-bit & 2-bit Hamming-1 correction, 2-bp rejection, Q-mask wildcarding, exact/prior/index tie-breaking, 16-way k-mer alignment, back-to-back UMI/Expr/Cell-QC RMW forwarding & eviction, mito-stress alert rise/fall, and 24 random end-to-end trials"
+}

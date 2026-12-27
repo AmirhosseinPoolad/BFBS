@@ -1,0 +1,8 @@
+{
+ "name": "thermocouple_lin",
+ "domain": "Industrial metrology",
+ "language": "Verilog",
+ "description": "8-channel parallel NIST ITS-90 thermocouple cold-junction-compensated piecewise cubic Horner linearizer and over-temperature alarm engine sharing an 8-segment broadcast coefficient bank (24 compact 6x6 multipliers)",
+ "verified": true,
+ "notes": "8 parallel channels sharing an 8-segment runtime-programmable cubic coefficient bank (c0 signed 8b, c1/c2/c3 signed 6b), 3 compact 6x6 multipliers per channel (24 total) in a single-cycle Horner chain with signed 6b intermediate saturation, signed 9b [-256,+255] cold-junction-compensated output clamping, signed hi/lo alarms, and 1-cycle registered channel readout; TB verifies reset, multi-segment ITS-90 curves, pos/neg cold-junction compensation, output and intermediate clamping, alarm boundaries, back-to-back streaming frames, and 30 random trials against golden model"
+}

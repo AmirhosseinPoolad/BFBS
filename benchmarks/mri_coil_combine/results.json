@@ -1,0 +1,22 @@
+{
+ "name": "mri_coil_combine",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 24,
+ "atoms": 24023,
+ "luts": 13215,
+ "ffs": 7652,
+ "adders": 2816,
+ "mults": 256,
+ "ram_slices": 0,
+ "ios": 84,
+ "atoms_no_io": 23939,
+ "nets": 28677,
+ "avg_fanout": 3.3,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 64,
+  "$scopeinfo": 260
+ }
+}

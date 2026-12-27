@@ -1,0 +1,22 @@
+{
+ "name": "dna_barcode_demux",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 164,
+ "atoms": 5945649,
+ "luts": 23983,
+ "ffs": 5732,
+ "adders": 1135,
+ "mults": 0,
+ "ram_slices": 5914624,
+ "ios": 175,
+ "atoms_no_io": 5945474,
+ "nets": 39846,
+ "avg_fanout": 3.3,
+ "logic_depth": 14,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 14,
+  "$scopeinfo": 147
+ }
+}
