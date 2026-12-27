@@ -1,0 +1,4 @@
+{"name": "astrometry_psf_fit", "domain": "Observational astronomy", "language": "Verilog",
+ "description": "Crowded-field telescope Point Spread Function (PSF) photometry and astrometric centroid fitter: 448 parallel sky-patch BRAM pipelines scanning 16,384 64-pixel (8x8) cutouts against broadcast PSF and x-gradient templates with a shared unrolled restoring centroid divider on readout",
+ "verified": true,
+ "notes": "448 sky-patch tiles x 128 signed 6x6 multipliers (57344 mults), 16384x384b cutout BRAM + 16384x16b photometry BRAM per tile (1433600 RAM slices), 6-stage pipelined adder trees, 4-cycle aligned readout mux + shared 16-step restoring centroid divider; TB verifies full/partial/empty scans, photometry BRAM readback, lowest-ID tie-breaking, all-negative fluxes, zero-flux/overflow saturation, 18-bit centroid divider corners, multi-group non-power-of-two readout + 18-bit flux truncation, and 15 random trials against golden model"}

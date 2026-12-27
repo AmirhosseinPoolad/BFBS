@@ -1,0 +1,8 @@
+{
+  "name": "fc_zone_xbar",
+  "domain": "Storage area networking",
+  "language": "Verilog",
+  "description": "Fibre Channel (64GFC) 256x256 non-blocking 48-bit crosspoint switch fabric with programmable unicast/multicast route map, per-port hardware zoning ACL enforcement, BIP-16 folded parity checking, SOF ordered-set detection (16'hBC95), and per-port dual 256K-entry BRAM ingress/egress virtual-output frame buffers",
+  "verified": true,
+  "notes": "Self-checking testbench (N_PORTS=8, BUF_DEPTH=16) verifies reset status, identity/reverse unicast, 1-to-8 multicast, hardware zoning ACL allow/deny/bypass and violation counter, SOF marker detection (16'hBC95), BIP-16 accumulation and standalone/simultaneous par_clear, 4-cycle back-to-back pipelined multi-address BRAM burst, and 15 randomized switching trials."
+}

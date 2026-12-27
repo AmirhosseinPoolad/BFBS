@@ -1,0 +1,8 @@
+{
+  "name": "audio_mix_matrix",
+  "domain": "Pro audio engineering",
+  "language": "Verilog",
+  "description": "32-input x 16-bus digital mixing console non-blocking crosspoint routing and fader gain matrix with 16 programmable sends per bus (256 signed 8x6 fader multipliers), pipelined bus summing trees, clip detection, and per-bus peak metering",
+  "verified": true,
+  "notes": "Self-checking testbench verifies reset/muted defaults, unicast/multicast crosspoint routing, signed fader gain scaling, mute gating, exact +/-2048 saturation boundaries and clip flags, peak meter tracking with standalone and simultaneous clear, back-to-back streaming frames, and 25 random frames against an exact golden reference model."
+}

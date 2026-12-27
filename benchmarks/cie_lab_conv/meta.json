@@ -1,0 +1,4 @@
+{"name": "cie_lab_conv", "domain": "Colorimetry", "language": "Verilog",
+ "description": "CIE 1976 sRGB/XYZ to L*a*b* perceptual color-space and Delta-E squared converter with programmable 3x3 color-adaptation matrix, white-point normalization, piecewise polynomial + Newton-Raphson cube-root unit, and high-fanout broadcast LUT/matrix stage",
+ "verified": true,
+ "notes": "test vectors: D65 sRGB->XYZ defaults, identity matrix, black/white/saturated primaries, zero/max and negative out-of-gamut boundaries, Delta-E=0 and nonzero reference checks, and 40 random vectors"}

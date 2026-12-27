@@ -1,0 +1,19 @@
+{
+ "name": "ultrasound_doppler",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 182,
+ "atoms": 465085,
+ "luts": 52296,
+ "ffs": 284568,
+ "adders": 121974,
+ "mults": 6144,
+ "ram_slices": 0,
+ "ios": 103,
+ "atoms_no_io": 464982,
+ "nets": 556061,
+ "avg_fanout": 2.0,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {}
+}
