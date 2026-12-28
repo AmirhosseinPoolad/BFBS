@@ -13,7 +13,7 @@
 //   Every located hit proposes a mapping position = reference position - offset of the seed in the
 //   (reverse complemented) read. The longest seed wins, the first one on ties.
 //
-// Index, loaded over the cfg port while busy = 0 (one 32-bit beat per clock, always accepted)
+// Index, loaded over the cfg port while busy = 0 (one 32-bit beat per clock when rst is low)
 //   The reference is terminated by a symbol smaller than all bases; rows = bases + 1. Codes
 //   A C G T = 0 1 2 3. BWT[r] of the terminator row ("primary") is stored as 0.
 //   cfg_sel 0, cfg_addr = register: 0..3 C[A..T] = first row of the suffixes starting with the base,
@@ -35,13 +35,22 @@
 //               res_len: ambiguous), res_hits = number of hits. res_hits saturates at 255.
 //   res_pos is signed; it is negative if the read hangs over the start of the reference.
 // busy is high from the first read header until the last result has been taken. rst (synchronous, one
-//   clock) drops all reads and results; the index and the registers are kept.
+//   clock) drops all reads and results. Configuration beats on a reset edge are ignored. Previously
+//   accepted beats, including staged bucket fragments and complete writes still in flight, are kept.
 //
-// Speed: each engine performs one step per clock, one per thread every 16 clocks. A read of L bases
-//   needs about 2L steps plus 16 on average for each located row (half the sampling distance if the
-//   walk behaves randomly, at most the distance to the start of the reference).
-// Restrictions: rows < 64*BUCKETS; ENGINES a power of two, at least 2. The thread count is
-//   the length of the pipeline loop and fixed.
+// Each engine issues one step per clock across 16 threads. Without stalls a read takes one step
+//   per attempted extension on each strand (including failed extensions), one per LF advance,
+//   one stop visit per located row, and one step for the final record. Walk length depends on the
+//   index. If visited rows sample independently with probability 1/32, the mean is 31 advances
+//   before a sampled row. The terminator can stop a walk earlier.
+// The default 16 engines have 32 independent rank reads per clock. All engines share one broadcast
+//   load of 73,728 seven-beat buckets, 147,456 suffix samples and nine registers (663,561 clocks).
+//   The index is reused across a batch. For a million 128-base reads, searching both strands alone
+//   takes at least 16 million clocks at 16 steps/clock. The input is nine beats per read.
+// BUCKETS ranges from 2 through 2^26 (inclusive), with rows < 64*BUCKETS. The bucket address
+//   needs at least one bit. The row width, clog2(BUCKETS)+6, must fit the 32-bit configuration
+//   word. At that width a bucket occupies all eight beats selected by cfg_addr[2:0].
+// ENGINES is a power of two, at least 2. The 16 threads per engine match its pipeline loop.
 
 // Two-port index RAM: the write shares port A. Output registers on both ports.
 module fm_ram2 #(
@@ -266,7 +275,7 @@ module fm_engine #(
         cm3  <= cm2;
         ra3  <= bk_we ? {bk_addr, 6'd0} : ra2;
         rb3  <= rb2;
-        bk_we_r   <= bk_we && !rst;
+        bk_we_r   <= bk_we;
         bk_data_r <= bk_data;
         ta3  <= (ra2[RW-1:6] == c_prim[RW-1:6]);
         tb3  <= (rb2[RW-1:6] == c_prim[RW-1:6]);
@@ -321,7 +330,7 @@ module fm_engine #(
         stop15 <= stop14;
     end
     always_ff @(posedge clk) begin
-        sa_wr <= sa_we && !rst;
+        sa_wr <= sa_we;
         sa_dr <= sa_data;
         x13   <= ctx[t12];
         x14   <= x13;
@@ -499,7 +508,7 @@ module fm_merge #(
 endmodule
 
 module fm_index #(
-    parameter int  ENGINES = 32,
+    parameter int  ENGINES = 16,
     parameter int  BUCKETS = 73728,
     localparam int BW      = $clog2(BUCKETS),
     localparam int RW      = BW + 6           // row number
@@ -543,8 +552,9 @@ module fm_index #(
     logic [BW-1:0]        bk_addr;
     logic [BW:0]          sa_addr;
     logic [RW-1:0]        sa_data;
+    wire                  cfg_write = cfg_valid && !rst;
     always_ff @(posedge clk) begin
-        if (cfg_valid && cfg_sel == 2'd0) begin
+        if (cfg_write && cfg_sel == 2'd0) begin
             for (int i = 0; i < 4; i++) if (cfg_addr[3:0] == 4'(i)) r_first[i] <= cfg_data[RW-1:0];
             if (cfg_addr[3:0] == 4'd4) r_rows   <= cfg_data[RW-1:0];
             if (cfg_addr[3:0] == 4'd5) r_prim   <= cfg_data[RW-1:0];
@@ -553,10 +563,10 @@ module fm_index #(
             if (cfg_addr[3:0] == 4'd8) r_report <= cfg_data[0];
         end
         for (int i = 0; i < BEATS; i++)
-            if (cfg_valid && cfg_sel == 2'd1 && cfg_addr[2:0] == 3'(i)) bk_word[32*i +: 32] <= cfg_data;
-        bk_we   <= cfg_valid && cfg_sel == 2'd1 && cfg_addr[2:0] == 3'(BEATS-1) && !rst;
+            if (cfg_write && cfg_sel == 2'd1 && cfg_addr[2:0] == 3'(i)) bk_word[32*i +: 32] <= cfg_data;
+        bk_we   <= cfg_write && cfg_sel == 2'd1 && cfg_addr[2:0] == 3'(BEATS-1);
         bk_addr <= cfg_addr[BW+2:3];
-        sa_we   <= cfg_valid && cfg_sel == 2'd2 && !rst;
+        sa_we   <= cfg_write && cfg_sel == 2'd2;
         sa_addr <= cfg_addr[BW:0];
         sa_data <= cfg_data[RW-1:0];
     end
@@ -619,10 +629,10 @@ module fm_index #(
         logic [RW-1:0] e_sa_data;
         logic [31:0]   e_data;
         always_ff @(posedge clk) begin
-            e_bk_we   <= bk_we && !rst;
+            e_bk_we   <= bk_we;
             e_bk_addr <= bk_addr;
             e_bk_data <= bk_word[WW-1:0];
-            e_sa_we   <= sa_we && !rst;
+            e_sa_we   <= sa_we;
             e_sa_addr <= sa_addr;
             e_sa_data <= sa_data;
             e_valid   <= d_valid && d_eng == EW'(e) && !rst;

@@ -1,7 +1,7 @@
 // Self-checking testbench for fm_index. Vectors and expected results come from gen_vectors.py, which
 // derives the results by searching the text itself, not from an FM-index.
 //  - every record of every read is compared, in order within the read; missing, extra or unknown
-//    records fail; busy must fall with the last record
+//    records fail. Each clock checks busy against accepted headers and accepted end records.
 //  - one read at a time: the clocks per read must match the number of passes the search needs
 //  - streams: throughput limit; repeated with input gaps, random output stalls and long output blocks
 //    that fill all FIFOs (passes are repeated then); the root merge must alternate; restarted after one-clock
@@ -9,7 +9,8 @@
 //    clocks of a stream of very short reads must leave nothing behind, and the whole stream must
 //    then run (a thread credit too many or too few shows there)
 //  - reads go to the engines in turn as long as another engine has a free thread
-// u_small: 2 engines, 32 buckets, all of small.hex. u_full: default size with the largest text it holds;
+// Define FM_INDEX_EXTENDED to add u_small (2 engines, 32 buckets) and all of small.hex.
+// Both modes run u_cfg at the two-bucket minimum and u_full at the default size with the largest text it holds;
 // full.hex loads only the words those reads need, all others stay X.
 `timescale 1ns/1ns
 
@@ -51,7 +52,8 @@ module fm_harness #(
     logic [73:0]  want   [0:MAXE-1];             // done, id, strand, pos, len, aux, hits
     integer       r_beat [0:1023], r_exp [0:1023], r_pass [0:1023];   // first beat, first record, passes
     integer       n_beat, n_exp, n_read, sum_pass, max_pass;
-    integer       nxt [0:65535], num [0:65535];  // next record of an id, read number (-1: not open)
+    integer       nxt [0:65535];                  // next expected record of an id
+    bit [65535:0] open_ids;
 
     // ------------------------------------------------------------ input driver
     integer bp = 0, blim = 0, gap = 0, stall = 0;
@@ -70,6 +72,34 @@ module fm_harness #(
         end
     end
 
+    // Parse the accepted input stream at the host port. A zero-length header consumes no body.
+    // The level at this edge reflects the transfers and synchronous reset at the previous edge.
+    integer body_words_left = 0, pending_reads = 0, busy_checks = 0, peak_pending = 0;
+    bit busy_initialized = 0;
+    always @(posedge clk) begin
+        if (busy_initialized) begin
+            busy_checks = busy_checks + 1;
+            if (busy !== (pending_reads != 0)) fail("busy across read", busy, pending_reads != 0);
+        end
+        if (rst) begin
+            body_words_left = 0;
+            pending_reads = 0;
+            busy_initialized = 1;
+        end else begin
+            if (res_valid && res_ready && res_done) begin
+                if (pending_reads == 0) fail("end without accepted header", 0, 1);
+                pending_reads = pending_reads - 1;
+            end
+            if (rd_valid && rd_ready) begin
+                if (body_words_left == 0) begin
+                    pending_reads = pending_reads + 1;
+                    body_words_left = ($unsigned(rd_data[23:16]) + 15) / 16;
+                end else body_words_left = body_words_left - 1;
+            end
+            if (pending_reads > peak_pending) peak_pending = pending_reads;
+        end
+    end
+
     // ------------------------------------------------------------ result checker
     logic        held = 0;
     logic [73:0] got, was, exp;
@@ -83,17 +113,16 @@ module fm_harness #(
             was  <= got;
             if (res_valid !== 1'b0 && res_ready) begin
                 checks = checks + 1;
-                if (^res_id === 1'bx || num[res_id] < 0) fail("record of a read not open", res_id, 0);
+                if (^res_id === 1'bx || !open_ids[res_id]) fail("record of a read not open", res_id, 0);
                 else begin
                     exp = want[nxt[res_id]];
                     if (got !== exp) begin
                         fail("record", got[63:0], exp[63:0]);
                         $display("      id %0h done %0b/%0b strand %0b/%0b", res_id, res_done, exp[73], res_strand, exp[56]);
                     end
-                    if (busy !== 1'b1) fail("busy", busy, 1);
                     nxt[res_id] = nxt[res_id] + 1;
                     if (res_done) begin
-                        num[res_id] = -1;
+                        open_ids[res_id] = 1'b0;
                         n_done = n_done + 1;
                         last_done = cyc;
                     end
@@ -112,10 +141,10 @@ module fm_harness #(
 
     task open_all;                               // all reads of the case become expected
         begin
-            for (int i = 0; i < 65536; i++) num[i] = -1;
+            open_ids = '0;
             for (int i = 0; i < n_read; i++) begin
                 nxt[beat[r_beat[i]][15:0]] = r_exp[i];
-                num[beat[r_beat[i]][15:0]] = i;
+                open_ids[beat[r_beat[i]][15:0]] = 1'b1;
             end
             n_done = 0;
         end
@@ -160,7 +189,7 @@ module fm_harness #(
             rst <= 1; blim = 0;
             @(posedge clk);
             rst <= 0;
-            for (int i = 0; i < 65536; i++) num[i] = -1;
+            open_ids = '0;
             @(posedge clk);
         end
     endtask
@@ -196,6 +225,65 @@ module fm_harness #(
                 @(posedge clk);
                 if (busy !== 1'b0) fail("busy after the last record", busy, 0);
             end
+        end
+    endtask
+
+    // In a text of 33 C bases, the suffixes are ordered by length. The first suffix matching
+    // 32 C bases is row 32, at text position 1. Its sampled position is used directly. The
+    // reverse complement has no match. Each engine must return a hit followed by the final record.
+    task config_reset;
+        logic [BEATS*32-1:0] bucket;
+        logic [15:0] id;
+        integer prior_checks;
+        begin
+            run = 1;
+            rst <= 1; @(posedge clk); rst <= 0;
+            bucket = '0;
+            for (int row = 0; row < 33; row++) bucket[2*row +: 2] = 2'd1;
+            cfg(0, 0, 1); cfg(0, 1, 1); cfg(0, 2, 34); cfg(0, 3, 34);
+            cfg(0, 4, 34); cfg(0, 5, 33); cfg(0, 6, 32); cfg(0, 7, 1); cfg(0, 8, 1);
+            cfg(2, 1, 1);
+            n_read = 2; n_beat = 6; n_exp = 4; sum_pass = 132; max_pass = 66;
+            for (int i = 0; i < n_read; i++) begin
+                id = 16'(i+1);
+                r_beat[i] = 3*i; r_exp[i] = 2*i;
+                beat[3*i] = {8'd0, 8'd32, id};
+                beat[3*i+1] = 32'h55555555; beat[3*i+2] = 32'h55555555;
+                want[2*i]   = {1'b0, id, 1'b0, 32'd1, 8'd32, 8'd0, 8'd1};
+                want[2*i+1] = {1'b1, id, 1'b0, 32'd1, 8'd32, 8'd0, 8'd1};
+            end
+            quiet = 1;
+            for (int port = 1; port <= 2; port++) begin
+                for (int delay_clks = 1; delay_clks <= 4; delay_clks++) begin
+                    if (port == 1) begin
+                        for (int i = 0; i < BEATS; i++) cfg(1, i, 0);
+                        for (int i = 0; i < BEATS; i++) cfg(1, i, bucket[32*i +: 32]);
+                    end else begin
+                        cfg(2, 1, 7);
+                        cfg(2, 1, 1);
+                    end
+                    repeat (delay_clks-1) @(posedge clk);
+                    rst <= 1;
+                    if (port == 1) cfg(0, 6, 128);     // reset must ignore this min_len
+                    else           cfg(2, 1, 7);       // and this suffix-array write
+                    rst <= 0;
+                    prior_checks = checks;
+                    stream(0, 0);
+                    if (checks-prior_checks != 4) fail("config reset record count", checks-prior_checks, 4);
+                end
+            end
+            // Attempt a bucket commit on a reset edge with poisoned staged data.
+            for (int i = 0; i < BEATS-1; i++) cfg(1, i, 0);
+            rst <= 1; cfg(1, BEATS-1, 0); rst <= 0;
+            stream(0, 0);
+            // An ignored fragment must also leave the previously accepted fragment in place.
+            cfg(1, 0, bucket[31:0]);
+            rst <= 1; cfg(1, 0, 0); rst <= 0;
+            for (int i = 1; i < BEATS; i++) cfg(1, i, bucket[32*i +: 32]);
+            stream(0, 0);
+            if (checks != 40) fail("config reset total records", checks, 40);
+            $display("%m: %0d configuration reset records, %0d errors", checks, errors);
+            run = 0;
         end
     endtask
 
@@ -281,6 +369,7 @@ module fm_harness #(
 
     // ------------------------------------------------------------ use of the engines, stalled passes
     integer sent [0:ENGINES-1], n_replay = 0, n_replay_end = 0, n_both = 0, used_min;
+    integer credit_wait_clocks = 0;       // a pending header waits because all thread credits are in use
     logic   granted = 1;
     logic [ENGINES-1:0] avail_was = 0;           // engines with a free thread when pick was chosen
     initial for (int i = 0; i < ENGINES; i++) sent[i] = 0;
@@ -290,6 +379,7 @@ module fm_harness #(
         avail_was <= rst ? '0 : dut.avail;
     end
     always @(posedge clk) if (!rst) begin
+        if (rd_valid && !dut.body && !rd_ready && dut.avail == '0) credit_wait_clocks = credit_wait_clocks + 1;
         if (dut.d_valid && dut.d_first) sent[dut.d_eng] = sent[dut.d_eng] + 1;
         if (dut.g_eng[0].u_eng.run && dut.g_eng[0].u_eng.rec_v && !dut.g_eng[0].u_eng.room)
             if (dut.g_eng[0].u_eng.rec_done) n_replay_end = n_replay_end + 1;
@@ -315,16 +405,30 @@ module fm_harness #(
 endmodule
 
 module tb_fm_index;
+    fm_harness #(.ENGINES(2), .BUCKETS(2)) u_cfg ();
+`ifdef FM_INDEX_EXTENDED
     fm_harness #(.ENGINES(2), .BUCKETS(32)) u_small ();
-    fm_harness #(.ENGINES(32), .BUCKETS(73728), .COPIES(4), .RESETS(1)) u_full ();
+`endif
+    fm_harness #(.ENGINES(16), .BUCKETS(73728), .COPIES(16), .RESETS(1)) u_full ();
+    integer errors;
     initial begin
+        u_cfg.config_reset;
+        $display("Config busy checks %0d, peak outstanding %0d", u_cfg.busy_checks, u_cfg.peak_pending);
+        u_full.play("full.hex");
+        u_full.summary;
+        $display("Default batch: %0d header wait clocks with all 256 credits issued", u_full.credit_wait_clocks);
+        if (u_full.credit_wait_clocks == 0) u_full.fail("no wait for a thread", 0, 1);
+        $display("Default busy checks %0d, peak outstanding %0d", u_full.busy_checks, u_full.peak_pending);
+        errors = u_cfg.errors + u_full.errors;
+`ifdef FM_INDEX_EXTENDED
         u_small.play("small.hex");
         u_small.summary;
         if (u_small.n_replay == 0 || u_small.n_replay_end == 0) u_small.fail("no pass was ever repeated", 0, 1);
-        u_full.play("full.hex");
-        u_full.summary;
-        if (u_small.errors + u_full.errors == 0) $display("PASS");
-        else $display("FAIL %0d errors", u_small.errors + u_full.errors);
+        $display("Extended busy checks %0d, peak outstanding %0d", u_small.busy_checks, u_small.peak_pending);
+        errors = errors + u_small.errors;
+`endif
+        if (errors == 0) $display("PASS");
+        else $display("FAIL %0d errors", errors);
         $finish;
     end
     initial begin
