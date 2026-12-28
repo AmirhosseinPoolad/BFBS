@@ -1,4 +1,4 @@
-{"index": 41, "name": "kyber_sampler", "domain": "Post-quantum cryptography", "language": "Verilog",
+{"name": "kyber_sampler", "domain": "Post-quantum cryptography", "language": "Verilog",
  "description": "Batch ML-KEM (FIPS 203, Kyber-1024) public-matrix generator: 55 seeds x 16 lanes, each lane SampleNTT(rho||j||i) = SHAKE128 absorb + squeeze on a one-round-per-clock Keccak-f[1600] core, 1344-bit rate buffer, rejection sampler (2 candidates/clock, < 3329) packing coefficient pairs into a 128x24 polynomial RAM; lockstep 56-clock block period, narrow seed load and coefficient readout",
  "verified": true,
  "notes": "TB (G=2, 32 lanes): expected coefficients from gen_vectors.py (hashlib.shake_128 + FIPS 203 SampleNTT); all 32x256 coefficients read back and compared, two runs"}

@@ -1,4 +1,4 @@
-{"index": 12, "name": "rs255_encsyn", "domain": "Error correction", "language": "SystemVerilog",
+{"name": "rs255_encsyn", "domain": "Error correction", "language": "SystemVerilog",
  "description": "Reed-Solomon RS(255,239) over GF(2^8) (0x11D, t=8): systematic LFSR encoder and 16-syndrome checker, one symbol per cycle each, latched syndromes for a BM decoder",
  "verified": true,
  "notes": "TB: 60 codewords (all-0, all-FF, ramp, random) with random gaps; parity vs reference long division by g(x) rebuilt from its roots; 0-10 injected symbol errors, syndromes vs direct r(alpha^j)"}

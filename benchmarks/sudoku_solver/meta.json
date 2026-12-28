@@ -1,4 +1,4 @@
-{"index": 50, "name": "sudoku_solver", "domain": "Constraint solving", "language": "Verilog",
+{"name": "sudoku_solver", "domain": "Constraint solving", "language": "Verilog",
  "description": "Hardware 25x25 Sudoku solver: per-cell candidate masks, single-cycle whole-board propagation (naked singles, hidden singles, contradiction detection), minimum-remaining-values cell selection tree, depth-first backtracking with a 64-board stack in BRAM",
  "verified": true,
  "notes": "TB (9x9): puzzles from gen_puzzles.py from 60% givens down to an empty grid plus unsat puzzles proven by exhaustive DFS; solutions checked for validity and agreement with givens, unsat must be reported"}

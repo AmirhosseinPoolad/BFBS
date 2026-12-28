@@ -1,4 +1,4 @@
-{"index": 45, "name": "bitsplit_dpi", "domain": "Network security", "language": "Verilog",
+{"name": "bitsplit_dpi", "domain": "Network security", "language": "Verilog",
  "description": "Multi-port DPI string matcher with bit-split Aho-Corasick: 1600 tiles x 16 patterns (25,600 patterns), 8 binary AC machines per tile (256-state tables {next0, next1, partial-match vector} in small RAMs), AND of partial match vectors gives exact matches; 10 ports at 1 byte/clock each with private machine copies, per-port/tile match counts and hit bitmaps, packet-start root restart",
  "verified": true,
  "notes": "TB (4 tiles, 3 ports): tables from gen_vectors.py (binary AC with failure outputs per bit projection), random packet streams with embedded patterns and idle gaps; counts and bitmaps match a naive string-search reference over 2 passes with clear"}

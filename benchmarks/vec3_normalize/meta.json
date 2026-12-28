@@ -1,3 +1,3 @@
-{"index": 34, "name": "vec3_normalize", "domain": "Computer graphics", "language": "Verilog",
+{"name": "vec3_normalize", "domain": "Computer graphics", "language": "Verilog",
  "description": "3D vector normalization unit: three squarers and sum, fully unrolled 16-stage digit-by-digit integer square root, three fully unrolled restoring dividers producing a Q1.15 unit vector (saturated, sign restored), zero-vector flag; one combinational stage between I/O registers",
  "verified": true, "notes": "TB: 20000 vectors (random full-range, small, zero, -32768 and 32767 components, null vector) vs integer model: exact floor sqrt and floor division"}

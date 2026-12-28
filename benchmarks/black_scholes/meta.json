@@ -1,4 +1,4 @@
-{"index": 47, "name": "black_scholes", "domain": "Finance", "language": "Verilog",
+{"name": "black_scholes", "domain": "Finance", "language": "Verilog",
  "description": "Option-book scenario risk engine: book of European calls/puts in on-chip RAM streamed to 368 parallel scenario engines (spot/vol/rate shifts), each a fully pipelined fixed-point closed-form Black-Scholes pricer (ln/sqrt/2^x/normal-CDF by 1024-segment piecewise-linear BRAM tables with interpolation multipliers, pipelined restoring divider), 64-bit quantity-weighted portfolio accumulation",
  "verified": true,
  "notes": "TB (4 engines, 40 random options, 4 scenarios): portfolio values vs a double-precision Black-Scholes reference on the quantized inputs, worst error 3.6e-7 of book notional. gen_roms.py writes the *_rom.vh tables"}

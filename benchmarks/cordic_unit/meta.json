@@ -1,4 +1,4 @@
-{"index": 11, "name": "cordic_unit", "domain": "Arithmetic", "language": "SystemVerilog",
+{"name": "cordic_unit", "domain": "Arithmetic", "language": "SystemVerilog",
  "description": "Dual-mode CORDIC (rotation: sin/cos/vector rotate; vectoring: magnitude/atan2), 18 micro-rotations fully unrolled as one combinational chain between I/O registers, quadrant folding, 22-bit internal datapath",
  "verified": true,
  "notes": "TB: 20000 random ops, bit-exact vs integer model in the TB, plus accuracy vs $cos/$sin/$atan2/$sqrt (4 LSB; angle 2+4096/|v| LSB)"}

@@ -1,3 +1,3 @@
-{"index": 9, "name": "tcam_classifier", "domain": "Networking", "language": "SystemVerilog",
+{"name": "tcam_classifier", "domain": "Networking", "language": "SystemVerilog",
  "description": "5-tuple TCAM packet classifier (ACL lookup): 4096 ternary 104-bit rules in registers, 1 lookup/cycle, pipelined 3-level priority encoder, action RAM, staged rule programming",
  "verified": true, "notes": "TB: ACL-like rules (IP prefixes, exact/wildcard ports and protocol, invalid entries), rule-derived and random keys, rule rewrite phase; reference = lowest-index valid ternary match. scripts/sim.sh runs 512 entries; -DTB_ENTRIES=4096 checks the RTL default"}

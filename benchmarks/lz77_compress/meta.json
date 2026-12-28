@@ -1,3 +1,3 @@
-{"index": 6, "name": "lz77_compress", "domain": "Data compression", "language": "SystemVerilog",
+{"name": "lz77_compress", "domain": "Data compression", "language": "SystemVerilog",
  "description": "8-engine hash-based LZ77 compressor: per engine a 32 KB window in 9 banked BRAM copies, 4096x8-way hash table (multiplicative hash), 8 candidates compared 16 bytes/cycle, longest-match select, match extension to 255, round-robin token output",
  "verified": true, "notes": "TB: 16 blocks (text-like, random, runs, a 40 KB window-wrapping block) on 8 interleaved lanes with random input/output stalls; token streams decoded in the TB and compared with the source"}
