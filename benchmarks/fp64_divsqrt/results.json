@@ -1,0 +1,22 @@
+{
+ "name": "fp64_divsqrt",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 6,
+ "atoms": 2997,
+ "luts": 1823,
+ "ffs": 727,
+ "adders": 240,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 207,
+ "atoms_no_io": 2790,
+ "nets": 2963,
+ "avg_fanout": 3.5,
+ "logic_depth": 15,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1,
+  "$not": 1
+ }
+}
