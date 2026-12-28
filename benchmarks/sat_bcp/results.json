@@ -1,0 +1,21 @@
+{
+ "name": "sat_bcp",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1099,
+ "atoms": 212954,
+ "luts": 126209,
+ "ffs": 80444,
+ "adders": 6175,
+ "mults": 0,
+ "ram_slices": 50,
+ "ios": 76,
+ "atoms_no_io": 212878,
+ "nets": 223186,
+ "avg_fanout": 3.2,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1364
+ }
+}
