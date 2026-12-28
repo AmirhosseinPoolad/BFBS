@@ -1,0 +1,38 @@
+name: Check generated files
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-generated-files:
+    name: Verify generated tables and README
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python3 -m pip install --disable-pip-version-check numpy
+
+      - name: Regenerate tables and verify no diff
+        run: |
+          python3 scripts/make_table.py
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::Generated files are out of date. Run 'python3 scripts/make_table.py' and commit the changes."
+            git status --short
+            git diff
+            exit 1
+          fi
