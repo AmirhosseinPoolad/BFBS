@@ -1,0 +1,22 @@
+{
+ "name": "pitch_shift",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 25,
+ "atoms": 26818,
+ "luts": 6185,
+ "ffs": 9673,
+ "adders": 5929,
+ "mults": 32,
+ "ram_slices": 4928,
+ "ios": 71,
+ "atoms_no_io": 26747,
+ "nets": 24096,
+ "avg_fanout": 2.3,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 17,
+  "$not": 4
+ }
+}
