@@ -1,0 +1,21 @@
+{
+ "name": "attention_npu",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 23036,
+ "atoms": 8229812,
+ "luts": 2085835,
+ "ffs": 4090283,
+ "adders": 1915372,
+ "mults": 67968,
+ "ram_slices": 70176,
+ "ios": 178,
+ "atoms_no_io": 8229634,
+ "nets": 9263585,
+ "avg_fanout": 2.6,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 64
+ }
+}
