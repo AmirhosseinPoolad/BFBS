@@ -1,0 +1,22 @@
+{
+ "name": "dlrm_embed",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 224,
+ "atoms": 230833,
+ "luts": 28524,
+ "ffs": 45237,
+ "adders": 21089,
+ "mults": 568,
+ "ram_slices": 135248,
+ "ios": 167,
+ "atoms_no_io": 230666,
+ "nets": 113808,
+ "avg_fanout": 2.4,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 20,
+  "$not": 19
+ }
+}
