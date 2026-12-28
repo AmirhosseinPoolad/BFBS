@@ -1,0 +1,22 @@
+{
+ "name": "mandelbrot",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 614,
+ "atoms": 526886,
+ "luts": 168578,
+ "ffs": 334440,
+ "adders": 22766,
+ "mults": 905,
+ "ram_slices": 72,
+ "ios": 125,
+ "atoms_no_io": 526761,
+ "nets": 561744,
+ "avg_fanout": 2.6,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 2,
+  "$not": 2
+ }
+}
