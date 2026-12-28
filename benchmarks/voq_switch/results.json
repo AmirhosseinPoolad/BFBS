@@ -1,0 +1,21 @@
+{
+ "name": "voq_switch",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1249,
+ "atoms": 415456,
+ "luts": 236113,
+ "ffs": 122639,
+ "adders": 38447,
+ "mults": 0,
+ "ram_slices": 18176,
+ "ios": 81,
+ "atoms_no_io": 415375,
+ "nets": 416211,
+ "avg_fanout": 3.5,
+ "logic_depth": 24,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 15
+ }
+}
