@@ -1,0 +1,8 @@
+{
+ "name": "btree_index",
+ "domain": "Database indexing",
+ "language": "SystemVerilog",
+ "description": "Pipelined B+-tree index of a database: 32768 leaves of 16 key/value pairs (32 bits each) and five levels of inner nodes in block RAM, one command per clock (search, insert with node splits up to a new root, delete, ascending range scan), results in command order",
+ "verified": true,
+ "notes": "TB: every answer beat against a model without nodes or pointers (table over all keys, levels at which a node begins), entries and height included. 4x4, 16x16, 4x32, 8x64, 16x128 and 16x512 (entries of a node x leaves): filled in ascending, descending and random order until no leaf is free, emptied and filled again, random mixes with gaps and stalls, one-clock resets at every clock of a stream with splits (four of the sizes), clocks of SEARCH, updates of one leaf, splits and RANGE. Default size: filled in ascending order until no leaf is free, all levels in use, rates and a random mix. The simulation takes about 42 minutes: raise SIM_TIMEOUT (default 600 s)"
+}
