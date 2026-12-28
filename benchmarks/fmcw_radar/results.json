@@ -1,0 +1,22 @@
+{
+ "name": "fmcw_radar",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 70,
+ "atoms": 137248,
+ "luts": 21674,
+ "ffs": 49614,
+ "adders": 24127,
+ "mults": 344,
+ "ram_slices": 41156,
+ "ios": 333,
+ "atoms_no_io": 136915,
+ "nets": 124027,
+ "avg_fanout": 2.0,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 118,
+  "$not": 118
+ }
+}
