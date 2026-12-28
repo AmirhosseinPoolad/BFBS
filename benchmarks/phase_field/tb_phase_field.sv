@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-// Plays the scripts of gen_vectors.py (format there) into the solver at five sizes and compares every cell read back. In every clock busy must
+// Plays the scripts of gen_vectors.py (format there) into the solver and compares each read with the whole-grid model. In every clock busy must
 // have exactly the documented length and cfg_ready must be its complement; read data must come two clocks after the transfer. While busy the port
 // is offered writes, starts and reads, which must not be taken.
 module tb_core #(parameter int P = 2, S = 1, WMAX = 8, RMAX = 32, parameter FILE = "") (
@@ -16,7 +16,7 @@ module tb_core #(parameter int P = 2, S = 1, WMAX = 8, RMAX = 32, parameter FILE
     always begin #5; if (go && !done) clk = !clk; end
 
     logic [71:0] mem [0:MAXW-1];
-    int cyc = 0, line = 0, runs = 0, resets = 0, refused = 0, reads = 0;
+    int cyc = 0, line = 0, runs = 0, resets = 0, refused = 0, reads = 0, held_reads = 0;
     task automatic fail(input string s);
         errs = errs + 1;
         if (errs <= 10) $display("P=%0d S=%0d clock %0d line %0d: %s", P, S, cyc, line, s);
@@ -61,12 +61,16 @@ module tb_core #(parameter int P = 2, S = 1, WMAX = 8, RMAX = 32, parameter FILE
         cfg_valid = 0;
         repeat (n) begin @(posedge clk); #1; end
     endtask
-    task automatic transfer(input logic [71:0] w);
-        if ($urandom_range(15) == 0) idle(1);
+    task automatic transfer(input logic [71:0] w, input bit hold_from_busy = 0);
+        if (!hold_from_busy && $urandom_range(15) == 0) idle(1);
         len = 0;                                             // a start among the plain writes is one with passes = 0
         cfg_valid = 1; cfg_we = w[71:68] == 4'd1; cfg_addr = w[48 +: AW+2]; cfg_wdata = w[47:0]; expect_v = w[47:0];
         if (!cfg_we) cfg_wdata = {16'($urandom), $urandom};
-        @(posedge clk); #1;
+        if (hold_from_busy) begin
+            held_reads = held_reads + 1;
+            @(posedge clk); #1;                              // last busy edge refuses the read
+        end
+        @(posedge clk); #1;                                  // first ready edge accepts it
         cfg_valid = 0;
     endtask
     // anything, starts and registers more often than their share of the addresses
@@ -111,8 +115,11 @@ module tb_core #(parameter int P = 2, S = 1, WMAX = 8, RMAX = 32, parameter FILE
                 4'd1, 4'd2: transfer(w);
                 4'd3: begin
                     start(int'(w[31:0]));
-                    while (left > 1) offer;                  // the port is free again after the last of these clocks
-                    if (left == 1) idle(1);
+                    while (left > 1) offer;
+                    if (left == 1 && mem[line+1][71:68] == 4'd2) begin
+                        line = line + 1;
+                        transfer(mem[line], 1'b1);           // same address and valid across completion
+                    end else if (left == 1) idle(1);
                 end
                 4'd4: begin
                     start(int'(w[31:0]));
@@ -133,23 +140,28 @@ module tb_core #(parameter int P = 2, S = 1, WMAX = 8, RMAX = 32, parameter FILE
         end
         idle(4);
         if (whead != wtail) fail("read data missing");
-        $display("P=%0d S=%0d: %0d lines, %0d runs, %0d resets, %0d reads, %0d transfers refused, %0d checks, %0d errors, clock %0d",
-                 P, S, n, runs, resets, reads, refused, checks, errs, cyc);
+        if (held_reads == 0) fail("no read held through completion");
+        $display("P=%0d S=%0d: %0d lines, %0d runs, %0d resets, %0d reads, %0d transfers refused, %0d completion reads, %0d checks, %0d errors, clock %0d",
+                 P, S, n, runs, resets, reads, refused, held_reads, checks, errs, cyc);
         done = 1;
     end
 endmodule
 
-module tb_phase_field;
-    localparam int K = 5;
+module tb_phase_field #(parameter bit FULL_SUITE = 0);
+    localparam int K = FULL_SUITE ? 5 : 1;
     logic [K:0] go = 1;
     logic [K-1:0] done;
     int errs [K], checks [K];
     int e, c;
-    tb_core #(.P(2), .S(1),  .WMAX(8),  .RMAX(32),  .FILE("vec_a.hex")) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
-    tb_core #(.P(4), .S(3),  .WMAX(16), .RMAX(32),  .FILE("vec_b.hex")) b (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
-    tb_core #(.P(8), .S(2),  .WMAX(4),  .RMAX(512), .FILE("vec_c.hex")) t (.go(go[2]), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
-    tb_core #(.P(8), .S(16), .WMAX(64), .RMAX(512), .FILE("vec_d.hex")) d (.go(go[3]), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
-    tb_core #(.P(2), .S(2),  .WMAX(64), .RMAX(4),   .FILE("vec_e.hex")) f (.go(go[4]), .done(done[4]), .errs(errs[4]), .checks(checks[4]));
+    if (FULL_SUITE) begin : extended
+        tb_core #(.P(2), .S(1),  .WMAX(8),  .RMAX(32),  .FILE("vec_a.hex")) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+        tb_core #(.P(4), .S(3),  .WMAX(16), .RMAX(32),  .FILE("vec_b.hex")) b (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+        tb_core #(.P(8), .S(2),  .WMAX(4),  .RMAX(512), .FILE("vec_c.hex")) t (.go(go[2]), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+        tb_core #(.P(8), .S(16), .WMAX(64), .RMAX(512), .FILE("vec_d.hex")) d (.go(go[3]), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
+        tb_core #(.P(2), .S(2),  .WMAX(64), .RMAX(4),   .FILE("vec_e.hex")) f (.go(go[4]), .done(done[4]), .errs(errs[4]), .checks(checks[4]));
+    end else begin : quick
+        tb_core #(.P(8), .S(16), .WMAX(64), .RMAX(512), .FILE("vec_quick.hex")) d (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+    end
     always @(done) for (int i = 0; i < K; i++) if (done[i]) go[i+1] = 1;
     initial begin
         #20ms;
