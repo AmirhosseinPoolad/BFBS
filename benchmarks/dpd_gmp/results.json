@@ -1,0 +1,19 @@
+{
+ "name": "dpd_gmp",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 77,
+ "atoms": 69374,
+ "luts": 20725,
+ "ffs": 30444,
+ "adders": 14634,
+ "mults": 248,
+ "ram_slices": 3008,
+ "ios": 315,
+ "atoms_no_io": 69059,
+ "nets": 76500,
+ "avg_fanout": 2.5,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {}
+}
