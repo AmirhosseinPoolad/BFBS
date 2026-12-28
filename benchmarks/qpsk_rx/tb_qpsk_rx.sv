@@ -36,6 +36,7 @@ module tb_qpsk_rx;
     int          si;                                   // symbols whose sample was taken
     logic [2:0]  sent [4096];                          // {known, difference}
     int          wrong, compared, total_sent = 0;
+    int          loop_checks = 0, expected_loop_checks = 0;
     int          nohit = 0;                            // samples since the last one that completed a symbol
     int          busy0 = 0, busy1 = 0;                 // writes of registers 0 and 1 with a sample under way
 
@@ -56,6 +57,10 @@ module tb_qpsk_rx;
                 if ({lock, m_diff, m_quad, m_q, m_i} !== eq_s[ng])
                     err($sformatf("symbol %0d: lock %b diff %0d quad %0d q %0d i %0d, expected %b %0d %0d %0d %0d", ng, lock, m_diff, m_quad, m_q, m_i,
                         eq_s[ng][36], eq_s[ng][35:34], eq_s[ng][33:32], $signed(eq_s[ng][31:16]), $signed(eq_s[ng][15:0])));
+                loop_checks++;
+                if ({period, freq} !== eq_l[ng])
+                    err($sformatf("at symbol %0d: period %0d freq %0d, expected %0d %0d", ng, period, freq,
+                        $signed(eq_l[ng][31:16]), $signed(eq_l[ng][15:0])));
                 if (sent[ng][2]) begin compared++; if (m_diff !== sent[ng][1:0]) wrong++; end
                 ng <= ng + 1;
             end
@@ -151,6 +156,7 @@ module tb_qpsk_rx;
             while (vec[p][63:60] == 1) begin
                 load(p, q);
                 reset1(); on = 1; wrong = 0; compared = 0;
+                expected_loop_checks += ne;
                 play(p, q, pass == 1 ? 0 : 35);
                 repeat (LATENCY + 10) @(posedge clk);
                 #1 if (ng != ne || si != ne) err($sformatf("run %0d: %0d of %0d symbols", runs, ng, ne));
@@ -171,11 +177,14 @@ module tb_qpsk_rx;
             repeat (t % 8) @(posedge clk);
             #1 if (freq == 0 || period == 0) err("nothing to clear");
             reset1(); on = 1;
+            expected_loop_checks += ne;
             play(0, k, 0);
             repeat (LATENCY + 10) @(posedge clk);
             #1 if (ng != ne) err($sformatf("after reset %0d: %0d of %0d symbols", t, ng, ne));
             on = 0; reset1();
         end
+        $display("symbol-boundary loop comparisons: %0d of %0d expected", loop_checks, expected_loop_checks);
+        if (loop_checks != expected_loop_checks) err("symbol-boundary loop comparison count");
         $display("resets: %0d errors", errors);
         // The write is taken t + 1 clock edges after the sample. The edge LATENCY - 1 updates F and raises m_valid; a write at that edge,
         // t = LATENCY - 2, wins.
