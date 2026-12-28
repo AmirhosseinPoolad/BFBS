@@ -94,20 +94,21 @@ module tb_cic_decimator;
     integer cap = 0, ncap = 0;             // record results for the sine tests
     integer rec [0:4095];
     always @(posedge clk) begin
-      if (out_valid === 1'b1) begin
-        if (e_in == e_out) fail("unexpected result", out_data, 0);
+      // Sample the registered output before reset or configuration takes effect on this edge.
+      if (e_out < e_in && cycle == e_time[e_out % 64]) begin
+        if (out_valid !== 1'b1) fail("missing result at deadline", out_valid, 1);
         else begin
             checks = checks + 1;
             if (out_data !== e_data[e_out % 64]) fail("data", out_data, e_data[e_out % 64]);
             if (out_ovf !== e_ovf[e_out % 64])   fail("overflow flag", out_ovf, e_ovf[e_out % 64]);
-            if (cycle != e_time[e_out % 64])     fail("latency", cycle, e_time[e_out % 64]);
             if (out_ovf && m_byp) clip_byp = clip_byp + 1;
             if (out_ovf && !m_byp && out_data > 0) clip_hi = clip_hi + 1;
             if (out_ovf && !m_byp && out_data < 0) clip_lo = clip_lo + 1;
-            e_out = e_out + 1;
         end
-        if (cap && ncap < 4096) begin rec[ncap] = out_data; ncap = ncap + 1; end
-      end else if (out_valid !== 1'b0 && cycle > 1) fail("out_valid is X", 0, 0);
+        e_out = e_out + 1;
+      end else if (out_valid === 1'b1) fail("unexpected result", out_data, 0);
+      else if (out_valid !== 1'b0 && cycle > 1) fail("out_valid is X", 0, 0);
+      if (out_valid === 1'b1 && cap && ncap < 4096) begin rec[ncap] = out_data; ncap = ncap + 1; end
       cycle = cycle + 1;
     end
 
@@ -162,6 +163,38 @@ module tb_cic_decimator;
                     end
                 endcase
             end
+        end
+    endtask
+
+    task restart_boundary(input integer byp, input integer offset);
+        integer due;
+        begin
+            gap = 0;
+            restart(0, byp);
+            traffic(2, 8 * (byp ? 4 : 34));      // schedule exactly one positive full-scale result
+            if (e_in != 1) fail("boundary setup result count", e_in, 1);
+            due = e_time[0];
+            repeat ((byp ? LAT_BYP : LAT_FIR) - 1 + offset) @(negedge clk);
+            if (cycle != due + offset) fail("configuration edge", cycle, due + offset);
+            restart(0, byp);
+            traffic(3, 8 * (byp ? 4 : 34));      // fresh history must give a negative result
+            flush;
+            if (e_out != 1) fail("first result after restart", e_out, 1);
+        end
+    endtask
+
+    task reset_over_config;
+        begin
+            gap = 0;
+            restart(0, 0);
+            traffic(2, 34*8 + 15);                // one FIR result in flight
+            rst = 1; cfg_valid = 1; cfg_rate = 0; cfg_bypass = 1; mod_valid = 1; mod_data = 1;
+            @(posedge clk); #1 forget;
+            m_r = 256; m_byp = 0; build_h;
+            @(negedge clk); rst = 0; cfg_valid = 0; mod_valid = 0;
+            traffic(3, 36*256);                   // no configuration between reset and these samples
+            flush;
+            if (e_out != 2) fail("settled FIR results after reset", e_out, 2);
         end
     endtask
 
@@ -244,6 +277,10 @@ module tb_cic_decimator;
         if (gain > -60) fail("stopband gain (dB)", gain, -60);
         tone(0, 0.5, 201, 512);                               // shortest rate
         if (gain < -0.1 || gain > 0.1) fail("passband edge gain (mdB)", gain*1000, 0);
+
+        for (b = 0; b < 2; b = b + 1)
+            for (t = -1; t <= 1; t = t + 1) restart_boundary(b, t);
+        reset_over_config;
 
         if (clip_hi == 0 || clip_lo == 0 || clip_byp == 0) fail("clipping not reached", clip_hi, clip_lo);
         $display("%0d checks, clips: FIR high %0d, FIR low %0d, bypass %0d", checks, clip_hi, clip_lo, clip_byp);
