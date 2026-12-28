@@ -1,0 +1,22 @@
+{
+ "name": "bnn_convnet",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 10116,
+ "atoms": 4061648,
+ "luts": 1777585,
+ "ffs": 1406190,
+ "adders": 263842,
+ "mults": 0,
+ "ram_slices": 613891,
+ "ios": 140,
+ "atoms_no_io": 4061508,
+ "nets": 4612155,
+ "avg_fanout": 2.8,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 45848,
+  "$not": 9
+ }
+}
