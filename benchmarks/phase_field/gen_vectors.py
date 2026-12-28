@@ -1,4 +1,4 @@
-"""Vectors for tb_phase_field.sv: python3 gen_vectors.py writes vec_a, vec_b, vec_c, vec_d and vec_e.hex, one per size of the design in the bench.
+"""Vectors for tb_phase_field.sv: python3 gen_vectors.py writes vec_quick.hex for the default run and vec_a.hex through vec_e.hex for the extended suite.
 
 One 72-bit word per line, kind in bits 71:68.
   1 write      67:48 address, 47:0 data
@@ -373,6 +373,28 @@ def flat(name, seed_):
     q.save(name)
 
 
+def quick(name):
+    """Default pipeline: a crystal, then a reset during a high-contrast grid with saturated outputs."""
+    q = Script(8, 16, 64, 512)
+    q.setup(*physics(0.3))
+    q.case(to_int(*seed(8, 32, 3)), 1)
+
+    rng = np.random.default_rng(152)
+    q.setup(dict(cd=131071, cr=-131072, ct=131071, ck=-131072, ec=8000, es=-8384), random_table(rng))
+    g = wild(rng, 5, 32)
+    q.load(g)
+    q.reg('passes', 1)
+    clocks = q.clocks(1)
+    q.run_reset(20, clocks, 5)                  # no completed writes yet
+    q.add(3, 0, clocks)                         # reuse the resident grid and registers
+    result = q.e.run(*g, q.s)
+    for field in result:
+        interior = field[1:-1, 1:-1]
+        assert (interior == -FULL).any() and (interior == FULL - 1).any()
+    q.check(result)
+    q.save(name)
+
+
 def default(name, seed_):
     rng = np.random.default_rng(seed_)
     q = Script(8, 16, 64, 512)
@@ -399,5 +421,6 @@ if __name__ == '__main__':
     small('vec_a.hex', 1, 2, 1, 8, 32, 130)
     small('vec_b.hex', 2, 4, 3, 16, 32, 160)
     tall('vec_c.hex', 4)
+    quick('vec_quick.hex')
     default('vec_d.hex', 3)
     flat('vec_e.hex', 5)
