@@ -1,0 +1,22 @@
+{
+ "name": "fm_index",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 426,
+ "atoms": 495987,
+ "luts": 39605,
+ "ffs": 99233,
+ "adders": 41277,
+ "mults": 0,
+ "ram_slices": 315712,
+ "ios": 160,
+ "atoms_no_io": 495827,
+ "nets": 193067,
+ "avg_fanout": 2.4,
+ "logic_depth": 14,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1697,
+  "$not": 33
+ }
+}
