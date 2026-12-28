@@ -1,0 +1,21 @@
+{
+ "name": "fft2d_correlator",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 536,
+ "atoms": 789845,
+ "luts": 372200,
+ "ffs": 235402,
+ "adders": 161979,
+ "mults": 1680,
+ "ram_slices": 18432,
+ "ios": 152,
+ "atoms_no_io": 789693,
+ "nets": 827050,
+ "avg_fanout": 2.7,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 2917
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "name": "winograd_conv2d",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 144,
+ "atoms": 379850,
+ "luts": 74306,
+ "ffs": 240733,
+ "adders": 59337,
+ "mults": 4096,
+ "ram_slices": 1260,
+ "ios": 118,
+ "atoms_no_io": 379732,
+ "nets": 677366,
+ "avg_fanout": 1.8,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 2805,
+  "$not": 199
+ }
+}

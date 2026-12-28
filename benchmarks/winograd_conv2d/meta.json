@@ -1,0 +1,4 @@
+{"name": "winograd_conv2d", "domain": "Machine learning", "language": "Verilog",
+ "description": "Winograd F(2x2, 3x3) minimal-filtering 2D convolution accelerator (CIN=16, COUT=16, 16x16 feature map, 12-bit signed): exact integer filter/input/inverse transforms, 4,096-multiplier Hadamard MAC array, 4-bank row-interleaved IFM & 2-bank OFM BRAMs, bias/requant/ReLU/LeakyReLU/2x2 max-pool",
+ "verified": true,
+ "notes": "Bit-exact verification against independent direct spatial 3x3 2D convolution golden reference across small (4x4, 8x8) and full default (16x16, 16x16, 4096 mults) configurations: Linear, ReLU, LeakyReLU, 2x2 max-pool, zero-padding borders, zero-shift exact integer mode, and full-scale saturation/accumulator stress tests"}
