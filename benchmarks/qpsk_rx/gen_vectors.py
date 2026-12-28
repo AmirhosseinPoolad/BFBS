@@ -204,7 +204,8 @@ def extremes(rng):
         out.append(np.stack([full(a * sign), full(b * sign)]))
     # sign patterns of the filter followed by the interpolator at several positions, and of the difference of two symbols
     for mu in (0.5, 0.25, 0.75):
-        farrow = np.array([mu * (mu - 1) / 2, 1 - mu * (mu + 1) / 2 + mu, mu * (3 - mu) / 2 - mu + mu * mu, mu * (mu - 1) / 2])
+        outer = mu * (mu - 1) / 2
+        farrow = np.array([outer, 1 - mu * (mu + 1) / 2, mu * (3 - mu) / 2, outer])
         total = np.convolve(FIR[::-1], farrow)
         for shift in range(4):
             for a, b in ((1, 1), (-1, -1), (1, -1), (-1, 1)):
