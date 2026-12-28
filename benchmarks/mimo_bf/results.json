@@ -1,0 +1,22 @@
+{
+ "name": "mimo_bf",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 330,
+ "atoms": 520901,
+ "luts": 12397,
+ "ffs": 328513,
+ "adders": 140927,
+ "mults": 4128,
+ "ram_slices": 34559,
+ "ios": 377,
+ "atoms_no_io": 520524,
+ "nets": 648770,
+ "avg_fanout": 1.9,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 3,
+  "$not": 3
+ }
+}
