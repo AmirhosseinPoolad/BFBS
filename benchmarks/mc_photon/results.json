@@ -1,0 +1,22 @@
+{
+ "name": "mc_photon",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 4633,
+ "atoms": 2452115,
+ "luts": 489865,
+ "ffs": 1540439,
+ "adders": 297782,
+ "mults": 5000,
+ "ram_slices": 118900,
+ "ios": 129,
+ "atoms_no_io": 2451986,
+ "nets": 2641348,
+ "avg_fanout": 2.3,
+ "logic_depth": 11,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 700,
+  "$not": 400
+ }
+}
