@@ -1,0 +1,22 @@
+{
+ "name": "nufft_mri",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 253,
+ "atoms": 182743,
+ "luts": 59008,
+ "ffs": 88139,
+ "adders": 22428,
+ "mults": 357,
+ "ram_slices": 12592,
+ "ios": 219,
+ "atoms_no_io": 182524,
+ "nets": 199354,
+ "avg_fanout": 2.7,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 100,
+  "$not": 50
+ }
+}
