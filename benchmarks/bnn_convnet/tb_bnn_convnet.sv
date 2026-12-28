@@ -3,27 +3,34 @@
 // vector) and the outputs of every layer are compared, not only the final result.
 `timescale 1ns/1ps
 
-module tb_bnn_convnet;
-    // Default folds, small layers.
+module tb_bnn_convnet #(parameter EXTENDED = 0) ();
+    // Small layers with default F2 through F4 and F5 reduced from 256 to 32.
     bnn_bench #(.W(8), .FC(32), .CLASSES(10), .F2(4), .F3(4), .F4(32), .F5(32), .FAST(1), .FULL(1),
-                .TAIL0(200), .TAIL(310)) a ();
+                .SHORT(!EXTENDED), .TAIL0(200), .TAIL(EXTENDED ? 310 : 0)) a ();
     // Folds too large for the full pixel rate: every FIFO in front of a folded layer fills up.
-    bnn_bench #(.W(16), .FC(64), .CLASSES(5), .F2(8), .F3(16), .F4(64), .F5(8), .FAST(0)) b ();
-    // No folding.
-    bnn_bench #(.W(8), .FC(16), .CLASSES(2), .F2(1), .F3(1), .F4(1), .F5(1), .FAST(1), .TAIL(170)) c ();
+    bnn_bench #(.W(16), .FC(64), .CLASSES(5), .F2(8), .F3(16), .F4(64), .F5(8), .FAST(0), .SHORT(!EXTENDED)) b ();
+    // All six convolutions run in parallel across channels. Layers 6..8 use 16, 16 and 2 folds.
+    bnn_bench #(.W(8), .FC(16), .CLASSES(2), .F2(1), .F3(1), .F4(1), .F5(1), .FAST(1), .SHORT(!EXTENDED), .TAIL(EXTENDED ? 170 : 0)) c ();
 
+    bnn_wide_layer_bench wide ();
     integer errors, checks;
     initial begin
+        wait (wide.finished);
+        if (wide.errors != 0) $fatal(1, "FAIL default layer 5: %0d errors", wide.errors);
         wait (a.finished && b.finished && c.finished);
+        // Two complete images produce 4324 transfers across the eleven observed streams.
+        if (!EXTENDED && (a.checks != 4324 || b.checks != 4324 || c.checks != 4324))
+            $fatal(1, "FAIL incomplete short run: a=%0d b=%0d c=%0d", a.checks, b.checks, c.checks);
         errors = a.errors + b.errors + c.errors;
         checks = a.checks + b.checks + c.checks;
-        if (errors == 0) $display("PASS (%0d layer outputs and results compared)", checks);
-        else $display("FAIL: %0d errors", errors);
+        if (errors == 0) $display("PASS (%0d layer outputs and results, %0d default layer 5 bits compared)",
+                                  checks, wide.checks);
+        else $fatal(1, "FAIL: %0d errors", errors);
         $finish;
     end
     initial begin
-        #60_000_000 $display("FAIL: timeout %0d %0d %0d", a.finished, b.finished, c.finished);
-        $finish;
+        #60_000_000 $fatal(1, "FAIL: timeout a=%0d b=%0d c=%0d wide=%0d",
+                             a.finished, b.finished, c.finished, wide.finished);
     end
 endmodule
 
@@ -457,6 +464,124 @@ module bnn_bench #(
                 fail("activations not balanced at tap", i);
         $display("W=%0d FC=%0d: %0d clocks, %0d compared, %0d errors, ties %0d, classes %0d %0d %0d",
                  W, FC, cyc, checks, errors, ties, hist[0], hist[1], hist[2]);
+        finished = 1;
+    end
+endmodule
+
+// Default layer 5 uses three PEs, each producing 256 consecutive neurons. The
+// input has a contiguous run of ones at its low end. Intersecting that run
+// with each PE's weight pattern gives its match count. The upper rows of PE 2
+// invert the last weight word to expose aliasing across the fold midpoint.
+module bnn_wide_layer_bench;
+    localparam INPUTS = 6912, OUTPUTS = 768, FOLDS = 256, VECTORS = 7;
+    reg clk = 0, rst = 1, c_we = 0, go = 0, finished = 0;
+    reg [9:0] c_neuron = 0;
+    reg [6:0] c_word = 0;
+    reg [63:0] c_data = 0;
+    reg [7:0] fold = 0;
+    reg [INPUTS-1:0] in = 0;
+    wire out_valid;
+    wire [OUTPUTS-1:0] out;
+    bnn_layer #(.IN(INPUTS), .OUT(OUTPUTS), .F(FOLDS)) dut (.*);
+    always begin #5 clk = ~clk; wait (!finished); end
+
+    integer threshold [0:OUTPUTS-1];
+    integer run_length [0:VECTORS-1];
+    integer received = 0, checks = 0, errors = 0;
+    integer neuron, run, expected_count;
+    always @(negedge clk) if (!rst && out_valid) begin
+        if (received >= VECTORS) $fatal(1, "FAIL default layer 5: unexpected vector %0d", received);
+        run = run_length[received];
+        for (neuron = 0; neuron < OUTPUTS; neuron = neuron + 1) begin
+            case (neuron / FOLDS)
+                0: expected_count = run;                        // all weights positive
+                1: expected_count = INPUTS - run;               // all weights negative
+                2: begin
+                    expected_count = (run >= INPUTS/2) ? run - INPUTS/2 : INPUTS/2 - run;
+                    if (neuron >= 2*FOLDS + FOLDS/2) begin
+                        // Flipping the last word gains a match per zero and loses one per one.
+                        expected_count = expected_count + 64;
+                        if (run > INPUTS - 64)
+                            expected_count = expected_count - 2*(run - (INPUTS - 64));
+                    end
+                end
+            endcase
+            checks = checks + 1;
+            if (out[neuron] !== (expected_count >= threshold[neuron])) begin
+                if (errors < 4)
+                    $display("FAIL default layer 5 vector=%0d neuron=%0d expected_count=%0d threshold=%0d got=%b",
+                             received, neuron, expected_count, threshold[neuron], out[neuron]);
+                errors = errors + 1;
+            end
+        end
+        received = received + 1;
+    end
+
+    integer pe, word_idx, slot, dest, vec;
+    initial begin
+        run_length[0] = 4095;
+        run_length[1] = 4096;
+        run_length[2] = 4097;
+        run_length[3] = INPUTS - 1;
+        run_length[4] = INPUTS;
+        run_length[5] = 0;
+        run_length[6] = 1;
+        repeat (2) @(negedge clk);
+        rst = 0;
+        c_we = 1;
+        for (pe = 0; pe < OUTPUTS/FOLDS; pe = pe + 1) begin
+            // The staging register retains these weights across neuron commits.
+            for (word_idx = 0; word_idx < INPUTS/64; word_idx = word_idx + 1) begin
+                c_word = word_idx;
+                c_data = {64{pe == 0 || (pe == 2 && word_idx >= INPUTS/128)}};
+                @(negedge clk);
+            end
+            for (slot = 0; slot < FOLDS; slot = slot + 1) begin
+                if (pe == 2 && slot == FOLDS/2) begin
+                    c_word = INPUTS/64 - 1;
+                    c_data = 0;
+                    @(negedge clk);
+                end
+                dest = pe * FOLDS + slot;
+                case (slot % 10)
+                    0: threshold[dest] = 0;
+                    1: threshold[dest] = 1;
+                    2: threshold[dest] = 4095;
+                    3: threshold[dest] = 4096;
+                    4: threshold[dest] = 4097;
+                    5: threshold[dest] = INPUTS - 1;
+                    6: threshold[dest] = INPUTS;
+                    7: threshold[dest] = INPUTS + 1;
+                    8: threshold[dest] = INPUTS/2;
+                    9: threshold[dest] = INPUTS/2 + 1;
+                endcase
+                c_neuron = dest;
+                c_word = 127;
+                c_data = threshold[dest];
+                @(negedge clk);
+            end
+        end
+        c_we = 0;
+        rst = 1;
+        @(negedge clk);
+        rst = 0;
+        for (vec = 0; vec < VECTORS; vec = vec + 1) begin
+            in = {INPUTS{1'b1}} >> (INPUTS - run_length[vec]);
+            for (slot = 0; slot < FOLDS; slot = slot + 1) begin
+                if (slot == 127 || slot == 255) begin
+                    go = 0;
+                    repeat (3) @(negedge clk);
+                end
+                go = 1;
+                fold = slot;
+                @(negedge clk);
+            end
+        end
+        go = 0;
+        repeat (32) @(negedge clk);
+        @(posedge clk);
+        if (received != VECTORS || checks != VECTORS * OUTPUTS) errors = errors + 1;
+        $display("Default layer 5: %0d vectors, %0d bits compared, %0d errors", received, checks, errors);
         finished = 1;
     end
 endmodule
