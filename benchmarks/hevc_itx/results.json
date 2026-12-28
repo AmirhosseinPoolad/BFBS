@@ -1,0 +1,22 @@
+{
+ "name": "hevc_itx",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 223,
+ "atoms": 111959,
+ "luts": 32823,
+ "ffs": 49674,
+ "adders": 27044,
+ "mults": 704,
+ "ram_slices": 1333,
+ "ios": 381,
+ "atoms_no_io": 111578,
+ "nets": 124761,
+ "avg_fanout": 2.7,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 3,
+  "$not": 3
+ }
+}
