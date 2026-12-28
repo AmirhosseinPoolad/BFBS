@@ -1,0 +1,21 @@
+{
+ "name": "maze_router",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 2178,
+ "atoms": 136677,
+ "luts": 77699,
+ "ffs": 26422,
+ "adders": 32412,
+ "mults": 0,
+ "ram_slices": 64,
+ "ios": 80,
+ "atoms_no_io": 136597,
+ "nets": 136631,
+ "avg_fanout": 3.2,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1
+ }
+}
