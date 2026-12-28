@@ -2,21 +2,21 @@
  "name": "fm_index",
  "flow": "yosys-generic",
  "status": "ok",
- "flow_seconds": 426,
- "atoms": 495987,
- "luts": 39605,
- "ffs": 99233,
- "adders": 41277,
+ "flow_seconds": 172,
+ "atoms": 248750,
+ "luts": 20005,
+ "ffs": 50093,
+ "adders": 20636,
  "mults": 0,
- "ram_slices": 315712,
+ "ram_slices": 157856,
  "ios": 160,
- "atoms_no_io": 495827,
- "nets": 193067,
+ "atoms_no_io": 248590,
+ "nets": 97267,
  "avg_fanout": 2.4,
- "logic_depth": 14,
+ "logic_depth": 8,
  "comb_loops": false,
  "other_cells": {
-  "$fa": 1697,
-  "$not": 33
+  "$fa": 849,
+  "$not": 17
  }
 }
