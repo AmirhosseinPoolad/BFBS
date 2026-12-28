@@ -1,0 +1,22 @@
+{
+ "name": "barycentric_2d",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 0,
+ "atoms": 1753,
+ "luts": 662,
+ "ffs": 316,
+ "adders": 677,
+ "mults": 29,
+ "ram_slices": 0,
+ "ios": 69,
+ "atoms_no_io": 1684,
+ "nets": 2434,
+ "avg_fanout": 2.3,
+ "logic_depth": 12,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 4,
+  "$not": 2
+ }
+}

@@ -1,0 +1,21 @@
+{
+ "name": "smith_chart_vna",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1,
+ "atoms": 3714,
+ "luts": 1766,
+ "ffs": 179,
+ "adders": 1653,
+ "mults": 14,
+ "ram_slices": 0,
+ "ios": 102,
+ "atoms_no_io": 3612,
+ "nets": 3713,
+ "avg_fanout": 2.7,
+ "logic_depth": 39,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 4
+ }
+}
