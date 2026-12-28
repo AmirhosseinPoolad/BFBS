@@ -1,0 +1,22 @@
+{
+ "name": "superres_cnn",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 375,
+ "atoms": 317261,
+ "luts": 56529,
+ "ffs": 187838,
+ "adders": 69603,
+ "mults": 2081,
+ "ram_slices": 1093,
+ "ios": 117,
+ "atoms_no_io": 317144,
+ "nets": 377007,
+ "avg_fanout": 2.0,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1,
+  "$not": 1
+ }
+}
