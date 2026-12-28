@@ -1,0 +1,22 @@
+{
+ "name": "mfcc_frontend",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 10,
+ "atoms": 6597,
+ "luts": 1990,
+ "ffs": 2770,
+ "adders": 1435,
+ "mults": 14,
+ "ram_slices": 336,
+ "ios": 52,
+ "atoms_no_io": 6545,
+ "nets": 7654,
+ "avg_fanout": 2.3,
+ "logic_depth": 10,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 8,
+  "$not": 7
+ }
+}
