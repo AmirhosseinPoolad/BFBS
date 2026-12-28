@@ -1,0 +1,22 @@
+{
+ "name": "pet_lor_recon",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 7,
+ "atoms": 44236,
+ "luts": 12444,
+ "ffs": 2244,
+ "adders": 10621,
+ "mults": 384,
+ "ram_slices": 18432,
+ "ios": 111,
+ "atoms_no_io": 44125,
+ "nets": 35693,
+ "avg_fanout": 2.4,
+ "logic_depth": 24,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 32,
+  "$scopeinfo": 48
+ }
+}

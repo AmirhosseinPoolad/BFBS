@@ -1,0 +1,8 @@
+{
+  "name": "raman_spec_fit",
+  "domain": "Spectroscopy",
+  "language": "Verilog",
+  "description": "Raman spectroscopy 4-component Non-Negative Least-Squares (NNLS) spectral deconvolution engine running 2 unrolled projected-gradient iterations plus final forward-model fit residual across 16 parallel spatial pixel pipelines (16 wavenumber bands, private measured/concentration/residual BRAMs)",
+  "verified": true,
+  "notes": "Self-checking testbench (N_PIX=4, default N_BAND=16, N_COMP=4, DEPTH=16) verifies pure single-component spectra, multi-component mixtures, zero spectrum, non-negativity and 4095 saturation clamping, negative residual clamping, and 56 randomized spectra against exact integer golden reference for both converged rd_conc and final x2 fit residual rd_resid"
+}

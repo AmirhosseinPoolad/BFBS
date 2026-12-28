@@ -1,0 +1,8 @@
+{
+  "name": "mat3x3_inv",
+  "domain": "Linear algebra",
+  "language": "Verilog",
+  "description": "3-stage pipelined 3x3 fixed-point matrix determinant, adjugate, and inverse unit (Q1.8 input, Q7.8 output) with normalized restoring reciprocal divider",
+  "verified": true,
+  "notes": "Q1.8 inputs, Q7.8 outputs; verified against bit-exact integer reference and A*A^-1 ~= I within 0.015 across identity, diagonal, rotation/permutation, singular, saturation, and 30 random invertible matrices"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "pet_lor_recon",
+  "domain": "Nuclear medicine",
+  "language": "Verilog",
+  "description": "16-lane dual-bin Time-of-Flight (TOF) PET Line-of-Response (LOR) Gaussian-weighted MLEM iterative image-reconstruction accelerator with 16K-entry voxel/measurement/output BRAMs per lane",
+  "verified": true,
+  "notes": "self-checking TB (N_LOR=4, VOX_DEPTH=16): zero-activity/zero-projection guards, exact Q-format MLEM fixed-point equilibrium, asymmetric early/late TOF bin weighting, 12-bit saturation clipping, and 15 random datasets across all lanes"
+}
