@@ -1,0 +1,22 @@
+{
+ "name": "xengine",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3108,
+ "atoms": 3107409,
+ "luts": 1031991,
+ "ffs": 1473861,
+ "adders": 522648,
+ "mults": 10768,
+ "ram_slices": 67776,
+ "ios": 365,
+ "atoms_no_io": 3107044,
+ "nets": 3473941,
+ "avg_fanout": 2.5,
+ "logic_depth": 9,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 3,
+  "$not": 3
+ }
+}
