@@ -1,4 +1,0 @@
-{"name": "mceliece_gf2_enc", "domain": "Code-based cryptography", "language": "Verilog",
- "description": "Classic McEliece / Niederreiter systematic GF(2) linear-code encoder (K=512, M=1024): single-cycle dense 1024x512 binary public-key parity matrix-vector product with error-vector injection and 32-bit host bus",
- "verified": true,
- "notes": "Verified with zero vector, 8 unit basis columns, GF(2) linearity, error-vector injection (e_m, e_p), and 10 random (m, e) vectors against independent golden GF(2) matrix-vector reference"}

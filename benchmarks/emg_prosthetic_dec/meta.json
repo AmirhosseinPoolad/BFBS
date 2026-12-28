@@ -1,8 +1,0 @@
-{
-  "name": "emg_prosthetic_dec",
-  "domain": "Bionic prosthetics",
-  "language": "Verilog",
-  "description": "High-density surface-EMG (HD-sEMG) real-time myoelectric prosthetic hand gesture and force decoder: 128 parallel electrode pipelines with 16-sample shift-register windows correlated against 3 broadcast 16-tap grasp templates (6,144 signed 6x6 multipliers) and pipelined grasp-mode argmax",
-  "verified": true,
-  "notes": "Self-checking testbench (N_CH=4, CH_W=2) verifies tap ordering, impulse response, positive/negative matched filtering and full-wave rectification, threshold boundaries and active_cnt, global grasp argmax tie-breaking, peak-vs-total separation, 20-cycle back-to-back streaming, and 15 random trials against exact golden model"
-}

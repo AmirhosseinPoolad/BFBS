@@ -1,26 +1,27 @@
 // Raman Spectroscopy Non-Negative Least-Squares (NNLS) 4-Component Spectral
 // Deconvolution Engine.
 //
-// Runs 2 unrolled projected-gradient NNLS iterations across N_PIX parallel
-// spatial Raman-map pixel pipelines sharing a broadcast 4-component reference
-// spectrum matrix A[c][b]:
+// Runs 2 unrolled projected-gradient NNLS iterations plus final residual evaluation
+// across N_PIX parallel spatial Raman-map pixel pipelines sharing a broadcast
+// 4-component reference spectrum matrix A[c][b]:
 //   Stage 0: Synchronous fetch of N_BAND x 8-bit measured spectrum y[b] from
 //            each pixel pipeline's private BRAM (meas_mem).
 //   Stage 1: Matched-filter initialization x1[c] = (sum_b A[c][b] * y[b]) >> 6.
-//   Stage 2: Forward spectral synthesis yhat[b] = (sum_c A[c][b] * (x1[c] >> 4)) >> 6,
-//            signed 9-bit clamped residual r[b] = clamp_s9(y[b] - yhat[b]),
-//            and 4-bit quantized goodness-of-fit residual |r[b]|.
-//   Stage 3: Back-projected gradient g[c] = sum_b A[c][b] * r[b],
-//            step-scaled NNLS projection x2[c] = clamp_0_4095(x1[c] + (g[c] >>> step_shift)),
-//            written back to private concentration (conc_mem) and residual (resid_mem) BRAMs.
+//   Stage 2: Forward spectral synthesis yhat1[b] = (sum_c A[c][b] * (x1[c] >> 4)) >> 6,
+//            signed 9-bit clamped residual r1[b] = clamp_s9(y[b] - yhat1[b]).
+//   Stage 3: Back-projected gradient g[c] = sum_b A[c][b] * r1[b],
+//            step-scaled NNLS projection x2[c] = clamp_0_4095(x1[c] + (g[c] >>> step_shift)).
+//   Stage 4: Final forward synthesis yhat2[b] = (sum_c A[c][b] * (x2[c] >> 4)) >> 6,
+//            quantized final goodness-of-fit residual |y[b] - yhat2[b]|,
+//            written back with x2[c] to private conc_mem and resid_mem BRAMs.
 //
 // Pure Verilog-2005.
 
 module raman_nnls_pipe #(
     parameter N_BAND = 16,
     parameter N_COMP = 4,
-    parameter DEPTH  = 8192,
-    parameter ADDR_W = 13
+    parameter DEPTH  = 4096,
+    parameter ADDR_W = 12
 ) (
     input  wire                       clk,
     input  wire                       rst,
@@ -36,10 +37,10 @@ module raman_nnls_pipe #(
 
     // Shared pipeline scan control
     input  wire [ADDR_W-1:0]          s0_addr,
-    input  wire                       s3_valid,
-    input  wire [ADDR_W-1:0]          s3_addr,
+    input  wire                       s4_valid,
+    input  wire [ADDR_W-1:0]          s4_addr,
 
-    // Concentration and residual BRAM synchronous readout
+    // Concentration and final residual BRAM synchronous readout
     input  wire [ADDR_W-1:0]          rd_addr,
     input  wire [1:0]                 rd_comp_q,
     input  wire [3:0]                 rd_band_q,
@@ -143,11 +144,10 @@ module raman_nnls_pipe #(
     end
 
     // -------------------------------------------------------------------------
-    // Stage 2: Forward model yhat[b] = (sum_c A[c][b] * x1_hi[c]) >> 6,
-    //          residual r[b] = clamp_s9(y[b] - yhat[b]), quantized |r[b]|
+    // Stage 2: Forward model yhat1[b] = (sum_c A[c][b] * x1_hi[c]) >> 6,
+    //          residual r1[b] = clamp_s9(y[b] - yhat1[b])
     // -------------------------------------------------------------------------
     wire [N_BAND*9-1:0] r_s2_bus;
-    wire [N_BAND*4-1:0] resid_s2_bus;
 
     generate
         for (b = 0; b < N_BAND; b = b + 1) begin : gen_s2_band
@@ -186,33 +186,30 @@ module raman_nnls_pipe #(
             wire [7:0]           y_b      = y_s2[b*8 +: 8];
             wire signed [10:0]   r_full   = $signed({3'b000, y_b}) - $signed({1'b0, yhat_b});
             wire signed [8:0]    r_clamp  = (r_full < -11'sd256) ? -9'sd256 : $signed(r_full[8:0]);
-            wire [8:0]           r_abs    = r_clamp[8] ? (9'd0 - r_clamp) : r_clamp;
-            wire [3:0]           r_quant  = r_abs[8] ? 4'hF : r_abs[7:4];
 
-            assign r_s2_bus[b*9 +: 9]     = r_clamp;
-            assign resid_s2_bus[b*4 +: 4] = r_quant;
+            assign r_s2_bus[b*9 +: 9] = r_clamp;
         end
     endgenerate
 
     // Stage 2 -> Stage 3 pipeline registers
     reg [N_BAND*9-1:0]  r_s3;
     reg [N_COMP*12-1:0] x1_s3;
-    reg [N_BAND*4-1:0]  resid_s3;
+    reg [N_BAND*8-1:0]  y_s3;
 
     always @(posedge clk) begin
         if (rst) begin
-            r_s3     <= {(N_BAND*9){1'b0}};
-            x1_s3    <= {(N_COMP*12){1'b0}};
-            resid_s3 <= {(N_BAND*4){1'b0}};
+            r_s3  <= {(N_BAND*9){1'b0}};
+            x1_s3 <= {(N_COMP*12){1'b0}};
+            y_s3  <= {(N_BAND*8){1'b0}};
         end else begin
-            r_s3     <= r_s2_bus;
-            x1_s3    <= x1_s2;
-            resid_s3 <= resid_s2_bus;
+            r_s3  <= r_s2_bus;
+            x1_s3 <= x1_s2;
+            y_s3  <= y_s2;
         end
     end
 
     // -------------------------------------------------------------------------
-    // Stage 3: Back-projected gradient g[c] = sum_b A[c][b] * r[b],
+    // Stage 3: Back-projected gradient g[c] = sum_b A[c][b] * r1[b],
     //          NNLS non-negativity projection x2[c] = clamp_0_4095(x1 + (g >>> step))
     // -------------------------------------------------------------------------
     wire [N_COMP*12-1:0] x2_s3_bus;
@@ -252,46 +249,109 @@ module raman_nnls_pipe #(
                 end
             end
 
+            // Parameter-safe arithmetic shift directly at width GRD_SUM_W (no zero-count replication)
             wire signed [GRD_SUM_W-1:0] g_root = grd_tree[(GRD_TREE_N-1)*GRD_SUM_W +: GRD_SUM_W];
-            wire signed [18:0]          g_s19  = {{(19-GRD_SUM_W){g_root[GRD_SUM_W-1]}}, g_root};
-
-            reg signed [18:0] g_step;
+            reg  signed [GRD_SUM_W-1:0] g_step;
             always @* begin
                 case (step_shift_q)
-                    3'd0: g_step = g_s19;
-                    3'd1: g_step = {{1{g_s19[18]}}, g_s19[18:1]};
-                    3'd2: g_step = {{2{g_s19[18]}}, g_s19[18:2]};
-                    3'd3: g_step = {{3{g_s19[18]}}, g_s19[18:3]};
-                    3'd4: g_step = {{4{g_s19[18]}}, g_s19[18:4]};
-                    3'd5: g_step = {{5{g_s19[18]}}, g_s19[18:5]};
-                    3'd6: g_step = {{6{g_s19[18]}}, g_s19[18:6]};
-                    3'd7: g_step = {{7{g_s19[18]}}, g_s19[18:7]};
+                    3'd0: g_step = g_root;
+                    3'd1: g_step = g_root >>> 1;
+                    3'd2: g_step = g_root >>> 2;
+                    3'd3: g_step = g_root >>> 3;
+                    3'd4: g_step = g_root >>> 4;
+                    3'd5: g_step = g_root >>> 5;
+                    3'd6: g_step = g_root >>> 6;
+                    3'd7: g_step = g_root >>> 7;
                 endcase
             end
 
-            wire [11:0]        x1_c  = x1_s3[c*12 +: 12];
-            wire signed [19:0] x_upd = $signed({8'b0, x1_c}) + $signed({g_step[18], g_step});
-            wire [11:0]        x2_c  = x_upd[19]          ? 12'd0 :
-                                       (|x_upd[18:12])    ? 12'd4095 :
-                                                            x_upd[11:0];
+            wire [11:0]                 x1_c  = x1_s3[c*12 +: 12];
+            wire signed [GRD_SUM_W:0]   x_upd = $signed({{(GRD_SUM_W+1-12){1'b0}}, x1_c}) +
+                                                $signed({g_step[GRD_SUM_W-1], g_step});
+            wire [11:0]                 x2_c  = x_upd[GRD_SUM_W]             ? 12'd0 :
+                                                (|x_upd[GRD_SUM_W-1:12])     ? 12'd4095 :
+                                                                               x_upd[11:0];
 
             assign x2_s3_bus[c*12 +: 12] = x2_c;
         end
     endgenerate
 
+    // Stage 3 -> Stage 4 pipeline registers
+    reg [N_COMP*12-1:0] x2_s4;
+    reg [N_BAND*8-1:0]  y_s4;
+
+    always @(posedge clk) begin
+        if (rst) begin
+            x2_s4 <= {(N_COMP*12){1'b0}};
+            y_s4  <= {(N_BAND*8){1'b0}};
+        end else begin
+            x2_s4 <= x2_s3_bus;
+            y_s4  <= y_s3;
+        end
+    end
+
     // -------------------------------------------------------------------------
-    // Writeback & synchronous readout of conc_mem and resid_mem
+    // Stage 4: Final forward model yhat2[b] = (sum_c A[c][b] * x2_hi[c]) >> 6,
+    //          quantized final goodness-of-fit residual |y[b] - yhat2[b]|
+    // -------------------------------------------------------------------------
+    wire [N_BAND*4-1:0] resid_s4_bus;
+
+    generate
+        for (b = 0; b < N_BAND; b = b + 1) begin : gen_s4_band
+            wire [FWD_TREE_N*FWD_SUM_W-1:0] fwd2_tree;
+
+            for (c = 0; c < N_COMP; c = c + 1) begin : gen_s4_mul
+                wire [5:0]  a_cb  = basis_flat[(c*N_BAND + b)*6 +: 6];
+                wire [7:0]  x2_hi = x2_s4[c*12 + 4 +: 8];
+                wire [13:0] prod  = a_cb * x2_hi;
+                assign fwd2_tree[c*FWD_SUM_W +: FWD_SUM_W] = {{(FWD_SUM_W-14){1'b0}}, prod};
+            end
+
+            for (s = 0; s < COMP_LOG; s = s + 1) begin : gen_s4_stg
+                localparam CNT     = N_COMP >> (s + 1);
+                localparam SRC_OFF = (s == 0) ? 0 : (2 * N_COMP - (N_COMP >> (s - 1)));
+                localparam DST_OFF = 2 * N_COMP - (N_COMP >> s);
+                localparam IN_W    = FWD_PROD_W + s;
+                localparam OUT_W   = FWD_PROD_W + s + 1;
+
+                for (k = 0; k < CNT; k = k + 1) begin : gen_s4_node
+                    wire [IN_W-1:0]  lhs = fwd2_tree[(SRC_OFF + 2*k)*FWD_SUM_W +: IN_W];
+                    wire [IN_W-1:0]  rhs = fwd2_tree[(SRC_OFF + 2*k + 1)*FWD_SUM_W +: IN_W];
+                    wire [OUT_W-1:0] sum = {1'b0, lhs} + {1'b0, rhs};
+
+                    if (OUT_W == FWD_SUM_W) begin : gen_s4_root
+                        assign fwd2_tree[(DST_OFF + k)*FWD_SUM_W +: FWD_SUM_W] = sum;
+                    end else begin : gen_s4_ext
+                        assign fwd2_tree[(DST_OFF + k)*FWD_SUM_W +: FWD_SUM_W] =
+                            {{(FWD_SUM_W-OUT_W){1'b0}}, sum};
+                    end
+                end
+            end
+
+            wire [FWD_SUM_W-1:0] fwd2_root = fwd2_tree[(FWD_TREE_N-1)*FWD_SUM_W +: FWD_SUM_W];
+            wire [9:0]           yhat2_b   = fwd2_root[15:6];
+            wire [7:0]           y_b       = y_s4[b*8 +: 8];
+            wire signed [10:0]   r2_full   = $signed({3'b000, y_b}) - $signed({1'b0, yhat2_b});
+            wire signed [8:0]    r2_clamp  = (r2_full < -11'sd256) ? -9'sd256 : $signed(r2_full[8:0]);
+            wire [8:0]           r2_abs    = r2_clamp[8] ? (9'd0 - r2_clamp) : r2_clamp;
+            wire [3:0]           r2_quant  = r2_abs[8] ? 4'hF : r2_abs[7:4];
+
+            assign resid_s4_bus[b*4 +: 4] = r2_quant;
+        end
+    endgenerate
+
+    // -------------------------------------------------------------------------
+    // Writeback & synchronous readout of conc_mem and final resid_mem
     // -------------------------------------------------------------------------
     always @(posedge clk) begin
-        if (s3_valid) begin
-            conc_mem[s3_addr]  <= x2_s3_bus;
-            resid_mem[s3_addr] <= resid_s3;
+        if (s4_valid) begin
+            conc_mem[s4_addr]  <= x2_s4;
+            resid_mem[s4_addr] <= resid_s4_bus;
         end
         rd_conc_word  <= conc_mem[rd_addr];
         rd_resid_word <= resid_mem[rd_addr];
     end
 
-    // Component and band selection on synchronous BRAM readout
     reg [11:0] conc_sel;
     reg [3:0]  resid_sel;
     integer ic, ib;
@@ -319,16 +379,16 @@ endmodule
 
 
 module raman_spec_fit #(
-    parameter N_PIX  = 32,
+    parameter N_PIX  = 16,
     parameter N_BAND = 16,
     parameter N_COMP = 4,
-    parameter DEPTH  = 8192,
-    parameter ADDR_W = 13
+    parameter DEPTH  = 4096,
+    parameter ADDR_W = 12
 ) (
     input  wire              clk,
     input  wire              rst,
 
-    // Pure chemical basis spectrum loader (shared & broadcast to all pipelines)
+    // Pure chemical basis spectrum loader (shared & broadcast, gated by !busy)
     input  wire              basis_we,
     input  wire [1:0]        basis_comp,
     input  wire [3:0]        basis_band,
@@ -349,7 +409,7 @@ module raman_spec_fit #(
     output wire              busy,
     output reg               done,
 
-    // Converged concentration and quantized residual readout (1-cycle latency)
+    // Converged concentration and final quantized fit residual readout (1-cycle latency)
     input  wire [4:0]        rd_pix,
     input  wire [ADDR_W-1:0] rd_addr,
     input  wire [1:0]        rd_comp,
@@ -358,9 +418,6 @@ module raman_spec_fit #(
     output wire [3:0]        rd_resid
 );
 
-    // -------------------------------------------------------------------------
-    // Shared basis reference spectrum matrix A[c][b] and gradient step shift
-    // -------------------------------------------------------------------------
     reg [N_COMP*N_BAND*6-1:0] basis_flat;
     reg [2:0]                 step_shift_q;
 
@@ -369,7 +426,7 @@ module raman_spec_fit #(
         if (rst) begin
             basis_flat   <= {(N_COMP*N_BAND*6){1'b0}};
             step_shift_q <= 3'd4;
-        end else begin
+        end else if (!busy) begin
             if (basis_we) begin
                 for (ic = 0; ic < N_COMP; ic = ic + 1) begin
                     for (ib = 0; ib < N_BAND; ib = ib + 1) begin
@@ -383,10 +440,6 @@ module raman_spec_fit #(
         end
     end
 
-    // -------------------------------------------------------------------------
-    // Shared shift-register staging buffer for measured N_BAND-band spectra
-    // Shift bands in ascending order: y[0], y[1], ..., y[N_BAND-1]
-    // -------------------------------------------------------------------------
     reg [N_BAND*8-1:0] meas_stage;
 
     always @(posedge clk) begin
@@ -396,16 +449,14 @@ module raman_spec_fit #(
             meas_stage <= {meas_band_data, meas_stage[N_BAND*8-1:8]};
     end
 
-    // -------------------------------------------------------------------------
-    // Spatial scan pipeline controller
-    // -------------------------------------------------------------------------
+    // Spatial scan pipeline controller (4 stages: S1..S4)
     reg              run;
     reg [ADDR_W-1:0] s0_addr;
     reg [ADDR_W:0]   rem_cnt;
-    reg              s1_valid, s2_valid, s3_valid;
-    reg [ADDR_W-1:0] s1_addr, s2_addr, s3_addr;
+    reg              s1_valid, s2_valid, s3_valid, s4_valid;
+    reg [ADDR_W-1:0] s1_addr, s2_addr, s3_addr, s4_addr;
 
-    assign busy = run | s1_valid | s2_valid | s3_valid;
+    assign busy = run | s1_valid | s2_valid | s3_valid | s4_valid;
 
     localparam [ADDR_W:0] DEPTH_LIM = DEPTH;
     wire [ADDR_W:0] pts_clamped = (n_pts > DEPTH_LIM) ? DEPTH_LIM : n_pts;
@@ -415,21 +466,15 @@ module raman_spec_fit #(
             run      <= 1'b0;
             s0_addr  <= {ADDR_W{1'b0}};
             rem_cnt  <= {(ADDR_W+1){1'b0}};
-            s1_valid <= 1'b0;
-            s2_valid <= 1'b0;
-            s3_valid <= 1'b0;
-            s1_addr  <= {ADDR_W{1'b0}};
-            s2_addr  <= {ADDR_W{1'b0}};
-            s3_addr  <= {ADDR_W{1'b0}};
+            s1_valid <= 1'b0; s2_valid <= 1'b0; s3_valid <= 1'b0; s4_valid <= 1'b0;
+            s1_addr  <= {ADDR_W{1'b0}}; s2_addr  <= {ADDR_W{1'b0}};
+            s3_addr  <= {ADDR_W{1'b0}}; s4_addr  <= {ADDR_W{1'b0}};
             done     <= 1'b0;
         end else begin
-            // Advance pipeline control
-            s1_valid <= run;
-            s1_addr  <= s0_addr;
-            s2_valid <= s1_valid;
-            s2_addr  <= s1_addr;
-            s3_valid <= s2_valid;
-            s3_addr  <= s2_addr;
+            s1_valid <= run;      s1_addr <= s0_addr;
+            s2_valid <= s1_valid; s2_addr <= s1_addr;
+            s3_valid <= s2_valid; s3_addr <= s2_addr;
+            s4_valid <= s3_valid; s4_addr <= s3_addr;
 
             if (run) begin
                 if (rem_cnt <= {{ADDR_W{1'b0}}, 1'b1}) begin
@@ -437,7 +482,7 @@ module raman_spec_fit #(
                     rem_cnt <= {(ADDR_W+1){1'b0}};
                 end else begin
                     s0_addr <= s0_addr + {{(ADDR_W-1){1'b0}}, 1'b1};
-                    rem_cnt <= rem_cnt - {{ADDR_W{1'b0}}, 1'b1};
+                    rem_cnt <= rem_cnt - {{(ADDR_W-1){1'b0}}, 1'b1};
                 end
             end else if (start && !busy) begin
                 if (pts_clamped == {(ADDR_W+1){1'b0}}) begin
@@ -450,15 +495,11 @@ module raman_spec_fit #(
                 end
             end
 
-            // Assert done on the cycle the final scan point writes back
-            if (!run && !s1_valid && !s2_valid && s3_valid)
+            if (!run && !s1_valid && !s2_valid && !s3_valid && s4_valid)
                 done <= 1'b1;
         end
     end
 
-    // -------------------------------------------------------------------------
-    // Register readout selectors to align with 1-cycle BRAM read latency
-    // -------------------------------------------------------------------------
     reg [4:0] rd_pix_q;
     reg [1:0] rd_comp_q;
     reg [3:0] rd_band_q;
@@ -475,16 +516,13 @@ module raman_spec_fit #(
         end
     end
 
-    // -------------------------------------------------------------------------
-    // N_PIX parallel spatial pixel NNLS deconvolution pipelines
-    // -------------------------------------------------------------------------
     wire [N_PIX*12-1:0] pipe_conc_bus;
     wire [N_PIX*4-1:0]  pipe_resid_bus;
 
     genvar p;
     generate
         for (p = 0; p < N_PIX; p = p + 1) begin : gen_pix
-            wire pix_meas_we = meas_commit && ({27'd0, meas_pix} == p);
+            wire pix_meas_we = meas_commit && !busy && ({27'd0, meas_pix} == p);
 
             raman_nnls_pipe #(
                 .N_BAND (N_BAND),
@@ -500,8 +538,8 @@ module raman_spec_fit #(
                 .meas_addr    (meas_addr),
                 .meas_wdata   (meas_stage),
                 .s0_addr      (s0_addr),
-                .s3_valid     (s3_valid),
-                .s3_addr      (s3_addr),
+                .s4_valid     (s4_valid),
+                .s4_addr      (s4_addr),
                 .rd_addr      (rd_addr),
                 .rd_comp_q    (rd_comp_q),
                 .rd_band_q    (rd_band_q),
@@ -511,7 +549,6 @@ module raman_spec_fit #(
         end
     endgenerate
 
-    // Top-level readout pixel multiplexers
     reg [11:0] rd_conc_mux;
     reg [3:0]  rd_resid_mux;
     integer ip;

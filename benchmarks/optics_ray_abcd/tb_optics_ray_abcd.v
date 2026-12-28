@@ -32,7 +32,6 @@ module tb_optics_ray_abcd;
 
     optics_ray_abcd #(
         .N_LANES(N_LANES),
-        .N_SURF(N_SURF),
         .RAY_DEPTH(RAY_DEPTH),
         .W(W)
     ) dut (
@@ -125,7 +124,7 @@ module tb_optics_ray_abcd;
                 y_nxt = sat12(asr9(ref_a[s]*y_cur + ref_b[s]*u_cur +
                                    ref_sph[s]*y3 + ref_coma[s]*y2u + 256));
                 u_nxt = sat12(asr9(ref_c[s]*y_cur + ref_d[s]*u_cur +
-                                   ref_sph[s]*y2u + 256));
+                                   ref_sph[s]*y3 + ref_coma[s]*y2u + 256));
                 if (iabs(y_nxt) > ref_aper[s])
                     v_cur = 1;
                 y_cur = y_nxt;
@@ -399,6 +398,19 @@ module tb_optics_ray_abcd;
         end
         run_trace(4'd0);
         check_rays(RAY_DEPTH, "seidel_aberr");
+
+        // Explicit collimated spherical-aberration physics check (u_in = 0, c_sph != 0 => u_out != 0)
+        load_surface(2'd0, 12'sd512, 12'sd0, 12'sd0, 12'sd512, -12'sd128, 12'sd0, 12'sd2047);
+        load_surface(2'd1, 12'sd512, 12'sd0, 12'sd0, 12'sd512,  12'sd0,   12'sd0, 12'sd2047);
+        load_surface(2'd2, 12'sd512, 12'sd0, 12'sd0, 12'sd512,  12'sd0,   12'sd0, 12'sd2047);
+        load_surface(2'd3, 12'sd512, 12'sd0, 12'sd0, 12'sd512,  12'sd0,   12'sd0, 12'sd2047);
+        write_ray(2'd0, 4'd0, 12'sd512, 12'sd0); // y = 1.0, u = 0 -> y3 = 1.0 -> u_out = -0.25 (-128)
+        run_trace(4'd1);
+        @(negedge clk); rd_lane = 2'd0; rd_addr = 4'd0; @(posedge clk); #1;
+        if (rd_u !== -12'sd128) begin
+            $display("FAIL [collimated_sph] got u=%0d exp=-128", rd_u);
+            errors = errors + 1;
+        end
 
         // ------------------------------------------------------------------
         // Test 5: Aperture vignetting (surface-specific clipping & sticky flag)

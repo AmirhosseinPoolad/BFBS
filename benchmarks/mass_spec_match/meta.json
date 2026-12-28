@@ -1,8 +1,0 @@
-{
-  "name": "mass_spec_match",
-  "domain": "Analytical chemistry",
-  "language": "Verilog",
-  "description": "Tandem mass spectrometry (MS/MS) proteomic/metabolomic spectral library search accelerator: 384 parallel search engines each scanning 16,384 64-bin (8-bit) fragment-ion reference spectra in private BRAMs via 64 unsigned 8x8 multipliers, 6-stage pipelined adder trees, and top-1 hit trackers with 2-stage readout mux",
-  "verified": true,
-  "notes": "TB (N_ENG=4, N_BINS=8, LIB_DEPTH=16): distinct random spectra plus exact-match, all-zero query, explicit duplicate ties, partial scan, and max-intensity overflow checks verified bit-exact against integer dot-product golden reference"
-}

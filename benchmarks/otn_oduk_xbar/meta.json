@@ -1,4 +1,0 @@
-{"name": "otn_oduk_xbar", "domain": "Optical networking", "language": "Verilog",
- "description": "Non-blocking 128x128 OTN ODUk 32-bit cross-connect switching fabric with programmable unicast/multicast connection map, per-channel BIP-16 monitoring, and 2-stage pipelined readout",
- "verified": true,
- "notes": "TB (N_CH=16, CH_W=4, DW=32): reset-default identity, multi-frame BIP-16 accumulation and standalone clear, reverse permutation with XOR cancellation, 1-to-16 multicast, simultaneous frame_strobe+bip_clear, 15 random full permutations, 4 random multicast frames, and back-to-back 2-cycle pipelined readout"}

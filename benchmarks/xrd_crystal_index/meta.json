@@ -1,8 +1,0 @@
-{
-  "name": "xrd_crystal_index",
-  "domain": "Crystallography",
-  "language": "Verilog",
-  "description": "512-bank X-ray powder diffraction crystal-phase indexing engine with 64-bin 8x8 dot-product adder trees, dark-count noise gating, BRAM ICDD phase libraries, and unrolled combinational integer square-root/restoring-divider Q0.16 R-factor cosine similarity normalizer",
-  "verified": true,
-  "notes": "Self-checking testbench verifies exact match (R-factor=65535), half-scale match, tie-breaking, zero query/ref_norm, dark-count noise gate levels, query bin overwrite norm tracking, and 10 randomized library/query trials against exact integer golden reference"
-}

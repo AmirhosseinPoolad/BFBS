@@ -1,4 +1,0 @@
-{"name": "wavefield_synth", "domain": "Spatial audio", "language": "Verilog",
- "description": "3rd-order Higher-Order Ambisonics (16 spherical-harmonic channels) / Wave Field Synthesis spatial audio decoder for a 256-loudspeaker array with Q1.11 programmable decoding matrix, pipelined binary adder trees, Q1.15 saturating rounding, pipelined readout mux, and clipping telemetry",
- "verified": true,
- "notes": "TB (N_SPK=8, N_HOA=16): identity/sign matrix, exact +32767/+32768/-32768/-32769 saturation and rounding boundaries, same-cycle and post-frame commit, and 12 LFSR-random frames checked against integer golden model"}

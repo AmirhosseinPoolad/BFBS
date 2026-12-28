@@ -2,7 +2,7 @@
   "name": "parafac_tensor",
   "domain": "Chemometrics",
   "language": "Verilog",
-  "description": "3-way PARAFAC / CP (Canonical Polyadic) rank-8 parallel 4x3x4 tensor reconstructor for fluorescence excitation-emission matrix (EEM) chemometrics with 96 6x6 Khatri-Rao multipliers, 384 7x6 mode-3 contraction multipliers, balanced combinational rank-8 adder trees, and 3-level XOR tensor signature",
+  "description": "3-way PARAFAC / CP (Canonical Polyadic) rank-8 blocked 4x4x4 tensor reconstructor in 12-bit Q1.11 fixed-point for fluorescence excitation-emission matrix (EEM) chemometrics with rounded Khatri-Rao stage, mode-3 contraction, rank-block accumulation, and registered voxel readout",
   "verified": true,
-  "notes": "Self-checking testbench verifies reset, out-of-bounds readout, rank-1 pure outer product, hold behavior, rank-8 orthogonal factors, negative extreme corners (-32/-32/-32 and -32/+31/-32), pipeline C-snapshot isolation, and 20 randomized factor trials checking all 48 voxels and frobenius_xor bit-exact against integer golden reference"
+  "notes": "Self-checking testbench verifies reset, rank-1 outer product, rank-8 orthogonal and rank-16 blocked accumulation, extreme corners (-2048), pipeline C-snapshot isolation, and 20 random trials across all 64 voxels"
 }

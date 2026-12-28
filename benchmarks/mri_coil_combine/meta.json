@@ -1,4 +1,0 @@
-{"name": "mri_coil_combine", "domain": "Magnetic resonance imaging", "language": "Verilog",
- "description": "Roemer phased-array multi-coil MRI sensitivity combiner: 16 broadcast receive-coil complex I/Q channels routed via 16 virtual-coil x 8-tap 16:1 crosspoint muxes (128 crosspoints, 256 signed 6x6 sensitivity multipliers) with 3-stage pipelined beam combiners, 10-bit signed saturation, and 11-bit L1 envelope peak metering",
- "verified": true,
- "notes": "TB checks 2279 cycles against cycle-accurate golden model: reset, 16-coil unicast permutation, 128-crosspoint multicast broadcast, sensitivity scaling/phase inversion, enable gating, exact +511/+512/-512/-513 saturation & clip boundaries, L1 envelope peak tracking with standalone/simultaneous peak_clear, back-to-back 1-voxel/cycle streaming with concurrent rx/cfg writes, and 25 randomized trials"}

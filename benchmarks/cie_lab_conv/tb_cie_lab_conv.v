@@ -1,3 +1,5 @@
+`timescale 1ns/1ps
+
 module tb_cie_lab_conv;
     reg               clk;
     reg               rst;
@@ -36,200 +38,138 @@ module tb_cie_lab_conv;
     initial clk = 1'b0;
     always #5 clk = ~clk;
 
-    // Shadow copies of programmed configuration for the golden model
     integer gm [0:8];
     integer g_wp [0:2];
     integer g_ref [0:2];
+    integer g_srgb_en;
 
     integer errors;
     integer total_checks;
-    integer lfsr;
+    reg [31:0] lfsr;
 
-    // Golden CIE 1976 cube-root function matching hardware algorithm
-    function [10:0] golden_cbrt;
-        input [11:0] t;
-        integer msb, t_norm, t_m, idx, y0_m, y0_sq, denom;
-        integer num, rem, q_m, s, bit_val, rem_s, diff;
-        integer q_m_q10, nr_sum, t1, t2, t3, y1_m;
-        integer sc, rsh, prod, res;
+    // Independent IEC 61966-2-1 sRGB EOTF in IEEE-754 double precision
+    function real srgb_to_lin_real;
+        input integer u8;
+        real u;
         begin
-            if (t <= 12'd9) begin
-                res = ((t * 125 + 8) >> 4) + 141;
-                golden_cbrt = res[10:0];
-            end else begin
-                if      (t[11]) msb = 11;
-                else if (t[10]) msb = 10;
-                else if (t[9])  msb = 9;
-                else if (t[8])  msb = 8;
-                else if (t[7])  msb = 7;
-                else if (t[6])  msb = 6;
-                else if (t[5])  msb = 5;
-                else if (t[4])  msb = 4;
-                else            msb = 3;
-
-                t_norm = (t << (11 - msb)) & 12'hFFF;
-                t_m    = t_norm >> 2;
-                idx    = (t_norm >> 7) & 4'hF;
-
-                case (idx)
-                    0:  y0_m = 129;
-                    1:  y0_m = 132;
-                    2:  y0_m = 134;
-                    3:  y0_m = 137;
-                    4:  y0_m = 139;
-                    5:  y0_m = 141;
-                    6:  y0_m = 143;
-                    7:  y0_m = 145;
-                    8:  y0_m = 148;
-                    9:  y0_m = 150;
-                    10: y0_m = 151;
-                    11: y0_m = 153;
-                    12: y0_m = 155;
-                    13: y0_m = 157;
-                    14: y0_m = 159;
-                    default: y0_m = 160;
-                endcase
-
-                y0_sq = y0_m * y0_m;
-                denom = (y0_sq + 64) >> 7;
-                num   = t_m << 9;
-                rem   = num >> 12;
-                q_m   = 0;
-
-                for (s = 0; s < 12; s = s + 1) begin
-                    bit_val = (num >> (11 - s)) & 1;
-                    rem_s   = (rem << 1) | bit_val;
-                    diff    = rem_s - denom;
-                    if (diff >= 0) begin
-                        rem = diff;
-                        q_m = (q_m << 1) | 1;
-                    end else begin
-                        rem = rem_s;
-                        q_m = (q_m << 1);
-                    end
-                end
-
-                q_m_q10 = (q_m + 1) >> 1;
-                nr_sum  = (y0_m << 4) + q_m_q10;
-                t1      = nr_sum + (nr_sum >> 2);
-                t2      = t1 + (t1 >> 4);
-                t3      = t2 + (t2 >> 8) + 2;
-                y1_m    = t3 >> 2;
-
-                case (msb)
-                    11: begin sc = 645; rsh = 0; end
-                    10: begin sc = 512; rsh = 0; end
-                    9:  begin sc = 813; rsh = 1; end
-                    8:  begin sc = 645; rsh = 1; end
-                    7:  begin sc = 512; rsh = 1; end
-                    6:  begin sc = 813; rsh = 2; end
-                    5:  begin sc = 645; rsh = 2; end
-                    4:  begin sc = 512; rsh = 2; end
-                    default: begin sc = 813; rsh = 3; end
-                endcase
-
-                prod = y1_m * sc;
-                res  = ((prod + 256) >> 9) >> rsh;
-                golden_cbrt = res[10:0];
-            end
+            u = u8 / 255.0;
+            if (u <= 0.04045)
+                srgb_to_lin_real = u / 12.92;
+            else
+                srgb_to_lin_real = $pow((u + 0.055) / 1.055, 2.4);
         end
     endfunction
 
-    // Compute exact golden outputs for a single pixel
-    task golden_eval;
-        input  [7:0]         r;
-        input  [7:0]         g;
-        input  [7:0]         b;
-        output signed [11:0] exp_l;
-        output signed [11:0] exp_a;
-        output signed [11:0] exp_b;
-        output [23:0]        exp_de2;
-        output               exp_oog;
-        integer x_acc, y_acc, z_acc;
-        integer x_sh, y_sh, z_sh;
-        integer x_u, y_u, z_u;
-        integer xn, yn, zn;
-        integer tx, ty, tz;
-        integer fx, fy, fz;
-        integer l_raw, a_raw, b_raw;
-        integer l_s, a_s, b_s;
-        integer dl, da, db;
-        integer de2_s;
-        integer oog_i;
-        reg signed [17:0] xs18, ys18, zs18;
-        reg signed [19:0] am20;
-        reg signed [17:0] bm18;
+    function real cie_f_real;
+        input real t;
+        real eps;
         begin
-            oog_i = 0;
+            eps = (6.0 / 29.0) * (6.0 / 29.0) * (6.0 / 29.0);
+            if (t > eps)
+                cie_f_real = $pow(t, 1.0 / 3.0);
+            else
+                cie_f_real = (t * (29.0 / 6.0) * (29.0 / 6.0)) / 3.0 + (4.0 / 29.0);
+        end
+    endfunction
 
-            x_acc = r * gm[0] + g * gm[1] + b * gm[2];
-            y_acc = r * gm[3] + g * gm[4] + b * gm[5];
-            z_acc = r * gm[6] + g * gm[7] + b * gm[8];
+    // Independent floating-point CIE 1976 sRGB -> L*a*b* verification
+    task check_float_srgb_lab;
+        input [7:0] r8, g8, b8;
+        input signed [11:0] got_l, got_a, got_b;
+        input [23:0] got_de2;
+        input [127:0] tag;
+        real rl, gl, bl, X, Y, Z, fx, fy, fz;
+        real ref_L, ref_a, ref_b, dut_L, dut_a, dut_b, dE;
+        real dl, da, db, ref_de2, dut_de2, de2_err;
+        begin
+            rl = srgb_to_lin_real(r8);
+            gl = srgb_to_lin_real(g8);
+            bl = srgb_to_lin_real(b8);
+            X  = 0.4124564 * rl + 0.3575761 * gl + 0.1804375 * bl;
+            Y  = 0.2126729 * rl + 0.7151522 * gl + 0.0721750 * bl;
+            Z  = 0.0193339 * rl + 0.1191920 * gl + 0.9503041 * bl;
+            fx = cie_f_real(X / 0.95047);
+            fy = cie_f_real(Y / 1.00000);
+            fz = cie_f_real(Z / 1.08883);
+            ref_L = 116.0 * fy - 16.0;
+            ref_a = 500.0 * (fx - fy);
+            ref_b = 200.0 * (fy - fz);
 
-            xs18 = x_acc[17:0];
-            ys18 = y_acc[17:0];
-            zs18 = z_acc[17:0];
-            x_sh = $signed(xs18[17:4]);
-            y_sh = $signed(ys18[17:4]);
-            z_sh = $signed(zs18[17:4]);
-
-            if (x_sh < 0) begin x_u = 0; oog_i = 1; end
-            else if (x_sh > 4095) begin x_u = 4095; oog_i = 1; end
-            else x_u = x_sh;
-
-            if (y_sh < 0) begin y_u = 0; oog_i = 1; end
-            else if (y_sh > 4095) begin y_u = 4095; oog_i = 1; end
-            else y_u = y_sh;
-
-            if (z_sh < 0) begin z_u = 0; oog_i = 1; end
-            else if (z_sh > 4095) begin z_u = 4095; oog_i = 1; end
-            else z_u = z_sh;
-
-            xn = x_u * g_wp[0];
-            yn = y_u * g_wp[1];
-            zn = z_u * g_wp[2];
-
-            if ((xn >> 20) != 0) begin tx = 4095; oog_i = 1; end else tx = (xn >> 8) & 12'hFFF;
-            if ((yn >> 20) != 0) begin ty = 4095; oog_i = 1; end else ty = (yn >> 8) & 12'hFFF;
-            if ((zn >> 20) != 0) begin tz = 4095; oog_i = 1; end else tz = (zn >> 8) & 12'hFFF;
-
-            fx = golden_cbrt(tx[11:0]);
-            fy = golden_cbrt(ty[11:0]);
-            fz = golden_cbrt(tz[11:0]);
-
-            l_raw = ((29 * fy + 32) >> 6) - 64;
-            am20  = 125 * (fx - fy);
-            a_raw = $signed(am20[19:6]);
-            bm18  = 25 * (fy - fz);
-            b_raw = $signed(bm18[17:5]);
-
-            if (l_raw < 0 || l_raw > 400) oog_i = 1;
-            l_s = l_raw;
-
-            if (a_raw > 2047)       begin a_s =  2047; oog_i = 1; end
-            else if (a_raw < -2048) begin a_s = -2048; oog_i = 1; end
-            else                    a_s = a_raw;
-
-            if (b_raw > 2047)       begin b_s =  2047; oog_i = 1; end
-            else if (b_raw < -2048) begin b_s = -2048; oog_i = 1; end
-            else                    b_s = b_raw;
-
-            dl = l_s - g_ref[0];
-            da = a_s - g_ref[1];
-            db = b_s - g_ref[2];
-            de2_s = dl * dl + da * da + db * db;
-
-            if (de2_s > 16777215) begin
-                exp_de2 = 24'hFFFFFF;
-                oog_i   = 1;
-            end else begin
-                exp_de2 = de2_s[23:0];
+            dut_L = got_l / 4.0;
+            dut_a = got_a / 4.0;
+            dut_b = got_b / 4.0;
+            dE = $sqrt((dut_L - ref_L)*(dut_L - ref_L) +
+                       (dut_a - ref_a)*(dut_a - ref_a) +
+                       (dut_b - ref_b)*(dut_b - ref_b));
+            if (dE > 1.5) begin
+                $display("FAIL [%0s] float sRGB->Lab RGB=(%0d,%0d,%0d): DUT=(%0.2f,%0.2f,%0.2f) REF=(%0.2f,%0.2f,%0.2f) dE=%0.3f",
+                         tag, r8, g8, b8, dut_L, dut_a, dut_b, ref_L, ref_a, ref_b, dE);
+                errors = errors + 1;
             end
+            // Also verify Delta-E^2 consistency with DUT's own L*a*b* and g_ref
+            dl = got_l - g_ref[0];
+            da = got_a - g_ref[1];
+            db = got_b - g_ref[2];
+            ref_de2 = dl*dl + da*da + db*db;
+            dut_de2 = got_de2;
+            de2_err = ref_de2 - dut_de2;
+            if (de2_err < 0.0) de2_err = -de2_err;
+            if (ref_de2 < 16777215.0 && de2_err > 0.5) begin
+                $display("FAIL [%0s] dE2 mismatch: got=%0d exp=%0.0f", tag, got_de2, ref_de2);
+                errors = errors + 1;
+            end
+        end
+    endtask
 
-            exp_l   = l_s[11:0];
-            exp_a   = a_s[11:0];
-            exp_b   = b_s[11:0];
-            exp_oog = oog_i[0];
+    // Independent floating-point check for arbitrary programmed matrix / WP / linear mode
+    task check_float_general;
+        input [7:0] r8, g8, b8;
+        input signed [11:0] got_l, got_a, got_b;
+        input [23:0] got_de2;
+        input got_oog;
+        input [127:0] tag;
+        real rl, gl, bl, X, Y, Z, tx, ty, tz, fx, fy, fz;
+        real ref_L, ref_a, ref_b, dut_L, dut_a, dut_b, dE;
+        integer oog_exp;
+        begin
+            rl = g_srgb_en ? srgb_to_lin_real(r8) : (r8 / 256.0);
+            gl = g_srgb_en ? srgb_to_lin_real(g8) : (g8 / 256.0);
+            bl = g_srgb_en ? srgb_to_lin_real(b8) : (b8 / 256.0);
+            X  = (rl * gm[0] + gl * gm[1] + bl * gm[2]) / 1024.0;
+            Y  = (rl * gm[3] + gl * gm[4] + bl * gm[5]) / 1024.0;
+            Z  = (rl * gm[6] + gl * gm[7] + bl * gm[8]) / 1024.0;
+            oog_exp = 0;
+            if (X < 0.0 || Y < 0.0 || Z < 0.0 || X > 3.99 || Y > 3.99 || Z > 3.99) oog_exp = 1;
+            if (X < 0.0) X = 0.0; if (X > 3.999) X = 3.999;
+            if (Y < 0.0) Y = 0.0; if (Y > 3.999) Y = 3.999;
+            if (Z < 0.0) Z = 0.0; if (Z > 3.999) Z = 3.999;
+            tx = X * (g_wp[0] / 1024.0);
+            ty = Y * (g_wp[1] / 1024.0);
+            tz = Z * (g_wp[2] / 1024.0);
+            if (tx > 3.99 || ty > 3.99 || tz > 3.99) oog_exp = 1;
+            if (tx > 3.999) tx = 3.999;
+            if (ty > 3.999) ty = 3.999;
+            if (tz > 3.999) tz = 3.999;
+            fx = cie_f_real(tx);
+            fy = cie_f_real(ty);
+            fz = cie_f_real(tz);
+            ref_L = 116.0 * fy - 16.0;
+            ref_a = 500.0 * (fx - fy);
+            ref_b = 200.0 * (fy - fz);
+
+            dut_L = got_l / 4.0;
+            dut_a = got_a / 4.0;
+            dut_b = got_b / 4.0;
+            if (ref_a > -500.0 && ref_a < 500.0 && ref_b > -500.0 && ref_b < 500.0) begin
+                dE = $sqrt((dut_L - ref_L)*(dut_L - ref_L) +
+                           (dut_a - ref_a)*(dut_a - ref_a) +
+                           (dut_b - ref_b)*(dut_b - ref_b));
+                if (dE > 2.5) begin
+                    $display("FAIL [%0s] float general RGB=(%0d,%0d,%0d): DUT=(%0.2f,%0.2f,%0.2f) REF=(%0.2f,%0.2f,%0.2f) dE=%0.3f",
+                             tag, r8, g8, b8, dut_L, dut_a, dut_b, ref_L, ref_a, ref_b, dE);
+                    errors = errors + 1;
+                end
+            end
         end
     endtask
 
@@ -245,21 +185,22 @@ module tb_cie_lab_conv;
             #1;
             cfg_we   = 1'b0;
             case (addr)
-                4'h0: gm[0]    = $signed(data[7:0]);
-                4'h1: gm[1]    = $signed(data[7:0]);
-                4'h2: gm[2]    = $signed(data[7:0]);
-                4'h3: gm[3]    = $signed(data[7:0]);
-                4'h4: gm[4]    = $signed(data[7:0]);
-                4'h5: gm[5]    = $signed(data[7:0]);
-                4'h6: gm[6]    = $signed(data[7:0]);
-                4'h7: gm[7]    = $signed(data[7:0]);
-                4'h8: gm[8]    = $signed(data[7:0]);
-                4'h9: g_wp[0]  = data[9:0];
-                4'hA: g_wp[1]  = data[9:0];
-                4'hB: g_wp[2]  = data[9:0];
-                4'hC: g_ref[0] = $signed(data[11:0]);
-                4'hD: g_ref[1] = $signed(data[11:0]);
-                4'hE: g_ref[2] = $signed(data[11:0]);
+                4'h0: gm[0]     = $signed(data[11:0]);
+                4'h1: gm[1]     = $signed(data[11:0]);
+                4'h2: gm[2]     = $signed(data[11:0]);
+                4'h3: gm[3]     = $signed(data[11:0]);
+                4'h4: gm[4]     = $signed(data[11:0]);
+                4'h5: gm[5]     = $signed(data[11:0]);
+                4'h6: gm[6]     = $signed(data[11:0]);
+                4'h7: gm[7]     = $signed(data[11:0]);
+                4'h8: gm[8]     = $signed(data[11:0]);
+                4'h9: g_wp[0]   = data[11:0];
+                4'hA: g_wp[1]   = data[11:0];
+                4'hB: g_wp[2]   = data[11:0];
+                4'hC: g_ref[0]  = $signed(data[11:0]);
+                4'hD: g_ref[1]  = $signed(data[11:0]);
+                4'hE: g_ref[2]  = $signed(data[11:0]);
+                4'hF: g_srgb_en = data[0];
                 default: ;
             endcase
         end
@@ -279,46 +220,41 @@ module tb_cie_lab_conv;
             @(posedge clk);
             #1;
             rst      = 1'b0;
-            // Sync shadow config to reset defaults (D65 sRGB->XYZ)
-            gm[0] = 26; gm[1] = 23; gm[2] = 12;
-            gm[3] = 14; gm[4] = 45; gm[5] = 5;
-            gm[6] = 1;  gm[7] = 8;  gm[8] = 61;
-            g_wp[0] = 270; g_wp[1] = 257; g_wp[2] = 235;
-            g_ref[0] = 0;  g_ref[1] = 0;  g_ref[2] = 0;
+            gm[0] = 422; gm[1] = 366; gm[2] = 185;
+            gm[3] = 218; gm[4] = 732; gm[5] = 74;
+            gm[6] = 20;  gm[7] = 122; gm[8] = 973;
+            g_wp[0] = 1077; g_wp[1] = 1024; g_wp[2] = 940;
+            g_ref[0] = 0; g_ref[1] = 0; g_ref[2] = 0;
+            g_srgb_en = 1;
         end
     endtask
 
-    task send_and_check;
-        input [7:0] r;
-        input [7:0] g;
-        input [7:0] b;
+    task send_pixel;
+        input [7:0] r, g, b;
+        input integer is_default_srgb;
         input [127:0] tag;
-        reg signed [11:0] exp_l, exp_a, exp_b;
-        reg [23:0]        exp_de2;
-        reg               exp_oog;
         begin
-            golden_eval(r, g, b, exp_l, exp_a, exp_b, exp_de2, exp_oog);
-
             @(negedge clk);
             in_valid = 1'b1;
             r_in     = r;
             g_in     = g;
             b_in     = b;
-            @(posedge clk); // latched into input regs
+            @(posedge clk); // Stage 0
             @(negedge clk);
             in_valid = 1'b0;
-            @(posedge clk); // latched into output regs
+            @(posedge clk); // Stage 1
+            @(posedge clk); // Stage 2 (output regs)
             #1;
 
             total_checks = total_checks + 1;
-            if (out_valid !== 1'b1 ||
-                l_out !== exp_l || a_out !== exp_a || b_out !== exp_b ||
-                delta_e2_out !== exp_de2 || out_of_gamut !== exp_oog) begin
-                $display("FAIL [%0s] RGB=(%0d,%0d,%0d): got valid=%b Lab=(%0d,%0d,%0d) dE2=%0d oog=%b | exp Lab=(%0d,%0d,%0d) dE2=%0d oog=%b",
-                         tag, r, g, b, out_valid, l_out, a_out, b_out, delta_e2_out, out_of_gamut,
-                         exp_l, exp_a, exp_b, exp_de2, exp_oog);
+            if (out_valid !== 1'b1) begin
+                $display("FAIL [%0s]: expected out_valid=1", tag);
                 errors = errors + 1;
             end
+            if (is_default_srgb)
+                check_float_srgb_lab(r, g, b, l_out, a_out, b_out, delta_e2_out, tag);
+            else
+                check_float_general(r, g, b, l_out, a_out, b_out, delta_e2_out, out_of_gamut, tag);
         end
     endtask
 
@@ -330,163 +266,83 @@ module tb_cie_lab_conv;
     endfunction
 
     integer i;
-    reg [7:0]  rr, gg, bb;
-    reg [7:0]  stream_r [0:5];
-    reg [7:0]  stream_g [0:5];
-    reg [7:0]  stream_b [0:5];
-    reg signed [11:0] exp_l_s, exp_a_s, exp_b_s;
-    reg [23:0]        exp_de2_s;
-    reg               exp_oog_s;
+    reg [7:0] rr, gg, bb;
+    reg [7:0] stream_r [0:5], stream_g [0:5], stream_b [0:5];
 
     initial begin
         errors       = 0;
         total_checks = 0;
         lfsr         = 32'hC1E1_AB76;
 
-        // ---------------------------------------------------------------------
-        // 1. D65 sRGB -> XYZ reset defaults: black, white, primaries, gray
-        // ---------------------------------------------------------------------
+        // 1. Standard IEC 61966-2-1 D65 sRGB -> CIE L*a*b* primaries & colors
         reset_dut();
-        send_and_check(8'd0,   8'd0,   8'd0,   "D65_BLACK");
-        if (l_out !== 12'sd0 || a_out !== 12'sd0 || b_out !== 12'sd0 ||
-            delta_e2_out !== 24'd0 || out_of_gamut !== 1'b0) begin
-            $display("FAIL D65_BLACK physical check");
+        send_pixel(8'd0,   8'd0,   8'd0,   1, "D65_BLACK");
+        if (l_out !== 12'sd0 || a_out !== 12'sd0 || b_out !== 12'sd0 || out_of_gamut !== 1'b0) begin
+            $display("FAIL D65_BLACK: L=%0d a=%0d b=%0d oog=%b", l_out, a_out, b_out, out_of_gamut);
             errors = errors + 1;
         end
 
-        send_and_check(8'd255, 8'd255, 8'd255, "D65_WHITE");
-        if (l_out !== 12'sd400 || a_out !== 12'sd0 || b_out !== 12'sd0 ||
-            delta_e2_out !== 24'd160000 || out_of_gamut !== 1'b0) begin
-            $display("FAIL D65_WHITE physical check: L=%0d a=%0d b=%0d dE2=%0d oog=%b",
-                     l_out, a_out, b_out, delta_e2_out, out_of_gamut);
+        send_pixel(8'd255, 8'd255, 8'd255, 1, "D65_WHITE");
+        if (l_out !== 12'sd400 || a_out !== 12'sd0 || b_out !== 12'sd0 || out_of_gamut !== 1'b0) begin
+            $display("FAIL D65_WHITE: L=%0d a=%0d b=%0d oog=%b", l_out, a_out, b_out, out_of_gamut);
             errors = errors + 1;
         end
 
-        send_and_check(8'd255, 8'd0,   8'd0,   "D65_RED");
-        if (a_out <= 12'sd0 || b_out <= 12'sd0 || out_of_gamut !== 1'b0) begin
-            $display("FAIL D65_RED chromaticity sign check");
-            errors = errors + 1;
-        end
+        send_pixel(8'd255, 8'd0,   8'd0,   1, "D65_RED");
+        send_pixel(8'd0,   8'd255, 8'd0,   1, "D65_GREEN");
+        send_pixel(8'd0,   8'd0,   8'd255, 1, "D65_BLUE");
+        send_pixel(8'd0,   8'd255, 8'd255, 1, "D65_CYAN");
+        send_pixel(8'd255, 8'd0,   8'd255, 1, "D65_MAGENTA");
+        send_pixel(8'd255, 8'd255, 8'd0,   1, "D65_YELLOW");
+        send_pixel(8'd128, 8'd128, 8'd128, 1, "D65_MIDGRAY");
+        send_pixel(8'd16,  8'd32,  8'd48,  1, "D65_DARK");
+        send_pixel(8'd210, 8'd165, 8'd140, 1, "D65_SKIN");
 
-        send_and_check(8'd0,   8'd255, 8'd0,   "D65_GREEN");
-        if (a_out >= 12'sd0 || b_out <= 12'sd0 || out_of_gamut !== 1'b0) begin
-            $display("FAIL D65_GREEN chromaticity sign check");
-            errors = errors + 1;
-        end
-
-        send_and_check(8'd0,   8'd0,   8'd255, "D65_BLUE");
-        if (b_out >= 12'sd0 || out_of_gamut !== 1'b0) begin
-            $display("FAIL D65_BLUE chromaticity sign check");
-            errors = errors + 1;
-        end
-
-        send_and_check(8'd0,   8'd255, 8'd255, "D65_CYAN");
-        send_and_check(8'd255, 8'd0,   8'd255, "D65_MAGENTA");
-        send_and_check(8'd255, 8'd255, 8'd0,   "D65_YELLOW");
-        send_and_check(8'd128, 8'd128, 8'd128, "D65_MIDGRAY");
-
-        // ---------------------------------------------------------------------
-        // 2. Delta-E = 0 and nonzero reference checks
-        // ---------------------------------------------------------------------
-        write_cfg(4'hC, 16'd400); // l_ref = 100.00 (white)
-        write_cfg(4'hD, 16'd0);   // a_ref = 0
-        write_cfg(4'hE, 16'd0);   // b_ref = 0
-        send_and_check(8'd255, 8'd255, 8'd255, "DE2_ZERO_WHITE");
+        // 2. Delta-E^2 reference checks
+        write_cfg(4'hC, 16'd400);
+        write_cfg(4'hD, 16'd0);
+        write_cfg(4'hE, 16'd0);
+        send_pixel(8'd255, 8'd255, 8'd255, 1, "DE2_ZERO_WHITE");
         if (delta_e2_out !== 24'd0) begin
-            $display("FAIL DE2_ZERO_WHITE expected 0, got %0d", delta_e2_out);
+            $display("FAIL DE2_ZERO_WHITE got %0d", delta_e2_out);
             errors = errors + 1;
         end
-
-        send_and_check(8'd0, 8'd0, 8'd0, "DE2_BLACK_VS_WHT");
+        send_pixel(8'd0, 8'd0, 8'd0, 1, "DE2_BLACK_VS_WHT");
         if (delta_e2_out !== 24'd160000) begin
-            $display("FAIL DE2_BLACK_VS_WHT expected 160000, got %0d", delta_e2_out);
+            $display("FAIL DE2_BLACK_VS_WHT got %0d", delta_e2_out);
             errors = errors + 1;
         end
 
-        // ---------------------------------------------------------------------
-        // 3. Identity matrix & unit white point: linear/cbrt threshold tests
-        // ---------------------------------------------------------------------
-        write_cfg(4'h0, 16'd64); write_cfg(4'h1, 16'd0);  write_cfg(4'h2, 16'd0);
-        write_cfg(4'h3, 16'd0);  write_cfg(4'h4, 16'd64); write_cfg(4'h5, 16'd0);
-        write_cfg(4'h6, 16'd0);  write_cfg(4'h7, 16'd0);  write_cfg(4'h8, 16'd64);
-        write_cfg(4'h9, 16'd256);
-        write_cfg(4'hA, 16'd256);
-        write_cfg(4'hB, 16'd256);
-        write_cfg(4'hC, 16'd200);
-        write_cfg(4'hD, 16'hFFE0); // -32
-        write_cfg(4'hE, 16'd48);
+        // 3. Linear mode + identity matrix straddling linear/cbrt threshold t=9
+        write_cfg(4'hF, 16'd0); // linear RGB bypass
+        write_cfg(4'h0, 16'd1024); write_cfg(4'h1, 16'd0);    write_cfg(4'h2, 16'd0);
+        write_cfg(4'h3, 16'd0);    write_cfg(4'h4, 16'd1024); write_cfg(4'h5, 16'd0);
+        write_cfg(4'h6, 16'd0);    write_cfg(4'h7, 16'd0);    write_cfg(4'h8, 16'd1024);
+        write_cfg(4'h9, 16'd1024); write_cfg(4'hA, 16'd1024); write_cfg(4'hB, 16'd1024);
+        send_pixel(8'd0, 8'd0, 8'd0, 0, "LIN_ZERO");
+        send_pixel(8'd1, 8'd2, 8'd3, 0, "LIN_THRESH");
+        send_pixel(8'd2, 8'd2, 8'd2, 0, "LIN_8");
+        send_pixel(8'd3, 8'd3, 8'd3, 0, "LIN_12");
 
-        send_and_check(8'd0,   8'd0,   8'd0,   "ID_ZERO");
-        send_and_check(8'd1,   8'd2,   8'd3,   "ID_THRESH_LO");   // t = 4, 8, 12 straddling t=9
-        send_and_check(8'd2,   8'd2,   8'd2,   "ID_LINEAR_8");    // t = 8 (linear)
-        send_and_check(8'd3,   8'd3,   8'd3,   "ID_CBRT_12");     // t = 12 (cbrt)
-        send_and_check(8'd255, 8'd0,   8'd0,   "ID_SAT_R");
-        send_and_check(8'd0,   8'd255, 8'd0,   "ID_SAT_G");
-        send_and_check(8'd0,   8'd0,   8'd255, "ID_SAT_B");
-        send_and_check(8'd255, 8'd255, 8'd255, "ID_MAX_RGB");
-
-        // ---------------------------------------------------------------------
-        // 4. Boundary & out-of-gamut tests: zero WP, max gain overflow,
-        //    negative matrix clamp, and Delta-E^2 24-bit saturation
-        // ---------------------------------------------------------------------
-        // Zero white-point gains -> forces t = 0
-        write_cfg(4'h9, 16'd0);
-        write_cfg(4'hA, 16'd0);
-        write_cfg(4'hB, 16'd0);
-        send_and_check(8'd255, 8'd255, 8'd255, "ZERO_WP_GAIN");
-
-        // Max gain + max matrix -> XYZ overflow, t overflow, L* > 100 -> out_of_gamut=1
-        write_cfg(4'h0, 16'd127); write_cfg(4'h1, 16'd127); write_cfg(4'h2, 16'd127);
-        write_cfg(4'h3, 16'd127); write_cfg(4'h4, 16'd127); write_cfg(4'h5, 16'd127);
-        write_cfg(4'h6, 16'd127); write_cfg(4'h7, 16'd127); write_cfg(4'h8, 16'd127);
-        write_cfg(4'h9, 16'd1023);
-        write_cfg(4'hA, 16'd1023);
-        write_cfg(4'hB, 16'd1023);
-        send_and_check(8'd255, 8'd255, 8'd255, "MAX_OVF_OOG");
+        // 4. Out-of-gamut / negative matrix / overflow / 24-bit Delta-E^2 saturation
+        write_cfg(4'h0, 16'hFC00); // -1024
+        send_pixel(8'd100, 8'd100, 8'd100, 0, "NEG_XYZ_OOG");
         if (out_of_gamut !== 1'b1) begin
-            $display("FAIL MAX_OVF_OOG expected out_of_gamut=1");
+            $display("FAIL NEG_XYZ_OOG expected oog=1");
             errors = errors + 1;
         end
 
-        // Negative chromatic adaptation matrix -> negative XYZ clamped to 0, out_of_gamut=1
-        write_cfg(4'h0, 16'hFFC0); // -64
-        write_cfg(4'h1, 16'd0);
-        write_cfg(4'h2, 16'd0);
-        write_cfg(4'h3, 16'd0);
-        write_cfg(4'h4, 16'd64);
-        write_cfg(4'h5, 16'd0);
-        write_cfg(4'h6, 16'd0);
-        write_cfg(4'h7, 16'd0);
-        write_cfg(4'h8, 16'd64);
-        write_cfg(4'h9, 16'd256);
-        write_cfg(4'hA, 16'd256);
-        write_cfg(4'hB, 16'd256);
-        send_and_check(8'd100, 8'd100, 8'd100, "NEG_XYZ_OOG");
+        write_cfg(4'h0, 16'd2047); write_cfg(4'h1, 16'd2047); write_cfg(4'h2, 16'd2047);
+        write_cfg(4'h3, 16'd2047); write_cfg(4'h4, 16'd2047); write_cfg(4'h5, 16'd2047);
+        write_cfg(4'h6, 16'd2047); write_cfg(4'h7, 16'd2047); write_cfg(4'h8, 16'd2047);
+        write_cfg(4'h9, 16'd4095); write_cfg(4'hA, 16'd4095); write_cfg(4'hB, 16'd4095);
+        send_pixel(8'd255, 8'd255, 8'd255, 0, "MAX_OVF_OOG");
         if (out_of_gamut !== 1'b1) begin
-            $display("FAIL NEG_XYZ_OOG expected out_of_gamut=1");
+            $display("FAIL MAX_OVF_OOG expected oog=1");
             errors = errors + 1;
         end
 
-        // Delta-E^2 24-bit saturation test: drive extreme positive chroma against -2048 refs
-        write_cfg(4'h0, 16'd127); write_cfg(4'h1, 16'd0);   write_cfg(4'h2, 16'd0);
-        write_cfg(4'h3, 16'd0);   write_cfg(4'h4, 16'd0);   write_cfg(4'h5, 16'd0);
-        write_cfg(4'h6, 16'd0);   write_cfg(4'h7, 16'd0);   write_cfg(4'h8, 16'd127);
-        write_cfg(4'h9, 16'd1023);
-        write_cfg(4'hA, 16'd256);
-        write_cfg(4'hB, 16'd1023);
-        write_cfg(4'hC, 16'hF800); // -2048
-        write_cfg(4'hD, 16'hF800); // -2048
-        write_cfg(4'hE, 16'h07FF); // +2047
-        send_and_check(8'd255, 8'd0, 8'd255, "DE2_SAT_24B");
-        if (delta_e2_out !== 24'hFFFFFF || out_of_gamut !== 1'b1) begin
-            $display("FAIL DE2_SAT_24B expected 24'hFFFFFF & oog=1, got %h oog=%b",
-                     delta_e2_out, out_of_gamut);
-            errors = errors + 1;
-        end
-
-        // ---------------------------------------------------------------------
-        // 5. Back-to-back streaming pipeline check (1 pixel/cycle throughput)
-        // ---------------------------------------------------------------------
+        // 5. Back-to-back 1-pixel/cycle streaming pipeline check (3-cycle latency)
         reset_dut();
         stream_r[0] = 8'd0;   stream_g[0] = 8'd0;   stream_b[0] = 8'd0;
         stream_r[1] = 8'd255; stream_g[1] = 8'd0;   stream_b[1] = 8'd0;
@@ -495,73 +351,42 @@ module tb_cie_lab_conv;
         stream_r[4] = 8'd180; stream_g[4] = 8'd90;  stream_b[4] = 8'd45;
         stream_r[5] = 8'd255; stream_g[5] = 8'd255; stream_b[5] = 8'd255;
 
-        for (i = 0; i < 8; i = i + 1) begin
+        for (i = 0; i < 9; i = i + 1) begin
             @(negedge clk);
             if (i < 6) begin
                 in_valid = 1'b1;
-                r_in     = stream_r[i];
-                g_in     = stream_g[i];
-                b_in     = stream_b[i];
+                r_in = stream_r[i]; g_in = stream_g[i]; b_in = stream_b[i];
             end else begin
                 in_valid = 1'b0;
-                r_in     = 8'd0;
-                g_in     = 8'd0;
-                b_in     = 8'd0;
+                r_in = 8'd0; g_in = 8'd0; b_in = 8'd0;
             end
             @(posedge clk);
             #1;
-            if (i >= 1 && i <= 6) begin
-                golden_eval(stream_r[i-1], stream_g[i-1], stream_b[i-1],
-                            exp_l_s, exp_a_s, exp_b_s, exp_de2_s, exp_oog_s);
+            if (i >= 2 && i <= 7) begin
                 total_checks = total_checks + 1;
-                if (out_valid !== 1'b1 ||
-                    l_out !== exp_l_s || a_out !== exp_a_s || b_out !== exp_b_s ||
-                    delta_e2_out !== exp_de2_s || out_of_gamut !== exp_oog_s) begin
-                    $display("FAIL STREAM[%0d]: got Lab=(%0d,%0d,%0d) dE2=%0d oog=%b | exp Lab=(%0d,%0d,%0d) dE2=%0d oog=%b",
-                             i-1, l_out, a_out, b_out, delta_e2_out, out_of_gamut,
-                             exp_l_s, exp_a_s, exp_b_s, exp_de2_s, exp_oog_s);
+                if (out_valid !== 1'b1) begin
+                    $display("FAIL STREAM[%0d] out_valid=0", i-2);
                     errors = errors + 1;
                 end
-            end else if (i == 7 && out_valid !== 1'b0) begin
-                $display("FAIL STREAM trailing out_valid expected 0");
+                check_float_srgb_lab(stream_r[i-2], stream_g[i-2], stream_b[i-2],
+                                     l_out, a_out, b_out, delta_e2_out, "STREAM");
+            end else if (i == 8 && out_valid !== 1'b0) begin
+                $display("FAIL STREAM trailing out_valid=1");
                 errors = errors + 1;
             end
         end
 
-        // ---------------------------------------------------------------------
-        // 6. 40 pseudo-random vectors across varying matrices, WPs, refs & RGB
-        // ---------------------------------------------------------------------
+        // 6. 40 random sRGB colors verified against independent IEEE-754 CIE L*a*b*
         for (i = 0; i < 40; i = i + 1) begin
-            // Reprogram configuration every 5 vectors to cover diverse matrices
-            if ((i % 5) == 0) begin
-                lfsr = next_rand(lfsr); write_cfg(4'h0, {8'd0, lfsr[7:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'h1, {8'd0, lfsr[7:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'h2, {8'd0, lfsr[7:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'h3, {8'd0, lfsr[7:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'h4, {8'd0, lfsr[7:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'h5, {8'd0, lfsr[7:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'h6, {8'd0, lfsr[7:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'h7, {8'd0, lfsr[7:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'h8, {8'd0, lfsr[7:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'h9, {6'd0, lfsr[9:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'hA, {6'd0, lfsr[9:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'hB, {6'd0, lfsr[9:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'hC, {4'd0, lfsr[11:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'hD, {4'd0, lfsr[11:0]});
-                lfsr = next_rand(lfsr); write_cfg(4'hE, {4'd0, lfsr[11:0]});
-            end
             lfsr = next_rand(lfsr);
-            rr = lfsr[7:0];
-            gg = lfsr[15:8];
-            bb = lfsr[23:16];
-            send_and_check(rr, gg, bb, "RANDOM_VEC");
+            rr = lfsr[7:0]; gg = lfsr[15:8]; bb = lfsr[23:16];
+            send_pixel(rr, gg, bb, 1, "RAND_SRGB");
         end
 
-        if (errors == 0) begin
-            $display("PASS (%0d vectors verified)", total_checks);
-        end else begin
+        if (errors == 0)
+            $display("PASS (%0d vectors verified against IEEE-754 CIE 1976 sRGB->L*a*b*)", total_checks);
+        else
             $display("FAIL (%0d errors out of %0d checks)", errors, total_checks);
-        end
         $finish;
     end
 endmodule

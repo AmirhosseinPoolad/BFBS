@@ -2,21 +2,21 @@
  "name": "raman_spec_fit",
  "flow": "yosys-generic",
  "status": "ok",
- "flow_seconds": 46,
- "atoms": 118166,
- "luts": 35376,
- "ffs": 14421,
- "adders": 31401,
- "mults": 6144,
- "ram_slices": 30720,
- "ios": 104,
- "atoms_no_io": 118062,
- "nets": 318356,
+ "flow_seconds": 27,
+ "atoms": 70573,
+ "luts": 21893,
+ "ffs": 11357,
+ "adders": 25446,
+ "mults": 4096,
+ "ram_slices": 7680,
+ "ios": 101,
+ "atoms_no_io": 70472,
+ "nets": 202922,
  "avg_fanout": 1.7,
  "logic_depth": 8,
  "comb_loops": false,
  "other_cells": {
-  "$fa": 4608,
-  "$scopeinfo": 32
+  "$fa": 2816,
+  "$scopeinfo": 16
  }
 }

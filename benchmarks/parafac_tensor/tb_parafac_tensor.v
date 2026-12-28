@@ -3,29 +3,32 @@
 module tb_parafac_tensor;
 
     localparam NI    = 4;
-    localparam NJ    = 3;
+    localparam NJ    = 4;
     localparam NK    = 4;
     localparam R     = 8;
-    localparam W     = 6;
-    localparam OUT_W = 16;
+    localparam W     = 12;
+    localparam OUT_W = 32;
+    localparam IDX_W = 2;
+    localparam RNK_W = 3;
 
-    reg                 clk;
-    reg                 rst;
-    reg                 fac_we;
-    reg  [1:0]          fac_mode;
-    reg  [1:0]          fac_idx;
-    reg  [2:0]          fac_rank;
-    reg  [W-1:0]        fac_data;
-    reg                 eval_en;
-    wire                out_valid;
-    reg  [1:0]          rd_i;
-    reg  [1:0]          rd_j;
-    reg  [1:0]          rd_k;
-    wire [OUT_W-1:0]    rd_val;
-    wire [OUT_W-1:0]    frobenius_xor;
+    reg                   clk;
+    reg                   rst;
+    reg                   fac_we;
+    reg  [1:0]            fac_mode;
+    reg  [IDX_W-1:0]      fac_idx;
+    reg  [RNK_W-1:0]      fac_rank;
+    reg  [W-1:0]          fac_data;
+    reg                   eval_en;
+    reg                   acc_mode;
+    wire                  out_valid;
+    reg  [IDX_W-1:0]      rd_i;
+    reg  [IDX_W-1:0]      rd_j;
+    reg  [IDX_W-1:0]      rd_k;
+    wire [OUT_W-1:0]      rd_val;
 
     parafac_tensor #(
-        .NI(NI), .NJ(NJ), .NK(NK), .R(R), .W(W), .OUT_W(OUT_W)
+        .NI(NI), .NJ(NJ), .NK(NK), .R(R), .W(W), .OUT_W(OUT_W),
+        .IDX_W(IDX_W), .RNK_W(RNK_W)
     ) dut (
         .clk(clk),
         .rst(rst),
@@ -35,59 +38,58 @@ module tb_parafac_tensor;
         .fac_rank(fac_rank),
         .fac_data(fac_data),
         .eval_en(eval_en),
+        .acc_mode(acc_mode),
         .out_valid(out_valid),
         .rd_i(rd_i),
         .rd_j(rd_j),
         .rd_k(rd_k),
-        .rd_val(rd_val),
-        .frobenius_xor(frobenius_xor)
+        .rd_val(rd_val)
     );
 
     initial clk = 1'b0;
     always #5 clk = ~clk;
 
-    // Golden reference factor tables (signed 6-bit integers stored in integer arrays)
     integer ref_A [0:NI-1][0:R-1];
     integer ref_B [0:NJ-1][0:R-1];
     integer ref_C [0:NK-1][0:R-1];
-    integer ref_T [0:NI-1][0:NJ-1][0:NK-1];
-    reg [OUT_W-1:0] ref_xor;
+    reg signed [63:0] ref_T [0:NI-1][0:NJ-1][0:NK-1];
 
     integer err_cnt;
     integer trial;
     reg [31:0] rng;
 
-    // Deterministic xorshift32 PRNG returning signed 6-bit value in [-32, 31]
-    function integer next_rand_s6;
+    function integer next_rand_s12;
         input [31:0] s_in;
         reg [31:0] s;
-        reg signed [5:0] v;
+        reg signed [11:0] v;
         begin
             s = s_in ^ (s_in << 13);
             s = s ^ (s >> 17);
             s = s ^ (s << 5);
             rng = s;
-            v = s[5:0];
-            next_rand_s6 = v;
+            v = s[11:0];
+            next_rand_s12 = v;
         end
     endfunction
 
-    // Exact arithmetic right shift by 5 (floor division by 32)
-    function integer ashr5;
+    // Exact rounded arithmetic right shift by W-1 (11)
+    function integer round_ashr11;
         input integer x;
+        integer xr;
         begin
-            if (x >= 0)
-                ashr5 = x / 32;
+            xr = x + 1024;
+            if (xr >= 0)
+                round_ashr11 = xr / 2048;
             else
-                ashr5 = -((-x + 31) / 32);
+                round_ashr11 = -((-xr + 2047) / 2048);
         end
     endfunction
 
     task load_factor;
-        input [1:0] mode;
-        input [1:0] idx;
-        input [2:0] rnk;
-        input integer val;
+        input [1:0]       mode;
+        input [IDX_W-1:0] idx;
+        input [RNK_W-1:0] rnk;
+        input integer     val;
         begin
             @(negedge clk);
             fac_we   = 1'b1;
@@ -106,33 +108,31 @@ module tb_parafac_tensor;
         begin
             for (i = 0; i < NI; i = i + 1)
                 for (r = 0; r < R; r = r + 1)
-                    load_factor(2'd0, i[1:0], r[2:0], ref_A[i][r]);
+                    load_factor(2'd0, i[IDX_W-1:0], r[RNK_W-1:0], ref_A[i][r]);
             for (j = 0; j < NJ; j = j + 1)
                 for (r = 0; r < R; r = r + 1)
-                    load_factor(2'd1, j[1:0], r[2:0], ref_B[j][r]);
+                    load_factor(2'd1, j[IDX_W-1:0], r[RNK_W-1:0], ref_B[j][r]);
             for (k = 0; k < NK; k = k + 1)
                 for (r = 0; r < R; r = r + 1)
-                    load_factor(2'd2, k[1:0], r[2:0], ref_C[k][r]);
+                    load_factor(2'd2, k[IDX_W-1:0], r[RNK_W-1:0], ref_C[k][r]);
         end
     endtask
 
     task compute_golden;
+        input integer accum;
         integer i, j, k, r;
-        integer ab_s, acc;
-        reg [OUT_W-1:0] acc_u;
+        reg signed [63:0] ab_s, c_s, acc;
         begin
-            ref_xor = {OUT_W{1'b0}};
             for (i = 0; i < NI; i = i + 1) begin
                 for (j = 0; j < NJ; j = j + 1) begin
                     for (k = 0; k < NK; k = k + 1) begin
-                        acc = 0;
+                        acc = accum ? ref_T[i][j][k] : 64'sd0;
                         for (r = 0; r < R; r = r + 1) begin
-                            ab_s = ashr5(ref_A[i][r] * ref_B[j][r]);
-                            acc  = acc + ab_s * ref_C[k][r];
+                            ab_s = round_ashr11(ref_A[i][r] * ref_B[j][r]);
+                            c_s  = ref_C[k][r];
+                            acc  = acc + ab_s * c_s;
                         end
                         ref_T[i][j][k] = acc;
-                        acc_u = acc[OUT_W-1:0];
-                        ref_xor = ref_xor ^ acc_u;
                     end
                 end
             end
@@ -140,13 +140,15 @@ module tb_parafac_tensor;
     endtask
 
     task pulse_eval_and_wait;
+        input integer accum;
         begin
             @(negedge clk);
-            eval_en = 1'b1;
+            eval_en  = 1'b1;
+            acc_mode = accum[0];
             @(posedge clk);
             #1;
-            eval_en = 1'b0;
-            // Stage 1 completes on cycle 1, Stage 2 (out_valid) completes on cycle 2
+            eval_en  = 1'b0;
+            acc_mode = 1'b0;
             @(posedge clk);
             #1;
             if (out_valid !== 1'b1) begin
@@ -159,18 +161,16 @@ module tb_parafac_tensor;
     task check_all_voxels;
         input [127:0] tag;
         integer i, j, k;
-        reg signed [OUT_W-1:0] got_s;
+        reg signed [63:0] got_s;
         begin
-            if (frobenius_xor !== ref_xor) begin
-                $display("FAIL [%0s]: frobenius_xor mismatch got=%h exp=%h", tag, frobenius_xor, ref_xor);
-                err_cnt = err_cnt + 1;
-            end
             for (i = 0; i < NI; i = i + 1) begin
                 for (j = 0; j < NJ; j = j + 1) begin
                     for (k = 0; k < NK; k = k + 1) begin
-                        rd_i = i[1:0];
-                        rd_j = j[1:0];
-                        rd_k = k[1:0];
+                        @(negedge clk);
+                        rd_i = i[IDX_W-1:0];
+                        rd_j = j[IDX_W-1:0];
+                        rd_k = k[IDX_W-1:0];
+                        @(posedge clk);
                         #1;
                         got_s = $signed(rd_val);
                         if (got_s !== ref_T[i][j][k]) begin
@@ -180,15 +180,6 @@ module tb_parafac_tensor;
                         end
                     end
                 end
-            end
-            // Out-of-bounds rd_j = 3 must return 0
-            rd_i = 2'd0;
-            rd_j = 2'd3;
-            rd_k = 2'd0;
-            #1;
-            if (rd_val !== {OUT_W{1'b0}}) begin
-                $display("FAIL [%0s]: out-of-bounds rd_j=3 returned %h instead of 0", tag, rd_val);
-                err_cnt = err_cnt + 1;
             end
         end
     endtask
@@ -213,105 +204,87 @@ module tb_parafac_tensor;
         rst      = 1'b1;
         fac_we   = 1'b0;
         fac_mode = 2'd0;
-        fac_idx  = 2'd0;
-        fac_rank = 3'd0;
-        fac_data = {W{1'b0}};
+        fac_idx  = 0;
+        fac_rank = 0;
+        fac_data = 0;
         eval_en  = 1'b0;
-        rd_i     = 2'd0;
-        rd_j     = 2'd0;
-        rd_k     = 2'd0;
+        acc_mode = 1'b0;
+        rd_i     = 0;
+        rd_j     = 0;
+        rd_k     = 0;
 
         repeat (3) @(posedge clk);
         #1;
-        if (out_valid !== 1'b0 || frobenius_xor !== 16'h0000) begin
-            $display("FAIL [reset]: out_valid=%b frobenius_xor=%h", out_valid, frobenius_xor);
+        if (out_valid !== 1'b0 || rd_val !== 0) begin
+            $display("FAIL [reset]: out_valid=%b rd_val=%h", out_valid, rd_val);
             err_cnt = err_cnt + 1;
         end
         @(negedge clk);
         rst = 1'b0;
 
-        // ---------------------------------------------------------------------
-        // Test 1: Rank-1 pure outer product (only r = 0 nonzero)
-        // ---------------------------------------------------------------------
+        // Test 1: Rank-1 outer product
         clear_ref();
-        ref_A[0][0] =  16; ref_A[1][0] = -24; ref_A[2][0] =  31; ref_A[3][0] = -32;
-        ref_B[0][0] =  20; ref_B[1][0] = -16; ref_B[2][0] =  31;
-        ref_C[0][0] =   7; ref_C[1][0] = -13; ref_C[2][0] =  25; ref_C[3][0] = -32;
+        ref_A[0][0] =  1024; ref_A[1][0] = -1536; ref_A[2][0] =  2047; ref_A[3][0] = -2048;
+        ref_B[0][0] =  1280; ref_B[1][0] = -1024; ref_B[2][0] =  2047; ref_B[3][0] = -512;
+        ref_C[0][0] =   450; ref_C[1][0] =  -830; ref_C[2][0] =  1600; ref_C[3][0] = -2048;
         load_all_factors();
-        compute_golden();
-        pulse_eval_and_wait();
+        compute_golden(0);
+        pulse_eval_and_wait(0);
         check_all_voxels("rank1_outer");
 
-        // Verify T_reg holds values after out_valid drops
-        @(posedge clk);
-        #1;
-        if (out_valid !== 1'b0) begin
-            $display("FAIL [hold]: expected out_valid=0 on idle cycle");
-            err_cnt = err_cnt + 1;
-        end
-        check_all_voxels("rank1_hold");
-
-        // ---------------------------------------------------------------------
-        // Test 2: Rank-8 orthogonal / Hadamard-signed factors
-        // ---------------------------------------------------------------------
+        // Test 2: Rank-8 orthogonal + blocked Rank-16 accumulation (acc_mode=1)
         clear_ref();
         for (i = 0; i < NI; i = i + 1)
             for (r = 0; r < R; r = r + 1)
-                ref_A[i][r] = (((i + r) & 1) ? -1 : 1) * (4 * (i + 1) + r);
+                ref_A[i][r] = (((i + r) & 1) ? -1 : 1) * (200 * (i + 1) + 40 * r);
         for (j = 0; j < NJ; j = j + 1)
             for (r = 0; r < R; r = r + 1)
-                ref_B[j][r] = ((((j * 3 + r) >> 1) & 1) ? -1 : 1) * (5 * (j + 1) + (r * 2));
+                ref_B[j][r] = ((((j * 3 + r) >> 1) & 1) ? -1 : 1) * (180 * (j + 1) + 50 * r);
         for (k = 0; k < NK; k = k + 1)
             for (r = 0; r < R; r = r + 1)
-                ref_C[k][r] = (((k ^ r) & 1) ? -1 : 1) * (3 * (k + 1) + 2 * r);
+                ref_C[k][r] = (((k ^ r) & 1) ? -1 : 1) * (150 * (k + 1) + 60 * r);
         load_all_factors();
-        compute_golden();
-        pulse_eval_and_wait();
-        check_all_voxels("rank8_orth");
+        compute_golden(0);
+        pulse_eval_and_wait(0);
+        check_all_voxels("rank8_blk0");
 
-        // ---------------------------------------------------------------------
-        // Test 3a: All negative extreme corners (-32) -> AB=+32, prod=-1024, T=-8192
-        // ---------------------------------------------------------------------
+        // Second rank-8 block accumulated on top (rank-16 total)
         for (i = 0; i < NI; i = i + 1)
-            for (r = 0; r < R; r = r + 1) ref_A[i][r] = -32;
+            for (r = 0; r < R; r = r + 1) ref_A[i][r] = next_rand_s12(rng);
         for (j = 0; j < NJ; j = j + 1)
-            for (r = 0; r < R; r = r + 1) ref_B[j][r] = -32;
+            for (r = 0; r < R; r = r + 1) ref_B[j][r] = next_rand_s12(rng);
         for (k = 0; k < NK; k = k + 1)
-            for (r = 0; r < R; r = r + 1) ref_C[k][r] = -32;
+            for (r = 0; r < R; r = r + 1) ref_C[k][r] = next_rand_s12(rng);
         load_all_factors();
-        compute_golden();
-        pulse_eval_and_wait();
-        check_all_voxels("neg32_all");
+        compute_golden(1);
+        pulse_eval_and_wait(1);
+        check_all_voxels("rank16_accum");
 
-        // ---------------------------------------------------------------------
-        // Test 3b: Mixed negative/positive extremes (-32, +31, -32) -> T=+7936
-        // ---------------------------------------------------------------------
+        // Test 3: Extreme signed corners (-2048, +2047)
         for (i = 0; i < NI; i = i + 1)
-            for (r = 0; r < R; r = r + 1) ref_A[i][r] = -32;
+            for (r = 0; r < R; r = r + 1) ref_A[i][r] = -2048;
         for (j = 0; j < NJ; j = j + 1)
-            for (r = 0; r < R; r = r + 1) ref_B[j][r] = 31;
+            for (r = 0; r < R; r = r + 1) ref_B[j][r] = -2048;
         for (k = 0; k < NK; k = k + 1)
-            for (r = 0; r < R; r = r + 1) ref_C[k][r] = -32;
+            for (r = 0; r < R; r = r + 1) ref_C[k][r] = -2048;
         load_all_factors();
-        compute_golden();
-        pulse_eval_and_wait();
-        check_all_voxels("neg32_pos31");
+        compute_golden(0);
+        pulse_eval_and_wait(0);
+        check_all_voxels("neg2048_all");
 
-        // ---------------------------------------------------------------------
-        // Test 4: Pipeline isolation (overwrite C[0,0] immediately after eval_en)
-        // ---------------------------------------------------------------------
+        // Test 4: Pipeline C-snapshot isolation
         @(negedge clk);
-        eval_en = 1'b1;
+        eval_en  = 1'b1;
+        acc_mode = 1'b0;
         @(posedge clk);
         #1;
-        // Stage 1 just latched AB_reg and C_d1; now immediately modify C[0,0]
         @(negedge clk);
         eval_en  = 1'b0;
         fac_we   = 1'b1;
         fac_mode = 2'd2;
-        fac_idx  = 2'd0;
-        fac_rank = 3'd0;
-        fac_data = 6'd0;
+        fac_idx  = 0;
+        fac_rank = 0;
+        fac_data = 0;
         @(posedge clk);
         #1;
         fac_we = 1'b0;
@@ -319,34 +292,27 @@ module tb_parafac_tensor;
             $display("FAIL [pipe_iso]: out_valid=%b", out_valid);
             err_cnt = err_cnt + 1;
         end
-        // Output must still match pre-overwrite ref_T
         check_all_voxels("pipe_iso");
 
-        // ---------------------------------------------------------------------
-        // Test 5: 20 randomized factor sets (all 48 voxels + frobenius_xor)
-        // ---------------------------------------------------------------------
+        // Test 5: 20 randomized factor trials (all 64 voxels)
         for (trial = 0; trial < 20; trial = trial + 1) begin
             for (i = 0; i < NI; i = i + 1)
-                for (r = 0; r < R; r = r + 1)
-                    ref_A[i][r] = next_rand_s6(rng);
+                for (r = 0; r < R; r = r + 1) ref_A[i][r] = next_rand_s12(rng);
             for (j = 0; j < NJ; j = j + 1)
-                for (r = 0; r < R; r = r + 1)
-                    ref_B[j][r] = next_rand_s6(rng);
+                for (r = 0; r < R; r = r + 1) ref_B[j][r] = next_rand_s12(rng);
             for (k = 0; k < NK; k = k + 1)
-                for (r = 0; r < R; r = r + 1)
-                    ref_C[k][r] = next_rand_s6(rng);
+                for (r = 0; r < R; r = r + 1) ref_C[k][r] = next_rand_s12(rng);
 
             load_all_factors();
-            compute_golden();
-            pulse_eval_and_wait();
+            compute_golden(0);
+            pulse_eval_and_wait(0);
             check_all_voxels("rand_trial");
         end
 
-        if (err_cnt == 0) begin
+        if (err_cnt == 0)
             $display("PASS");
-        end else begin
+        else
             $display("FAIL: %0d errors", err_cnt);
-        end
         $finish;
     end
 

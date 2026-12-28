@@ -3,21 +3,21 @@
  "flow": "yosys-generic",
  "status": "ok",
  "flow_seconds": 52,
- "atoms": 121002,
- "luts": 97463,
- "ffs": 14093,
- "adders": 8326,
+ "atoms": 92765,
+ "luts": 57124,
+ "ffs": 20436,
+ "adders": 14085,
  "mults": 1024,
  "ram_slices": 0,
  "ios": 96,
- "atoms_no_io": 120906,
- "nets": 508242,
- "avg_fanout": 1.7,
- "logic_depth": 5,
+ "atoms_no_io": 92669,
+ "nets": 151162,
+ "avg_fanout": 2.7,
+ "logic_depth": 7,
  "comb_loops": false,
  "other_cells": {
-  "$fa": 16655,
+  "$fa": 832,
   "$not": 256,
-  "$scopeinfo": 576
+  "$scopeinfo": 64
  }
 }

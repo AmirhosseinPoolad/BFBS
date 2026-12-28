@@ -1,11 +1,13 @@
-// Streaming online sample covariance matrix estimator for a multi-sensor array.
+// Streaming online uncentered sample covariance (second-moment / Gram) matrix estimator
+// for a multi-sensor array.
 // Computes the upper-triangle outer-product sum R[i][j] = sum_t x_t[i] * x_t[j]
 // for 0 <= i <= j < N, with symmetric pipelined readout for any query (rd_i, rd_j).
 module cov_matrix_eng #(
-    parameter N     = 28,
-    parameter W     = 6,
-    parameter ACC_W = 16,
-    parameter IDX_W = 5
+    parameter N       = 24,
+    parameter W       = 12,
+    parameter ACC_W   = 36,
+    parameter CNT_W   = 16,
+    parameter IDX_W   = 5
 ) (
     input  wire                    clk,
     input  wire                    rst,
@@ -17,7 +19,7 @@ module cov_matrix_eng #(
     input  wire [IDX_W-1:0]        rd_i,
     input  wire [IDX_W-1:0]        rd_j,
     output reg  signed [ACC_W-1:0] rd_data,
-    output reg  [ACC_W-1:0]        frame_count
+    output reg  [CNT_W-1:0]        frame_count
 );
 
     // Control state: one-cycle outer-product accumulation triggered by frame_commit
@@ -26,11 +28,11 @@ module cov_matrix_eng #(
     always @(posedge clk) begin
         if (rst || clear) begin
             acc_en      <= 1'b0;
-            frame_count <= {ACC_W{1'b0}};
+            frame_count <= {CNT_W{1'b0}};
         end else begin
             acc_en <= frame_commit;
             if (acc_en)
-                frame_count <= frame_count + {{(ACC_W-1){1'b0}}, 1'b1};
+                frame_count <= frame_count + {{(CNT_W-1){1'b0}}, 1'b1};
         end
     end
 
@@ -45,7 +47,7 @@ module cov_matrix_eng #(
             reg signed [W-1:0] x_reg_q;
 
             always @(posedge clk) begin
-                if (rst) begin
+                if (rst || clear) begin
                     x_buf_q <= {W{1'b0}};
                     x_reg_q <= {W{1'b0}};
                 end else begin

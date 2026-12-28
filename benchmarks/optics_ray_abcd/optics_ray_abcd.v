@@ -90,13 +90,14 @@ module optics_ray_surf #(
     wire                  y_unf  =  y_sh[SSH-1] & ~(&y_sh[SSH-2:W-1]);
     assign y_next = y_ovf ? MAX_VAL : (y_unf ? MIN_VAL : $signed(y_sh[W-1:0]));
 
-    // Ray slope update: u_next = sat12(((C*y + D*u + c_sph*y2u + 256) >>> 9))
+    // Ray slope update: u_next = sat12(((C*y + D*u + c_sph*y3 + c_coma*y2u + 256) >>> 9))
+    // Physically, 3rd-order spherical aberration deflects slope as c_sph * y^3
+    // (non-zero for collimated rays u=0) and coma as c_coma * y^2 * u.
     wire signed [PW-1:0]  p_cy   = c * y;
     wire signed [PW-1:0]  p_du   = d * u;
-    wire signed [PW-1:0]  p_sy2u = c_sph * y2u;
 
     wire signed [PW:0]    u_lin  = p_cy + p_du;
-    wire signed [SW-1:0]  u_sum  = u_lin + p_sy2u + RND_S;
+    wire signed [SW-1:0]  u_sum  = u_lin + y_ab + RND_S;
     wire signed [SSH-1:0] u_sh   = $signed(u_sum[SW-1:FRAC]);
     wire                  u_ovf  = ~u_sh[SSH-1] & (|u_sh[SSH-2:W-1]);
     wire                  u_unf  =  u_sh[SSH-1] & ~(&u_sh[SSH-2:W-1]);
@@ -143,7 +144,7 @@ module optics_ray_lane #(
         in_rdata <= in_mem[in_raddr];
     end
 
-    // Pipeline stage 1: Surfaces 0 -> 1 (combinational) -> stage-1 register
+    // 4-stage pipeline: 1 optical surface per clock cycle
     wire signed [W-1:0] y0 = $signed(in_rdata[2*W-1:W]);
     wire signed [W-1:0] u0 = $signed(in_rdata[W-1:0]);
 
@@ -156,10 +157,18 @@ module optics_ray_lane #(
         .y_next(y1), .u_next(u1), .vig_next(vig1)
     );
 
+    reg signed [W-1:0] s0_y, s0_u;
+    reg                s0_vig;
+    always @(posedge clk) begin
+        s0_y   <= y1;
+        s0_u   <= u1;
+        s0_vig <= vig1;
+    end
+
     wire signed [W-1:0] y2, u2;
     wire                vig2;
     optics_ray_surf #(.W(W), .FRAC(FRAC)) u_surf1 (
-        .y(y1), .u(u1), .vig(vig1),
+        .y(s0_y), .u(s0_u), .vig(s0_vig),
         .a(s1_a), .b(s1_b), .c(s1_c), .d(s1_d),
         .c_sph(s1_sph), .c_coma(s1_coma), .y_aper(s1_aper),
         .y_next(y2), .u_next(u2), .vig_next(vig2)
@@ -173,7 +182,6 @@ module optics_ray_lane #(
         s1_vig <= vig2;
     end
 
-    // Pipeline stage 2: Surfaces 2 -> 3 (combinational) -> output register
     wire signed [W-1:0] y3, u3;
     wire                vig3;
     optics_ray_surf #(.W(W), .FRAC(FRAC)) u_surf2 (
@@ -183,21 +191,29 @@ module optics_ray_lane #(
         .y_next(y3), .u_next(u3), .vig_next(vig3)
     );
 
+    reg signed [W-1:0] s2_y, s2_u;
+    reg                s2_vig;
+    always @(posedge clk) begin
+        s2_y   <= y3;
+        s2_u   <= u3;
+        s2_vig <= vig3;
+    end
+
     wire signed [W-1:0] y4, u4;
     wire                vig4;
     optics_ray_surf #(.W(W), .FRAC(FRAC)) u_surf3 (
-        .y(y3), .u(u3), .vig(vig3),
+        .y(s2_y), .u(s2_u), .vig(s2_vig),
         .a(s3_a), .b(s3_b), .c(s3_c), .d(s3_d),
         .c_sph(s3_sph), .c_coma(s3_coma), .y_aper(s3_aper),
         .y_next(y4), .u_next(u4), .vig_next(vig4)
     );
 
-    reg signed [W-1:0] s2_y, s2_u;
-    reg                s2_vig;
+    reg signed [W-1:0] s3_y, s3_u;
+    reg                s3_vig;
     always @(posedge clk) begin
-        s2_y   <= y4;
-        s2_u   <= u4;
-        s2_vig <= vig4;
+        s3_y   <= y4;
+        s3_u   <= u4;
+        s3_vig <= vig4;
     end
 
     // Output ray BRAM: RAY_DEPTH x (2*W+1) bits ({vig, y_out, u_out})
@@ -205,7 +221,7 @@ module optics_ray_lane #(
 
     always @(posedge clk) begin
         if (out_we)
-            out_mem[out_waddr] <= {s2_vig, s2_y, s2_u};
+            out_mem[out_waddr] <= {s3_vig, s3_y, s3_u};
         out_rdata <= out_mem[out_raddr];
     end
 endmodule
@@ -213,7 +229,6 @@ endmodule
 
 module optics_ray_abcd #(
     parameter N_LANES   = 32,
-    parameter N_SURF    = 4,
     parameter RAY_DEPTH = 4096,
     parameter W         = 12,
     parameter LANE_W    = $clog2(N_LANES),
@@ -254,14 +269,14 @@ module optics_ray_abcd #(
     reg signed [W-1:0] s2_a, s2_b, s2_c, s2_d, s2_sph, s2_coma, s2_aper;
     reg signed [W-1:0] s3_a, s3_b, s3_c, s3_d, s3_sph, s3_coma, s3_aper;
 
-    // Global ray-tracing pipeline controller
+    // Global ray-tracing pipeline controller (1 BRAM read + 4 surface stages = 5 cycles)
     reg              running;
     reg [ADDR_W-1:0] issue_addr;
     reg [ADDR_W-1:0] last_addr;
-    reg              v1, v2, v3;
-    reg [ADDR_W-1:0] a1, a2, a3;
+    reg              v1, v2, v3, v4, v5;
+    reg [ADDR_W-1:0] a1, a2, a3, a4, a5;
 
-    assign busy = running | v1 | v2 | v3;
+    assign busy = running | v1 | v2 | v3 | v4 | v5;
 
     always @(posedge clk) begin
         if (rst) begin
@@ -324,10 +339,12 @@ module optics_ray_abcd #(
             running    <= 1'b0;
             issue_addr <= {ADDR_W{1'b0}};
             last_addr  <= {ADDR_W{1'b0}};
-            v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0;
+            v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; v4 <= 1'b0; v5 <= 1'b0;
             a1 <= {ADDR_W{1'b0}};
             a2 <= {ADDR_W{1'b0}};
             a3 <= {ADDR_W{1'b0}};
+            a4 <= {ADDR_W{1'b0}};
+            a5 <= {ADDR_W{1'b0}};
         end else begin
             v1 <= running;
             a1 <= issue_addr;
@@ -335,6 +352,10 @@ module optics_ray_abcd #(
             a2 <= a1;
             v3 <= v2;
             a3 <= a2;
+            v4 <= v3;
+            a4 <= a3;
+            v5 <= v4;
+            a5 <= a4;
 
             if (running) begin
                 if (issue_addr == last_addr)
@@ -371,8 +392,8 @@ module optics_ray_abcd #(
                 .in_waddr(ray_addr),
                 .in_wdata(ray_wdata),
                 .in_raddr(issue_addr),
-                .out_we(v3),
-                .out_waddr(a3),
+                .out_we(v5),
+                .out_waddr(a5),
                 .out_raddr(rd_addr),
                 .out_rdata(lane_rdata),
                 .s0_a(s0_a), .s0_b(s0_b), .s0_c(s0_c), .s0_d(s0_d),

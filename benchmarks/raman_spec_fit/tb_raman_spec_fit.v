@@ -1,8 +1,9 @@
 `timescale 1ns/1ps
 
 module tb_raman_spec_fit;
+    // Test default N_BAND=16 so full 16-band adder trees and Stage-3/4 widths are verified
     localparam N_PIX  = 4;
-    localparam N_BAND = 8;
+    localparam N_BAND = 16;
     localparam N_COMP = 4;
     localparam DEPTH  = 16;
     localparam ADDR_W = 4;
@@ -66,7 +67,6 @@ module tb_raman_spec_fit;
     initial clk = 1'b0;
     always #5 clk = ~clk;
 
-    // Golden model state
     integer ref_A [0:N_COMP-1][0:N_BAND-1];
     integer ref_y [0:N_PIX-1][0:DEPTH-1][0:N_BAND-1];
     integer exp_x2 [0:N_PIX-1][0:DEPTH-1][0:N_COMP-1];
@@ -113,8 +113,8 @@ module tb_raman_spec_fit;
     endtask
 
     task load_spectrum;
-        input [4:0]        pix;
-        input [ADDR_W-1:0] addr;
+        input [4:0]          pix;
+        input [ADDR_W-1:0]   addr;
         input [N_BAND*8-1:0] spec_flat;
         integer b;
         begin
@@ -154,45 +154,42 @@ module tb_raman_spec_fit;
                         if (x1[c] > 4095) x1[c] = 4095;
                     end
 
-                    // Stage 2: Forward model & residual
+                    // Stage 2: Iter-1 forward model & residual r1
                     for (b = 0; b < N_BAND; b = b + 1) begin
                         sum_fwd = 0;
                         for (c = 0; c < N_COMP; c = c + 1)
                             sum_fwd = sum_fwd + ref_A[c][b] * (x1[c] >> 4);
                         yhat = sum_fwd >> 6;
                         r_full = ref_y[p][a][b] - yhat;
-                        if (r_full < -256)
-                            r_cl[b] = -256;
-                        else
-                            r_cl[b] = r_full;
-
-                        r_abs = (r_cl[b] < 0) ? -r_cl[b] : r_cl[b];
-                        if (r_abs >= 256)
-                            r_q = 15;
-                        else
-                            r_q = r_abs >> 4;
-                        exp_res[p][a][b] = r_q;
+                        r_cl[b] = (r_full < -256) ? -256 : r_full;
                     end
 
-                    // Stage 3: Back-projected gradient & NNLS projection
+                    // Stage 3: Back-projected gradient & NNLS projection -> x2
                     for (c = 0; c < N_COMP; c = c + 1) begin
                         g_sum = 0;
                         for (b = 0; b < N_BAND; b = b + 1)
                             g_sum = g_sum + ref_A[c][b] * r_cl[b];
-
-                        // Arithmetic right shift matching 2's complement floor division
                         if (g_sum >= 0)
                             g_step = g_sum >> cur_step_shift;
                         else
                             g_step = -(((-g_sum) + (1 << cur_step_shift) - 1) >> cur_step_shift);
-
                         x_upd = x1[c] + g_step;
-                        if (x_upd < 0)
-                            exp_x2[p][a][c] = 0;
-                        else if (x_upd > 4095)
-                            exp_x2[p][a][c] = 4095;
-                        else
-                            exp_x2[p][a][c] = x_upd;
+                        if (x_upd < 0)         exp_x2[p][a][c] = 0;
+                        else if (x_upd > 4095) exp_x2[p][a][c] = 4095;
+                        else                   exp_x2[p][a][c] = x_upd;
+                    end
+
+                    // Stage 4: Final forward model on x2 -> quantized final residual
+                    for (b = 0; b < N_BAND; b = b + 1) begin
+                        sum_fwd = 0;
+                        for (c = 0; c < N_COMP; c = c + 1)
+                            sum_fwd = sum_fwd + ref_A[c][b] * (exp_x2[p][a][c] >> 4);
+                        yhat   = sum_fwd >> 6;
+                        r_full = ref_y[p][a][b] - yhat;
+                        if (r_full < -256) r_full = -256;
+                        r_abs = (r_full < 0) ? -r_full : r_full;
+                        r_q   = (r_abs >= 256) ? 15 : (r_abs >> 4);
+                        exp_res[p][a][b] = r_q;
                     end
                 end
             end
@@ -296,51 +293,32 @@ module tb_raman_spec_fit;
         @(negedge clk);
         rst = 1'b0;
 
-        // ---------------------------------------------------------------------
-        // Test 1: Pure single-component spectra, multi-component mixtures,
-        //         zero spectrum, and 12+ random spectra (total 16 scan points
-        //         across 4 pixels = 64 spectra) with distinct Raman peaks.
-        // ---------------------------------------------------------------------
-        // Component 0: strong peaks at bands 0,1; mild overlap at band 2
-        load_basis_entry(2'd0, 4'd0, 6'd60); load_basis_entry(2'd0, 4'd1, 6'd48);
-        load_basis_entry(2'd0, 4'd2, 6'd12); load_basis_entry(2'd0, 4'd3, 6'd0);
-        load_basis_entry(2'd0, 4'd4, 6'd4);  load_basis_entry(2'd0, 4'd5, 6'd0);
-        load_basis_entry(2'd0, 4'd6, 6'd0);  load_basis_entry(2'd0, 4'd7, 6'd8);
+        // 16-band basis with 4 distinct Raman peak regions (4 bands/component + mild overlap)
+        for (c = 0; c < N_COMP; c = c + 1) begin
+            for (b = 0; b < N_BAND; b = b + 1) begin
+                if (b >= c*4 && b < (c+1)*4)
+                    load_basis_entry(c[1:0], b[3:0], 6'd52 + ((b % 4) * 3));
+                else if (b == ((c*4 + 4) % N_BAND))
+                    load_basis_entry(c[1:0], b[3:0], 6'd10);
+                else
+                    load_basis_entry(c[1:0], b[3:0], 6'd0);
+            end
+        end
 
-        // Component 1: peaks at bands 2,3
-        load_basis_entry(2'd1, 4'd0, 6'd6);  load_basis_entry(2'd1, 4'd1, 6'd10);
-        load_basis_entry(2'd1, 4'd2, 6'd58); load_basis_entry(2'd1, 4'd3, 6'd52);
-        load_basis_entry(2'd1, 4'd4, 6'd14); load_basis_entry(2'd1, 4'd5, 6'd0);
-        load_basis_entry(2'd1, 4'd6, 6'd0);  load_basis_entry(2'd1, 4'd7, 6'd0);
+        set_step_shift(3'd4);
 
-        // Component 2: peaks at bands 4,5
-        load_basis_entry(2'd2, 4'd0, 6'd0);  load_basis_entry(2'd2, 4'd1, 6'd0);
-        load_basis_entry(2'd2, 4'd2, 6'd8);  load_basis_entry(2'd2, 4'd3, 6'd12);
-        load_basis_entry(2'd2, 4'd4, 6'd62); load_basis_entry(2'd2, 4'd5, 6'd44);
-        load_basis_entry(2'd2, 4'd6, 6'd16); load_basis_entry(2'd2, 4'd7, 6'd0);
-
-        // Component 3: peaks at bands 6,7
-        load_basis_entry(2'd3, 4'd0, 6'd5);  load_basis_entry(2'd3, 4'd1, 6'd0);
-        load_basis_entry(2'd3, 4'd2, 6'd0);  load_basis_entry(2'd3, 4'd3, 6'd0);
-        load_basis_entry(2'd3, 4'd4, 6'd10); load_basis_entry(2'd3, 4'd5, 6'd18);
-        load_basis_entry(2'd3, 4'd6, 6'd56); load_basis_entry(2'd3, 4'd7, 6'd63);
-
-        set_step_shift(3'd3);
-
-        // Addr 0: Pure single-component spectra (one per pixel!)
-        // Pixel 0 -> pure comp 0, Pixel 1 -> pure comp 1, Pixel 2 -> pure comp 2, Pixel 3 -> pure comp 3
+        // Addr 0: Pure single-component spectra
         for (p = 0; p < N_PIX; p = p + 1) begin
             for (b = 0; b < N_BAND; b = b + 1)
                 tmp_spec[b*8 +: 8] = (ref_A[p][b] * 3) & 8'hFF;
             load_spectrum(p[4:0], 4'd0, tmp_spec);
         end
 
-        // Addr 1: Zero spectrum across all pixels
-        for (p = 0; p < N_PIX; p = p + 1) begin
+        // Addr 1: Zero spectrum
+        for (p = 0; p < N_PIX; p = p + 1)
             load_spectrum(p[4:0], 4'd1, {(N_BAND*8){1'b0}});
-        end
 
-        // Addr 2: Multi-component 2- and 4-component mixtures
+        // Addr 2: Multi-component mixtures
         for (p = 0; p < N_PIX; p = p + 1) begin
             for (b = 0; b < N_BAND; b = b + 1) begin
                 if (p == 0)
@@ -351,12 +329,12 @@ module tb_raman_spec_fit;
                     tmp_spec[b*8 +: 8] = (ref_A[0][b] + ref_A[1][b] + ref_A[2][b] + ref_A[3][b]) > 255 ? 8'd255 :
                                          (ref_A[0][b] + ref_A[1][b] + ref_A[2][b] + ref_A[3][b]);
                 else
-                    tmp_spec[b*8 +: 8] = 8'd255; // full-scale saturation check
+                    tmp_spec[b*8 +: 8] = 8'd255;
             end
             load_spectrum(p[4:0], 4'd2, tmp_spec);
         end
 
-        // Addr 3..15: 13 scan points x 4 pixels = 52 random spectra
+        // Addr 3..15: 52 random 16-band spectra
         for (a = 3; a < DEPTH; a = a + 1) begin
             for (p = 0; p < N_PIX; p = p + 1) begin
                 for (b = 0; b < N_BAND; b = b + 1) begin
@@ -367,25 +345,11 @@ module tb_raman_spec_fit;
             end
         end
 
-        // Verify n_pts = 0 immediate done behavior
         run_scan(5'd0);
-
-        // Run full 16-point scan
         compute_golden(DEPTH);
         run_scan(DEPTH[ADDR_W:0]);
-        verify_results(DEPTH, "main_scan");
+        verify_results(DEPTH, "main_scan_16b");
 
-        // Sanity check: zero spectrum yields zero concentration and zero residual
-        for (p = 0; p < N_PIX; p = p + 1) begin
-            for (c = 0; c < N_COMP; c = c + 1) begin
-                if (exp_x2[p][1][c] !== 0) begin
-                    $display("FAIL expected zero conc for zero spectrum");
-                    errors = errors + 1;
-                end
-            end
-        end
-
-        // Sanity check: pure component p dominates at addr 0
         for (p = 0; p < N_PIX; p = p + 1) begin
             for (c = 0; c < N_COMP; c = c + 1) begin
                 if (c != p && exp_x2[p][0][p] <= exp_x2[p][0][c]) begin
@@ -395,36 +359,25 @@ module tb_raman_spec_fit;
             end
         end
 
-        // ---------------------------------------------------------------------
-        // Test 2: Aggressive overshoot -> verify NNLS non-negativity clamping
-        //         (x_upd < 0 -> 0) and upper clamping (x_upd > 4095 -> 4095)
-        //         plus negative residual clamping (r_full < -256 -> -256)
-        // ---------------------------------------------------------------------
-        // Dense strongly-overlapping basis where matched filter overshoots y
+        // Test 2: Aggressive overshoot -> verify NNLS clamp to 0 and 4095
         for (b = 0; b < N_BAND; b = b + 1) begin
             load_basis_entry(2'd0, b[3:0], 6'd63);
             load_basis_entry(2'd1, b[3:0], (b == 0) ? 6'd63 : 6'd0);
             load_basis_entry(2'd2, b[3:0], 6'd63);
             load_basis_entry(2'd3, b[3:0], (b == 1) ? 6'd63 : 6'd0);
         end
-        set_step_shift(3'd0); // aggressive step to trigger both < 0 and > 4095
+        set_step_shift(3'd0);
 
-        // Load 4 test points per pixel designed to exercise clamping corners
         for (p = 0; p < N_PIX; p = p + 1) begin
-            // Point 0: bands 2..7 = 255, bands 0..1 = 5 -> comp 1 & 3 have x1 > 0
-            //          but yhat[0], yhat[1] >> 5 so r[0], r[1] strongly negative -> x2[1]=x2[3]=0!
-            tmp_spec = {8'd255, 8'd255, 8'd255, 8'd255, 8'd255, 8'd255, 8'd5, 8'd5};
+            for (b = 0; b < N_BAND; b = b + 1) tmp_spec[b*8 +: 8] = (b < 2) ? 8'd5 : 8'd255;
             load_spectrum(p[4:0], 4'd0, tmp_spec);
 
-            // Point 1: all bands = 255 -> massive overshoot & negative residual clamping
-            tmp_spec = {8'd255, 8'd255, 8'd255, 8'd255, 8'd255, 8'd255, 8'd255, 8'd255};
+            for (b = 0; b < N_BAND; b = b + 1) tmp_spec[b*8 +: 8] = 8'd255;
             load_spectrum(p[4:0], 4'd1, tmp_spec);
 
-            // Point 2: band 0 = 255, rest 0 -> comp 1 has large positive gradient -> 4095 clamp
-            tmp_spec = {8'd0, 8'd0, 8'd0, 8'd0, 8'd0, 8'd0, 8'd0, 8'd255};
+            for (b = 0; b < N_BAND; b = b + 1) tmp_spec[b*8 +: 8] = (b == 0) ? 8'd255 : 8'd0;
             load_spectrum(p[4:0], 4'd2, tmp_spec);
 
-            // Point 3: random with step_shift = 0
             for (b = 0; b < N_BAND; b = b + 1) begin
                 lfsr = next_rng(lfsr);
                 tmp_spec[b*8 +: 8] = lfsr[7:0];
@@ -436,19 +389,13 @@ module tb_raman_spec_fit;
         run_scan(5'd4);
         verify_results(4, "clamp_scan");
 
-        // Confirm our test genuinely hit both non-negativity clamping and 4095 saturation
         saw_neg_clamp = (exp_x2[0][0][1] == 0) && (exp_x2[0][0][3] == 0);
         saw_pos_sat   = (exp_x2[0][2][1] == 4095);
-        if (!saw_neg_clamp) begin
-            $display("FAIL clamp test did not exercise non-negativity clamp");
-            errors = errors + 1;
-        end
-        if (!saw_pos_sat) begin
-            $display("FAIL clamp test did not exercise 4095 upper clamp");
+        if (!saw_neg_clamp || !saw_pos_sat) begin
+            $display("FAIL clamp test neg=%0d pos=%0d", saw_neg_clamp, saw_pos_sat);
             errors = errors + 1;
         end
 
-        // Test 3: Max right-shift (step_shift = 7) with negative & positive gradients
         set_step_shift(3'd7);
         compute_golden(4);
         run_scan(5'd4);

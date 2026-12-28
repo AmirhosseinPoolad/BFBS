@@ -1,8 +1,0 @@
-{
-  "name": "kriging_interp",
-  "domain": "Geostatistics",
-  "language": "Verilog",
-  "description": "2D Ordinary Kriging / quadratic-variogram RBF spatial covariance interpolator evaluating 24 parallel target map locations against 32 broadcast monitoring stations with 2,304 compact 6x6 multipliers, pipelined balanced adder trees, hotspot argmax tournament tree, and full-field XOR signature",
-  "verified": true,
-  "notes": "Self-checking testbench verifies reset, out-of-bounds reads/writes, zero-lag nugget/sill discontinuity, periodic wrap-around and antipodal (-32,-32) corner, maximum saturation (sum_w=2016, sum_wv=127008), range cutoff boundary, fast station-value update, hold behavior, back-to-back streaming pipeline alignment, and 25 randomized geostatistical fields bit-exact against integer golden reference"
-}

@@ -1,4 +1,0 @@
-{"name": "poly_eval_bank", "domain": "Numerical analysis", "language": "Verilog",
- "description": "256-channel parallel degree-8 Horner polynomial evaluation bank in signed Q1.11 fixed-point with convergent rounding, per-step saturation, broadcast input, and balanced max/readout reduction trees",
- "verified": true,
- "notes": "TB (N_CH=8, DEG=8, W=12) verifies deterministic polynomials, signed max_y, saturation, half-LSB ties-to-even, continuous streaming, bubbles, and dynamic coefficient updates against an independent integer golden model"}

@@ -1,8 +1,0 @@
-{
-  "name": "midi_arp_router",
-  "domain": "Electronic music hardware",
-  "language": "Verilog",
-  "description": "16-channel polyphonic MIDI event router and arpeggiator with 16x16 channel-remap broadcast crosspoint, per-channel signed semitone transpose with [0,127] clamping, shared 8-step major-scale arpeggiator, mute gating, and 16 per-channel 2048x8-bit BRAM velocity-curve lookup tables",
-  "verified": true,
-  "notes": "Self-checking testbench verifies reset (clean zero before BRAM init), identity/unicast/1-to-16 multicast routing, +/- transpose and 0/127 clamping boundaries, 8-step arpeggiator sweep and wrap-around, mute gating (including non-zero BRAM[0] immunity), per-channel multi-bank BRAM curve isolation, streaming back-to-back ticks with simultaneous arp_advance, and 25 random trials against an exact golden model."
-}

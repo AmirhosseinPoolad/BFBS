@@ -1,8 +1,0 @@
-{
-  "name": "weather_radar_vol",
-  "domain": "Meteorology",
-  "language": "Verilog",
-  "description": "576-beam dual-polarization phased-array weather radar volumetric hydrometeor classification and storm-cell matched-filter processor with 64-gate signed 8x8 multiplier/adder-tree pipelines, 32k-deep per-beam BRAM volumetric libraries, severe-weather alert OR reduction, and 4-class hydrometeor severity readout",
-  "verified": true,
-  "notes": "Self-checking testbench verifies all 4 hydrometeor severity classes (light/rain/hail/severe), severe_any flag, all-negative correlation profiles, lowest-ID tie-breaking, extreme -128*-128 signed overflow corners, empty/1-cell scans, and 15 randomized trials across all 4 beams against exact signed golden reference"
-}

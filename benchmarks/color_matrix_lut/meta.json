@@ -1,3 +1,0 @@
-{"name": "color_matrix_lut", "domain": "Broadcast television", "language": "Verilog",
- "description": "6-profile 2nd-order polynomial RGB color gamut and broadcast camera color-grading engine", "verified": true,
- "notes": "test vectors: Rec.709/2020/DCI-P3/Log-C/HLG/custom defaults, channel swap, quadratic gamma/cross-talk, gamut underflow/overflow clipping, and 60 random pixels across all 6 profiles"}

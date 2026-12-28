@@ -1,8 +1,0 @@
-{
-  "name": "dmx_light_matrix",
-  "domain": "Stage lighting control",
-  "language": "Verilog",
-  "description": "16-channel DMX512/sACN theatrical lighting cue-scene crossfade and dimmer matrix: 16 broadcast cue channels routed via 16:1 crosspoint muxes to 16 fixture outputs with 32 compact 6x6 crossfade/master dimmer multipliers and blackout gating.",
-  "verified": true,
-  "notes": "Self-checking testbench verifies reset defaults, identity/reverse/multicast crosspoint routing, 0%/50%/100% crossfade blends, per-fixture dimmer topset and grand-master ceilings, exact mix=63 vs mix=64 clip boundaries, blackout override/recovery, back-to-back streaming frames, and 30 randomized trials against an exact golden model."
-}

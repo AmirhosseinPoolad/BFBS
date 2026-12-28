@@ -1,8 +1,0 @@
-{
- "name": "ultrasound_doppler",
- "domain": "Medical ultrasound",
- "language": "Verilog",
- "description": "Color-flow pulsed-wave Doppler ultrasound Kasai lag-1 complex autocorrelation velocity and clutter-filter engine across 128 parallel range gates with 16-pulse shift-register ensemble buffers, broadcast wall-filter coefficients, and 6,144 signed 8x8 multipliers",
- "verified": true,
- "notes": "self-checking TB (N_GATES=4, N_ENS=16): reset flush, exact out_valid latency, shift-register ordering and linear wall-filter response, stationary clutter cancellation, positive/negative Doppler velocity sign (+pi/2, -pi/2, +pi/4), threshold/count boundary sweep, single-gate shift + signed -128/+127 corners, back-to-back pipelined readout, and 15 randomized trials against exact golden model"
-}

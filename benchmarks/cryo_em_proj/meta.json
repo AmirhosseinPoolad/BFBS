@@ -1,4 +1,0 @@
-{"name": "cryo_em_proj", "domain": "Cryo-electron microscopy", "language": "Verilog",
- "description": "Cryo-EM 2D single-particle to 3D reference-projection cross-correlation orientation matcher across 512 parallel angular-sector BRAM engines",
- "verified": true,
- "notes": "512 angular-sector engines x 64 signed 8x8 multipliers (32768 mults), 32768x512b BRAM per engine (4194304 RAM slices), 6-stage pipelined adder tree, 2-stage pipelined readout; TB verifies exact match, anti-correlated negative scores, tie-breaking, extreme signed corners, and random trials against golden reference"}

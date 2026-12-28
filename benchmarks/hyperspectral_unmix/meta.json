@@ -1,8 +1,0 @@
-{
- "name": "hyperspectral_unmix",
- "domain": "Remote sensing",
- "language": "Verilog",
- "description": "Satellite hyperspectral linear spectral unmixing engine with 384 parallel 32-band endmember pipelines, scene-indexed spectral library BRAMs, pipelined binary adder trees, non-negativity clamping, and per-endmember abundance frame buffers",
- "verified": true,
- "notes": "Verified with N_END=4, N_BANDS=8, SCENE_DEPTH=16, PIX_DEPTH=16 across 4 scenes and 12 pixels including negative-abundance clamping and extreme signed weight corners"
-}

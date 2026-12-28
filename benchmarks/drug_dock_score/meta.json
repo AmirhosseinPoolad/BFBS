@@ -1,8 +1,0 @@
-{
-  "name": "drug_dock_score",
-  "domain": "Computational chemistry",
-  "language": "Verilog",
-  "description": "Virtual screening molecular docking pharmacophore and electrostatic grid scoring accelerator with 480 parallel BRAM-backed pocket engines, 64 signed 8x8 multipliers per engine, steric clash filtering, and top-1 pose tracking",
-  "verified": true,
-  "notes": "self-checking TB verifies non-clashing scoring, steric clash disqualification (grid==-128 && lig!=0), zero-ligand non-clash, all-clashing pockets, all-negative scores, tie-breaking, edge scan lengths (0, 1, full depth), and 20 randomized multi-pocket scans"
-}

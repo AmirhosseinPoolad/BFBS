@@ -198,18 +198,18 @@ endmodule
 // Top-level End-to-End scRNA-seq Demultiplexer, UMI Dedup & Gene-Count System
 // -----------------------------------------------------------------------------
 module dna_barcode_demux #(
-    parameter READ_DEPTH   = 262144,
-    parameter READ_ADDR_W  = 18,
-    parameter WL_DEPTH     = 1048576,
-    parameter WL_ADDR_W    = 20,
-    parameter GENE_DEPTH   = 2097152,
-    parameter GENE_ADDR_W  = 21,
-    parameter UMI_DEPTH    = 1048576,
-    parameter UMI_ADDR_W   = 20,
-    parameter EXPR_DEPTH   = 2097152,
-    parameter EXPR_ADDR_W  = 21,
-    parameter CELL_DEPTH   = 1048576,
-    parameter CELL_ADDR_W  = 20
+    parameter READ_DEPTH   = 2048,
+    parameter READ_ADDR_W  = 11,
+    parameter WL_DEPTH     = 4096,
+    parameter WL_ADDR_W    = 12,
+    parameter GENE_DEPTH   = 4096,
+    parameter GENE_ADDR_W  = 12,
+    parameter UMI_DEPTH    = 4096,
+    parameter UMI_ADDR_W   = 12,
+    parameter EXPR_DEPTH   = 4096,
+    parameter EXPR_ADDR_W  = 12,
+    parameter CELL_DEPTH   = 4096,
+    parameter CELL_ADDR_W  = 12
 ) (
     input  wire        clk,
     input  wire        rst,

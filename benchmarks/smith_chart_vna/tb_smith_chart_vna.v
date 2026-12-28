@@ -15,25 +15,25 @@ module tb_smith_chart_vna;
     wire signed [11:0] z_r;
     wire signed [11:0] z_x;
     wire        [11:0] vswr;
-    wire              open_short_flag;
+    wire              open_circuit_flag;
     wire              zero_inc_flag;
 
     smith_chart_vna dut (
-        .clk             (clk),
-        .rst             (rst),
-        .in_valid        (in_valid),
-        .a_i             (a_i),
-        .a_q             (a_q),
-        .b_i             (b_i),
-        .b_q             (b_q),
-        .out_valid       (out_valid),
-        .gamma_r         (gamma_r),
-        .gamma_i         (gamma_i),
-        .z_r             (z_r),
-        .z_x             (z_x),
-        .vswr            (vswr),
-        .open_short_flag (open_short_flag),
-        .zero_inc_flag   (zero_inc_flag)
+        .clk               (clk),
+        .rst               (rst),
+        .in_valid          (in_valid),
+        .a_i               (a_i),
+        .a_q               (a_q),
+        .b_i               (b_i),
+        .b_q               (b_q),
+        .out_valid         (out_valid),
+        .gamma_r           (gamma_r),
+        .gamma_i           (gamma_i),
+        .z_r               (z_r),
+        .z_x               (z_x),
+        .vswr              (vswr),
+        .open_circuit_flag (open_circuit_flag),
+        .zero_inc_flag     (zero_inc_flag)
     );
 
     initial clk = 1'b0;
@@ -246,7 +246,7 @@ module tb_smith_chart_vna;
             @(negedge clk);
             in_valid = 1'b0;
 
-            @(posedge clk);
+            repeat (3) @(posedge clk);
             #1;
             if (!out_valid) begin
                 $display("FAIL [%0s]: out_valid not asserted", label);
@@ -255,16 +255,16 @@ module tb_smith_chart_vna;
             if (gamma_r !== exp_gr || gamma_i !== exp_gi ||
                 z_r !== exp_zr || z_x !== exp_zx ||
                 vswr !== exp_vswr ||
-                open_short_flag !== exp_os || zero_inc_flag !== exp_zi) begin
+                open_circuit_flag !== exp_os || zero_inc_flag !== exp_zi) begin
                 $display("FAIL [%0s]: a=(%0d,%0d) b=(%0d,%0d)", label, in_ai, in_aq, in_bi, in_bq);
-                $display("  GOT: G=(%0d,%0d) Z=(%0d,%0d) VSWR=%0d os=%b zi=%b",
-                         gamma_r, gamma_i, z_r, z_x, vswr, open_short_flag, zero_inc_flag);
-                $display("  EXP: G=(%0d,%0d) Z=(%0d,%0d) VSWR=%0d os=%b zi=%b",
+                $display("  GOT: G=(%0d,%0d) Z=(%0d,%0d) VSWR=%0d oc=%b zi=%b",
+                         gamma_r, gamma_i, z_r, z_x, vswr, open_circuit_flag, zero_inc_flag);
+                $display("  EXP: G=(%0d,%0d) Z=(%0d,%0d) VSWR=%0d oc=%b zi=%b",
                          exp_gr, exp_gi, exp_zr, exp_zx, exp_vswr, exp_os, exp_zi);
                 err_cnt = err_cnt + 1;
             end
             check_real_math(in_ai, in_aq, in_bi, in_bq,
-                            gamma_r, gamma_i, z_r, z_x, vswr, open_short_flag, zero_inc_flag);
+                            gamma_r, gamma_i, z_r, z_x, vswr, open_circuit_flag, zero_inc_flag);
         end
     endtask
 
@@ -281,9 +281,9 @@ module tb_smith_chart_vna;
             if (gamma_r !== want_gr || gamma_i !== want_gi ||
                 z_r !== want_zr || z_x !== want_zx ||
                 vswr !== want_vswr ||
-                open_short_flag !== want_os || zero_inc_flag !== want_zi) begin
-                $display("FAIL physical check [%0s]: GOT G=(%0d,%0d) Z=(%0d,%0d) VSWR=%0d os=%b zi=%b, WANT G=(%0d,%0d) Z=(%0d,%0d) VSWR=%0d os=%b zi=%b",
-                         label, gamma_r, gamma_i, z_r, z_x, vswr, open_short_flag, zero_inc_flag,
+                open_circuit_flag !== want_os || zero_inc_flag !== want_zi) begin
+                $display("FAIL physical check [%0s]: GOT G=(%0d,%0d) Z=(%0d,%0d) VSWR=%0d oc=%b zi=%b, WANT G=(%0d,%0d) Z=(%0d,%0d) VSWR=%0d oc=%b zi=%b",
+                         label, gamma_r, gamma_i, z_r, z_x, vswr, open_circuit_flag, zero_inc_flag,
                          want_gr, want_gi, want_zr, want_zx, want_vswr, want_os, want_zi);
                 err_cnt = err_cnt + 1;
             end
@@ -368,7 +368,7 @@ module tb_smith_chart_vna;
         p_ai[2] = 10'sd300; p_aq[2] = -10'sd100; p_bi[2] =  10'sd120; p_bq[2] = -10'sd90;
         p_ai[3] = 10'sd180; p_aq[3] =  10'sd220; p_bi[3] =  10'sd30;  p_bq[3] = -10'sd140;
 
-        for (idx = 0; idx < 6; idx = idx + 1) begin
+        for (idx = 0; idx < 8; idx = idx + 1) begin
             @(negedge clk);
             if (idx < 4) begin
                 in_valid = 1'b1;
@@ -379,18 +379,16 @@ module tb_smith_chart_vna;
             end
             @(posedge clk);
             #1;
-            if (idx >= 1 && idx <= 4) begin
-                // After posedge idx:
-                // idx=0 drives sample 0 (latched into input regs at posedge 0)
-                // idx=1 latches sample 0 into output regs at posedge 1!
+            if (idx >= 3 && idx <= 6) begin
+                // 4-cycle latency: idx=0 latched into s0, idx=1 -> s1, idx=2 -> s2, idx=3 -> output regs
                 test_cnt = test_cnt + 1;
-                golden_model(p_ai[idx-1], p_aq[idx-1], p_bi[idx-1], p_bq[idx-1],
+                golden_model(p_ai[idx-3], p_aq[idx-3], p_bi[idx-3], p_bq[idx-3],
                              eg_r, eg_i, ez_r, ez_x, ev, eos, ezi);
                 if (!out_valid || gamma_r !== eg_r || gamma_i !== eg_i ||
                     z_r !== ez_r || z_x !== ez_x || vswr !== ev ||
-                    open_short_flag !== eos || zero_inc_flag !== ezi) begin
+                    open_circuit_flag !== eos || zero_inc_flag !== ezi) begin
                     $display("FAIL [stream_%0d]: got G=(%0d,%0d) Z=(%0d,%0d) VSWR=%0d exp G=(%0d,%0d) Z=(%0d,%0d) VSWR=%0d",
-                             idx-1, gamma_r, gamma_i, z_r, z_x, vswr, eg_r, eg_i, ez_r, ez_x, ev);
+                             idx-3, gamma_r, gamma_i, z_r, z_x, vswr, eg_r, eg_i, ez_r, ez_x, ev);
                     err_cnt = err_cnt + 1;
                 end
             end

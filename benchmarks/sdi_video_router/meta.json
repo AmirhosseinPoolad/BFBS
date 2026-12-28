@@ -1,4 +1,0 @@
-{"name": "sdi_video_router", "domain": "Video switching", "language": "Verilog",
- "description": "Broadcast 12G-SDI (SMPTE 292M/424M) non-blocking 128x128 10-bit video routing crosspoint matrix with unicast/multicast map, TRS sync detection, and CRC-10 signatures",
- "verified": true,
- "notes": "TB (16x16): reset identity, reverse permutation, 1-to-16 multicast, TRS 3FF/000 flags, CRC-10 accumulation, crc_clear, simultaneous strobe+clear, and 15 random permutations"}

@@ -1,8 +1,0 @@
-{
-  "name": "fmri_glm_map",
-  "domain": "Neuroimaging",
-  "language": "Verilog",
-  "description": "Functional MRI (fMRI) General Linear Model (GLM) Hemodynamic Response Function voxel-wise activation mapper: 64 parallel brain-slice pipelines scanning 32-TR 8-bit signed BOLD BRAM volumes (16k voxels/slice) against 4 broadcast HRF regressors via 8,192 signed 8x8 multipliers, pipelined adder trees, programmable contrast combiner, 8-bit saturated activation map output BRAMs (135k RAM slices), peak activation tracker, and suprathreshold active-voxel counter",
-  "verified": true,
-  "notes": "Self-checking testbench verifies empty/1-voxel/clamped scans, canonical HRF activation, lowest-ID tie-breaking, all-negative peak tracking, extreme -128*-128 corners, all contrast weights (+-2/+-1/+-0.5/0), all 8 quantization shifts, 8-bit saturation, output BRAM readback, active_cnt/any_active, and 15 randomized trials against exact signed golden model"
-}
