@@ -1,0 +1,22 @@
+{
+ "name": "optics_ray_abcd",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 11,
+ "atoms": 44732,
+ "luts": 14015,
+ "ffs": 3631,
+ "adders": 22680,
+ "mults": 1152,
+ "ram_slices": 3136,
+ "ios": 118,
+ "atoms_no_io": 44614,
+ "nets": 90370,
+ "avg_fanout": 1.8,
+ "logic_depth": 9,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 512,
+  "$scopeinfo": 160
+ }
+}

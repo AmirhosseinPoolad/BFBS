@@ -1,0 +1,4 @@
+{"name": "barycentric_2d", "domain": "Computational geometry", "language": "Verilog",
+ "description": "3-point parallel 2D barycentric coordinate evaluator, winding-invariant point-in-triangle classifier, and normalized vertex-attribute interpolator",
+ "verified": true,
+ "notes": "test vectors: CCW/CW triangles, vertices, edge midpoints, centroid, exterior, degenerate collinear, extreme full-range [-128,127], and 40 random triangles (147 point evaluations)"}
