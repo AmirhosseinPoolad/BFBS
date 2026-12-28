@@ -1,0 +1,19 @@
+{
+ "name": "i2c_master",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3,
+ "atoms": 582,
+ "luts": 329,
+ "ffs": 104,
+ "adders": 53,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 96,
+ "atoms_no_io": 486,
+ "nets": 555,
+ "avg_fanout": 3.4,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {}
+}
