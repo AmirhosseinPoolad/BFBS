@@ -1,0 +1,19 @@
+{
+ "name": "cnn_accel",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1156,
+ "atoms": 1437834,
+ "luts": 44990,
+ "ffs": 808132,
+ "adders": 405129,
+ "mults": 8449,
+ "ram_slices": 170816,
+ "ios": 318,
+ "atoms_no_io": 1437516,
+ "nets": 1683862,
+ "avg_fanout": 1.9,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {}
+}
