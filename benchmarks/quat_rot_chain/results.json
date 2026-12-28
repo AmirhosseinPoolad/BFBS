@@ -1,0 +1,23 @@
+{
+ "name": "quat_rot_chain",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1,
+ "atoms": 2298,
+ "luts": 526,
+ "ffs": 261,
+ "adders": 1349,
+ "mults": 72,
+ "ram_slices": 0,
+ "ios": 90,
+ "atoms_no_io": 2208,
+ "nets": 5258,
+ "avg_fanout": 1.7,
+ "logic_depth": 12,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 35,
+  "$not": 21,
+  "$scopeinfo": 24
+ }
+}

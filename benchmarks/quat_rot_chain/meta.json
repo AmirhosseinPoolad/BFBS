@@ -1,0 +1,4 @@
+{"name": "quat_rot_chain", "domain": "Aerospace", "language": "Verilog",
+ "description": "Unrolled 4-joint 3D Hamilton quaternion attitude composition and vector rotation in Q1.8 fixed-point",
+ "verified": true,
+ "notes": "4-stage combinational Hamilton product chain (q3*q2*q1*q0 and q_tot*v*conj(q_tot)); test vectors: identity, 90-deg X/Y/Z and 4x90-deg compositions, saturation, 25 random unit quaternions vs integer and float references"}

@@ -1,0 +1,23 @@
+{
+ "name": "imu_mag_cal",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 0,
+ "atoms": 1771,
+ "luts": 640,
+ "ffs": 422,
+ "adders": 596,
+ "mults": 34,
+ "ram_slices": 0,
+ "ios": 79,
+ "atoms_no_io": 1692,
+ "nets": 2983,
+ "avg_fanout": 2.1,
+ "logic_depth": 11,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 25,
+  "$not": 12,
+  "$scopeinfo": 12
+ }
+}

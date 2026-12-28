@@ -1,0 +1,4 @@
+{"name": "cdma_rake_bank", "domain": "Cellular baseband", "language": "Verilog",
+ "description": "64-user OVSF/Walsh-32 4-finger chip-rate integrate-and-dump Rake receiver with programmable 16-chip multipath finger delays, complex conjugate Maximal Ratio Combining (MRC), and 2-stage pipelined readout",
+ "verified": true,
+ "notes": "Verified with N_USERS=16 against integer golden model: orthogonal Walsh-32 codes (zero interference), 4-path non-consecutive programmable multipath delays {0,3,7,12} with QPSK recovery, saturation corners, and 20 randomized streaming symbols"}

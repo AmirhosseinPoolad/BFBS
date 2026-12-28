@@ -1,0 +1,4 @@
+{"name": "imu_mag_cal", "domain": "Inertial navigation", "language": "Verilog",
+ "description": "3-axis magnetometer and 3-axis accelerometer quadratic thermal drift bias compensator, 3x3 soft-iron/misalignment calibration matrix engine, and field magnitude-squared anomaly detector",
+ "verified": true,
+ "notes": "test vectors: identity dT=0, quadratic thermal drift cancellation (dT=0,+64,-64,-128), 3x3 rotation/soft-iron scaling, exact anomaly thresholds (255/256 and 4096/4097), sat8/sat10 saturation corners, and 40 full-range random sensor/calibration trials"}

@@ -1,0 +1,22 @@
+{
+ "name": "mesh_skinning",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 25,
+ "atoms": 87905,
+ "luts": 20918,
+ "ffs": 20140,
+ "adders": 41750,
+ "mults": 1632,
+ "ram_slices": 3328,
+ "ios": 137,
+ "atoms_no_io": 87768,
+ "nets": 122684,
+ "avg_fanout": 2.2,
+ "logic_depth": 16,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 448,
+  "$scopeinfo": 32
+ }
+}
