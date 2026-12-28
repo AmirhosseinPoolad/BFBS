@@ -1,0 +1,21 @@
+{
+ "name": "fft1024_sdf",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 17,
+ "atoms": 22348,
+ "luts": 9299,
+ "ffs": 7937,
+ "adders": 4114,
+ "mults": 36,
+ "ram_slices": 768,
+ "ios": 194,
+ "atoms_no_io": 22154,
+ "nets": 23727,
+ "avg_fanout": 2.5,
+ "logic_depth": 3,
+ "comb_loops": false,
+ "other_cells": {
+  "$not": 20
+ }
+}
