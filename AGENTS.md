@@ -56,9 +56,17 @@ large >1M-atom designs).
 8. Run `python3 scripts/make_table.py` to regenerate the tables and diversity report.
 9. Commit the finished benchmark (and regenerated tables) to the branch (do not add any
    `Co-Authored-By` tags).
+10. **Comprehensive branch review:** Before pushing and opening a PR, audit every benchmark added
+    on the branch against the quality, realism, and anti-gaming rules below—checking for
+    artificially large or replicated designs, wrong/broken math or protocol implementations,
+    unrealistic workloads or bitwidths, structural similarity/cloning against other benchmarks in
+    the branch or `master`, metric-gaming constructs, and weak or tautological testbenches. Fix
+    defective benchmarks (re-running `scripts/sim.sh` and `scripts/synth.sh`), drop any that fail
+    review (closing their GitHub issues as not planned), re-run `python3 scripts/make_table.py`,
+    and commit the cleanup.
 
-When all benchmarks are done, push the branch and open a PR against `master` (`gh pr create`),
-including `Closes #<issue>` for each benchmark's issue so they stay open until merged.
+When all benchmarks pass review, push the branch and open a PR against `master` (`gh pr create`),
+including `Closes #<issue>` for each retained benchmark's issue so they stay open until merged.
 
 ## Diversity & atom-counting knobs
 
