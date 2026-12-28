@@ -6,14 +6,16 @@
 // Input:  mod_data is the modulator bit (1 = +1, 0 = -1), taken when mod_valid is high. mod_valid may be
 //         high in every clock. It is a sample enable in the clk domain; a modulator with its own clock
 //         needs a synchroniser in front.
-// Config: cfg_valid loads cfg_rate and cfg_bypass and restarts the filter, so all state is cleared.
+// Config: cfg_valid loads cfg_rate and cfg_bypass and restarts the filter. Reset takes priority over configuration.
+//         A receiver still samples any already-valid output on the restart edge. Pending results are
+//         discarded and retained history is ignored until the new stream has settled.
 //         R = 8 << cfg_rate for cfg_rate 0..5, i.e. 8..256; 6 and 7 also select 256. After rst the
 //         rate is 256 with the FIR in use. A sample presented together with cfg_valid or rst is ignored.
 // Output: out_valid is high for one clock per result, there is no backpressure. out_data is an 18-bit
 //         two's complement fraction, a constant input of +1/-1 gives +1.0/-1.0 at every rate, and +1.0
 //         saturates to 2^17 - 1. One result per 2R input samples, or per R in bypass mode.
 //         out_ovf marks a result that was clipped by the stage that drives the output. The CIC can only
-//         clip at exactly +1.0, by one LSB; the FIR overshoots on large steps.
+//         clip when its rounded result reaches +1.0, by one LSB; the FIR overshoots on large steps.
 //         Results that would still depend on the time before the restart are not produced. The first one
 //         appears after 4R samples in bypass mode and after 34R with the FIR.
 //
