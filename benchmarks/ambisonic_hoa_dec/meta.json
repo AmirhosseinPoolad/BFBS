@@ -1,0 +1,8 @@
+{
+  "name": "ambisonic_hoa_dec",
+  "domain": "Audio",
+  "language": "Verilog",
+  "description": "3rd-order Higher-Order Ambisonics (HOA, 16 ACN/SN3D channels) dual-band 3D spatial audio decoder to 12-speaker 3D dome in 24-bit Q1.23 fixed-point: 16-channel Linkwitz-Riley 2nd-order crossover bank in BRAM, 12x16 dual-band Basic LF and max-rE HF spherical-harmonic decoding matrix engine with multi-preset coefficient BRAMs, 12 parallel 256-sample fractional-delay alignment BRAMs with distance trim, and 12 parallel envelope followers with piecewise-linear soft-knee peak limiters",
+  "verified": true,
+  "notes": "Self-checking testbench compares hardware against an independent double-precision real golden model across LR2 crossover all-pass flatness and integer/fractional delay impulse response, 3D plane-wave localization (LF Basic & HF max-rE), continuous 270-frame broadband moving 3D stream with delay BRAM wraparound, and high-amplitude soft-knee peak limiting"
+}

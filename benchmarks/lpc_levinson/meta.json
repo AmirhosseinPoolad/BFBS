@@ -1,0 +1,8 @@
+{
+  "name": "lpc_levinson",
+  "domain": "Signal processing",
+  "language": "Verilog",
+  "description": "12th-order fixed-point speech Linear Predictive Coding (LPC) analyzer and lattice inverse filter with 256-sample frame buffer and programmable Hamming window BRAM, pre-emphasis, 13-lag parallel 44-bit autocorrelation, block-exponent normalization, G.729 Gaussian lag-window bandwidth expansion, parallel Levinson-Durbin recursion with iterative restoring divider, and 12-stage pipelined lattice residual filter",
+  "verified": true,
+  "notes": "self-checking TB against independent double-precision (real) autocorrelation, Levinson-Durbin, and lattice reference across silence (zero-energy guard), AR(4) exact recovery, AR(12) 6-formant vowel speech with pre-emphasis and G.729 bandwidth expansion, high-amplitude dual-sinusoid, resonant damped impulse, programmable Hann window load with streaming valid bubbles, and low-amplitude quiet speech (left-shift normalization)"
+}
