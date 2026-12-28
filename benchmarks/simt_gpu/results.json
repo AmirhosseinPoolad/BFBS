@@ -1,0 +1,22 @@
+{
+ "name": "simt_gpu",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 23815,
+ "atoms": 6408779,
+ "luts": 3504553,
+ "ffs": 2125343,
+ "adders": 584855,
+ "mults": 1024,
+ "ram_slices": 192832,
+ "ios": 172,
+ "atoms_no_io": 6408607,
+ "nets": 6664236,
+ "avg_fanout": 3.2,
+ "logic_depth": 17,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 4128,
+  "$not": 2080
+ }
+}
