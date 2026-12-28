@@ -1,0 +1,19 @@
+{
+ "name": "ecc_p256",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 20,
+ "atoms": 19654,
+ "luts": 6478,
+ "ffs": 6448,
+ "adders": 5540,
+ "mults": 44,
+ "ram_slices": 1070,
+ "ios": 74,
+ "atoms_no_io": 19580,
+ "nets": 21256,
+ "avg_fanout": 2.4,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {}
+}
