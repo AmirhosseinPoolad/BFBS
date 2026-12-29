@@ -1,9 +1,13 @@
 // Self-checking testbench for mfcc_frontend. in.hex holds utterances, exp.hex the expected beats (gen_vectors.py):
 // every coefficient must equal the integer model exactly and lie within the given tolerance of the double-precision
-// evaluation of the defining formulas.
+// evaluation of the defining formulas. scripts/sim.sh mfcc_frontend runs the sampled reset sweep.
+// For every reset offset, run from this benchmark directory:
+//   iverilog -g2012 -s tb_mfcc_frontend -Ptb_mfcc_frontend.FULL_RESET_SWEEP=1 -o /tmp/mfcc-full.vvp tb_mfcc_frontend.sv mfcc_frontend.sv
+//   timeout 3600 vvp -n /tmp/mfcc-full.vvp
 `timescale 1ns/1ps
 module tb_mfcc_frontend;
     parameter int PARTS = 15;                    // bit per part of the test, for partial runs
+    parameter bit FULL_RESET_SWEEP = 0;
     localparam int NI = 65536, NE = 4096;
 
     logic               clk = 0, rst = 1;
@@ -113,12 +117,28 @@ module tb_mfcc_frontend;
     endtask
 
     int d, n;
+    int reset_edges = 0, both_active = 0, stalled_resets = 0, last_resets = 0, frame_wraps = 0;
+    bit [4:0] front_states = 0;
+    bit [2:0] back_states = 0;
+    bit [7:0] fft_stages = 0;
+    always @(posedge clk) begin
+        if (rst && cyc > 0) begin
+            reset_edges++;
+            front_states[dut.fst] = 1;
+            back_states[dut.bst] = 1;
+            if (dut.fst == dut.F_FFT) fft_stages[dut.stage] = 1;
+            if (dut.fst != dut.F_IDLE && dut.bst != dut.B_IDLE) both_active++;
+            if (out_valid && !out_ready) stalled_resets++;
+            if (in_valid && in_last) last_resets++;
+        end
+        if (!rst && dut.release_hop && (&dut.frames)) frame_wraps++;
+    end
     initial begin
         $readmemh("in.hex", vi); $readmemh("exp.hex", ve);
         nu = 0; us[0] = 0; ue[0] = 0;
         ni = 0; while (ni < NI - 1 && vi[ni][17] === 1'b0) begin if (vi[ni][16]) begin nu++; us[nu] = ni + 1; end ni++; end
         n = 0; ne = 0; while (ne < NE - 1 && ve[ne][65] === 1'b0) begin if (ve[ne][64]) begin n++; ue[n] = ne + 1; end ne++; end
-        if (vi[ni] !== {1'b1, 17'(ni)} || ve[ne] !== {2'b10, 64'(ne)} || n != nu || nu < 40) begin
+        if (vi[ni] !== {1'b1, 17'(ni)} || ve[ne] !== {2'b10, 64'(ne)} || n != nu || nu != 74 || ni != 43599 || ne != 2154) begin
             $display("FAIL vector files damaged"); $finish;
         end
         gap = 0; stall = 0; blk = 0; si = 0; se = 0; ei = 0;
@@ -148,18 +168,28 @@ module tb_mfcc_frontend;
             // frame counter: the idle design is given a start value with which 23 frames lead across 2^23
             #1 more = 24'h7ffff0; dut.frames = more;
             run(0, 1, 0, 0, 0);
+            #1 more = 24'hfffff0; dut.frames = more;            // same 23 frames now wrap to seven
+            run(0, 1, 0, 0, 0);
+            if (frame_wraps != 1) err("frame counter wrap coverage");
             #1 more = 0;
             run(3, 4, 0, 0, 0);
         end
         if (PARTS & 8) begin
-            // one-clock resets at every clock of a steady state with both sequencers at work, at the start of an
+            // One-clock resets during steady operation, at the start of an
             // utterance, and around its end; each is followed at once by a complete utterance of 400 or 559 samples: one
             // frame, which a sample count one too low (400) or one too high (559) after the reset would change
-            for (d = 0; d < 1900; d++) sweep(11, 2300 + d, 0);
-            for (d = 0; d < 440; d += 3) sweep(11, d, 0);
-            for (d = 0; d < 700; d += 7) sweep(11, 9800 + d, 0);
+            // Exercise the split-to-mel handoff, including a blocked handoff.
+            for (d = 2252; d <= 2259; d++) sweep(11, d, 0);
+            sweep(11, 4300, 1);
+            for (d = 0; d < 1900; d += FULL_RESET_SWEEP ? 1 : 31) sweep(11, 2300 + d, 0);
+            for (d = 0; d < 440; d += FULL_RESET_SWEEP ? 3 : 13) sweep(11, d, 0);
+            for (d = 0; d < 700; d += FULL_RESET_SWEEP ? 7 : 23) sweep(11, 9800 + d, 0);
             for (d = 0; d < 16; d++) begin sweep(1, d, 0); sweep(1, d, 1); end
             for (d = 0; d < 40; d++) sweep(3, 2500 + 10 * d, 1);
+            $display("reset edges %0d, both active %0d, front %b, back %b, FFT %b, waiting output %0d, last sample %0d",
+                     reset_edges, both_active, front_states, back_states, fft_stages, stalled_resets, last_resets);
+            if (reset_edges != (FULL_RESET_SWEEP ? 2228 : 208) || !(&front_states) || !(&back_states) ||
+                !(&fft_stages) || both_active == 0 || stalled_resets == 0 || last_resets == 0) err("reset coverage");
         end
         $display("%0d utterances, %0d checks, %0d cycles, %0d errors", nu, checks, cyc, errors);
         if (PARTS != 15) $display("partial run"); else if (errors == 0) $display("PASS"); else $display("FAIL");
