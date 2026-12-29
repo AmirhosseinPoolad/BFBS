@@ -1,6 +1,6 @@
 {
   "name": "coherent_l2",
-  "domain": "Memory management",
+  "domain": "Processor",
   "language": "SystemVerilog",
   "description": "Shared inclusive 512 KB 8-way L2 with a MESI directory in its tags, 16 MSHRs, tree-PLRU, back-invalidation and a 4-entry writeback buffer, serving 16 blocking write-back 16 KB 4-way L1 caches over request/probe/writeback/grant/ack channels; word loads, byte-enabled stores and atomics from one tagged host port, 64-bit memory port with out-of-order interleaved refills",
   "verified": true,
