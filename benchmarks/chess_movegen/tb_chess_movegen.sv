@@ -36,6 +36,18 @@ module tb_chess_movegen;
         end
     endtask
 
+    // Sample the interface immediately before each rising edge. Track accepted searches
+    // through completion, including clocks spent in other testbench tasks.
+    reg search_active = 0;
+    always @(posedge clk) begin
+        if (rst) search_active = 0;
+        else begin
+            if (search_active && busy !== !done) check(busy, !done, "busy in run");
+            if (done) search_active = 0;
+            if (start && !busy) search_active = 1;
+        end
+    end
+
     task load(input [255:0] board);
         integer i;
         begin
@@ -74,6 +86,8 @@ module tb_chess_movegen;
     reg [47:0] tot [0:4];
     reg [47:0] sum;
 
+    reg [62:0] opening_move [0:19];    // port order from the verified first record
+
     task totals;
         integer i;
         begin
@@ -96,6 +110,7 @@ module tb_chess_movegen;
                 if (listed) begin
                     moves = moves + 1;
                     check({15'd0, 1'b1, rd_data[47:0]}, {15'd0, exp_cnt[key]}, "move");
+                    if (positions == 1 && i < 20) opening_move[i] = {key, exp_cnt[key][47:0]};
                     exp_cnt[key] = 0;           // a second report of the same move is an error
                 end
             end
@@ -132,6 +147,94 @@ module tb_chess_movegen;
     localparam [255:0] B_POS4  = 256'hc00e000c_99909991_2ba000b0_0000001a_00010133_0020000d_11001091_06405004;
     localparam [255:0] B_POS3  = 256'h00000000_00000900_00009000_c0000016_e0900040_00000000_01010000_00000000;
 
+    // One new request every clock. After two rising edges the response belongs to
+    // the oldest request. The first vector supplied the move set and all five totals.
+    task stream_opening;
+        integer beat, index;
+        reg [62:0] previous, expected;
+        begin
+            for (beat = 0; beat <= 40; beat = beat + 1) begin
+                index = (beat / 2) % 20;
+                if (beat % 2 == 0) begin
+                    rd_addr = index;
+                    expected = opening_move[index];
+                end else begin
+                    rd_addr = 256 + index % 5;
+                    expected = {15'd0, tot[index % 5]};
+                end
+                @(negedge clk);
+                if (beat > 0) check(rd_data, previous, "read stream");
+                previous = expected;
+            end
+        end
+    endtask
+
+    task opening_boundaries(input integer latency);
+        integer launched, wait_count, j;
+        begin
+            stream_opening;
+            rd(257);                          // defined zero on the port before the replay
+            kick; launched = cycles;
+            wait_count = 0;
+            while (n_moves < 2 && !done && wait_count < latency) begin
+                @(negedge clk); wait_count = wait_count + 1;
+            end
+            check(busy, 1, "busy at keys");
+            check(n_moves >= 2, 1, "keys ready");
+            rd_addr = 0; @(negedge clk);
+            rd_addr = 256; @(negedge clk);
+            check(rd_data[62:48], opening_move[0][62:48], "live key 0");
+            rd_addr = 1; @(negedge clk);
+            check(rd_data > 0 && rd_data < 20 && rd_data <= n_moves, 1, "live nodes");
+            rd_addr = 257; @(negedge clk);
+            check(rd_data[62:48], opening_move[1][62:48], "live key 1");
+            rd_addr = 256; @(negedge clk);
+            check(rd_data, 0, "live captures");
+            check(busy, 1, "busy at read");
+
+            // Replay the measured depth-one search. Offer start and a board write
+            // on its final busy edge. Hold start for the immediately following edge.
+            while (cycles - launched < latency - 1) @(negedge clk);
+            check(busy, 1, "final busy");
+            check(done, 0, "before done");
+            depth = 2; start = 1; sq_we = 1; sq_addr = 8; sq_piece = 0;
+            @(negedge clk);
+            check(done, 1, "on time done");
+            check(busy, 0, "ready on done");
+            check(n_moves, 20, "ignored start");
+            sq_we = 0;
+            @(negedge clk); start = 0;
+            check(busy, 1, "idle restart");
+            check(done, 0, "done pulse");
+            check(n_moves, 0, "fresh search");
+
+            // Inject accumulator state after the last clear write and before the
+            // splitter runs. From the initial position every root move has 20 replies.
+            wait_count = 0;
+            while (dut.clr && wait_count < 257) begin
+                @(negedge clk); wait_count = wait_count + 1;
+            end
+            check(dut.go, 1, "seed timing");
+            dut.cnt[0] = 48'hffff_ffff_ffef;
+            dut.cnt[1] = 48'h7fff_ffff_ffff;
+            dut.tot_n = 48'hffff_ffff_fff0;
+            finish_run;
+            check(n_moves, 20, "seeded moves");
+            rd(0); check(rd_data[47:0], 3, "move wrap");
+            rd(1); check(rd_data[47:0], 48'h8000_0000_0013, "move carry");
+            rd(256); check(rd_data, 384, "node wrap");
+
+            kick; finish_run;
+            check(n_moves, 20, "clean moves");
+            for (j = 0; j < 20; j = j + 1) begin
+                rd(j); check(rd_data[47:0], 20, "clean move");
+            end
+            rd(256); check(rd_data, 400, "clean nodes");
+            if (errors != 0) $fatal(1, "FAIL opening interface or counter boundary");
+        end
+    endtask
+
+    integer launch_cycle, opening_latency;
     initial begin
         for (i = 0; i < 32768; i = i + 1) exp_cnt[i] = 0;
         repeat (4) @(negedge clk);
@@ -165,7 +268,7 @@ module tb_chess_movegen;
                 check(busy, 0, "busy after reset");
             end
             load(brd); btm = b0; castling = c0; epv = e0; epf = f0; depth = d0;
-            kick;
+            kick; launch_cycle = cycles;
             if (nrec % 7 == 2) begin            // all of this must be ignored
                 btm = ~btm; castling = ~castling; epv = ~epv; depth = 3;
                 for (i = 0; i < 64; i = i + 1) begin
@@ -175,9 +278,11 @@ module tb_chess_movegen;
                 btm = b0; castling = c0; epv = e0; depth = d0;
             end
             finish_run;
+            if (nrec == 1) opening_latency = cycles - launch_cycle - 1;
             check(n_moves, nm, "root moves");
             check(in_check, chk, "in check");
             totals; read_moves(1);
+            if (nrec == 1) opening_boundaries(opening_latency);
             if (nrec % 7 == 2) begin            // same board again without loading it
                 btm = b0; kick; finish_run;
                 check(n_moves, nm, "again moves"); totals;
@@ -200,7 +305,7 @@ module tb_chess_movegen;
         repeat (300) @(negedge clk);
         check(busy, 0, "idle at end");
         // one done per completed run: every record, the repeated ones, the long ones
-        check(dones, nrec + (nrec + 5) / 7 + (LONG == 2 ? 3 : LONG != 0 ? 1 : 0), "done pulses");
+        check(dones, nrec + 3 + (nrec + 5) / 7 + (LONG == 2 ? 3 : LONG != 0 ? 1 : 0), "done pulses");
         if (errors == 0) $display("PASS: %0d checks, %0d cycles", checks, cycles);
         else $display("FAIL: %0d errors in %0d checks", errors, checks);
         $finish;
