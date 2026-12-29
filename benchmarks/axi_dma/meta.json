@@ -1,8 +1,8 @@
 {
- "name": "axi_dma",
- "domain": "Data movement",
- "language": "SystemVerilog",
- "description": "Scatter-gather DMA engine with a 64-bit AXI4 master port: chains of descriptors fetched ahead, any byte address and length up to 16 MB, realignment at one word per clock, eight open bursts in each direction, fences, status write-back with errors, interrupts",
- "verified": true,
- "notes": "TB: byte-by-byte copy as reference, whole memory compared after each chain, done_count, irq and err predicted for every clock, AXI rules monitored. FIFO of 512 (default) and 32 words: all 64 offset pairs with lengths 0 to 40, 400 random chains each (up to 20 descriptors, fences, downward overlaps, errors on data, status and descriptors, five memory timings), fenced descriptors that copy the status word of the one before, one-clock resets at every clock of a chain with errors, with and without waits, four descriptors in work and a full FIFO reached, transfer speed. Default size also one descriptor of 2^24 - 1 bytes across 2^31 (source) and 2^30 (target) with every byte checked. The simulation takes 12 to 20 minutes: raise SIM_TIMEOUT (default 600 s)"
+  "name": "axi_dma",
+  "domain": "Data movement",
+  "language": "SystemVerilog",
+  "description": "Scatter-gather DMA engine with a 64-bit AXI4 master port: chains of descriptors fetched ahead, any byte address and length up to 16 MB, realignment at one word per clock, eight open bursts in each direction, fences, status write-back with errors, interrupts",
+  "verified": true,
+  "notes": "Run scripts/sim.sh axi_dma from the repository root for the default test (44 s on qlsof04 with Icarus). Both FIFO sizes (512 and 32 words) check all 64 offset pairs at lengths 0 through 40, 24 fenced status copies each, AXI stalls, ordered completion, reset recovery, OKAY and both AXI error responses. EXOKAY is a separate robustness case. Both modes fill and drain each FIFO with an aligned transfer of one word more than its depth, counting payload beats before releasing writes. A sequential byte-copy reference checks whole memory after each chain, with independent per-clock checks on flags and counts. The default runs 64 random chains per FIFO, eight reset offsets at each of two bus timings per FIFO, and a 4,097-byte copy crossing source address 2^31 and destination address 2^30. For the extended regression, run from benchmarks/axi_dma: iverilog -g2012 -s tb_axi_dma -Ptb_axi_dma.EXTENDED=1 -o /tmp/axi_dma_extended.vvp tb_axi_dma.sv axi_dma.sv && vvp -n /tmp/axi_dma_extended.vvp (the simulator exits nonzero on failure). Extended mode runs 400 random chains per FIFO, resets at every clock of the reference chains with and without waits, and checks every byte of a 16,777,215-byte copy. The extended regression took 741 s (12 min 21 s) on qlsof04 with Icarus. Allow more than 741 s when running this mode under an external timeout."
 }

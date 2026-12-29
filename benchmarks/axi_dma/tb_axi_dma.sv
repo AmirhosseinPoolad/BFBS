@@ -5,14 +5,17 @@
 //     data, on status words and on descriptors
 //   - AXI rules: waiting signals do not change, 128-byte limit, last flags, number of open bursts, no gap in a write burst
 //   - fenced descriptors that copy the status word of the descriptor before them
-//   - speed of long transfers; one-clock resets at every clock of a chain with errors, after each of which the chain has to run without
-// long_test copies 2^24 - 1 bytes from across the address 2^31 to across 2^30 with data computed from the addresses.
+//   - sustained copy rate and FIFO fill/drain with writes stalled
+//   - one-clock resets during a chain with errors, followed by a clean replay with the original latency
+//     (sampled reset offsets by default, every offset in extended mode)
+// Both modes check every byte in a transfer crossing source address 2^31 and destination address 2^30.
+// Set the tb_axi_dma EXTENDED parameter to 1 for all reset positions, 400 random chains per FIFO and a 2^24-1 byte copy.
 `timescale 1ns/1ps
 module dma_test #(
   parameter int LF = 9,
   parameter int LB = 15,                        // memory: 2^LB bytes
   parameter int NCHAIN = 200,
-  parameter bit SWEEP = 0,
+  parameter bit ALL_RESETS = 0,
   parameter string NAME = ""
 ) (
   input  logic clk,
@@ -45,9 +48,15 @@ module dma_test #(
   logic [7:0] want [MB];
   logic       rbad [MB/8];                      // word answers with an error
   logic       wbad [MB/8];
+  localparam logic [1:0] OKAY = 2'b00, EXOKAY = 2'b01, SLVERR = 2'b10, DECERR = 2'b11;
+  logic [1:0] success_resp = OKAY, read_fault = SLVERR, write_fault = DECERR;
+  bit count_responses = 0;
+  int read_count [4], write_count [4];
   int  start_at = 0, end_at = 0;
   int  slow = 0;                                // 0: at once, no gaps; 1: random; 2: slow reads; 3: slow writes; 4: long latency; 5: latency and
                                                 // waits that repeat from the start of a chain on
+  localparam int FILL = 6, FIFO_WORDS = 1 << LF;
+  int fill_read_beats = 0;                      // payload beats returned while AW and W are stalled
   int  now = 0;
   typedef struct packed { logic [31:0] addr; logic [4:0] n; logic [31:0] at; } burst_t;
   logic [$bits(burst_t)-1:0] arq [$], awq [$];
@@ -68,7 +77,7 @@ module dma_test #(
   logic        desc_bad = 1'b0;
   function automatic int lat(input int kind);
     case (slow)
-      0: lat = 0;
+      0, FILL: lat = 0;
       1: lat = $urandom_range(12);
       2: lat = kind == 0 ? $urandom_range(60, 20) : 0;
       3: lat = kind == 1 ? $urandom_range(80, 20) : 0;
@@ -78,6 +87,7 @@ module dma_test #(
   endfunction
   function automatic logic hold(input int kind);
     case (slow)
+      FILL: hold = kind == 1 && now - start_at < FIFO_WORDS + 192;
       0, 4: hold = 1'b0;
       1: hold = $urandom_range(2) == 0;
       2: hold = kind == 0 && $urandom_range(3) != 0;
@@ -100,7 +110,7 @@ module dma_test #(
       b = arq[0];
       if (now >= int'(b.at) && !hold(0)) begin
         a = at(b.addr) + 8 * ri;
-        r_valid = 1'b1; r_last = ri == int'(b.n) - 1; r_resp = rbad[a/8] ? 2'd2 : {1'b0, 1'($urandom)};
+        r_valid = 1'b1; r_last = ri == int'(b.n) - 1; r_resp = rbad[a/8] ? read_fault : success_resp;
         for (int i = 0; i < 8; i++) r_data[8*i +: 8] = mem[a+i];
       end
     end
@@ -138,9 +148,14 @@ module dma_test #(
       if (w_valid) in_burst = !(w_ready && w_last);
       if (start_valid && start_ready) begin m_done = 0; m_err = '0; n_fetched = 0; end
       if (irq_clr) m_irq = 1'b0;
+      if (count_responses) begin
+        if (r_valid) read_count[r_resp]++;
+        if (b_valid) write_count[b_resp]++;
+      end
       // answers taken by the engine
       if (r_valid) begin
         b = arq[0];
+        if (slow == FILL && !w_ready && at(b.addr) >= DA) fill_read_beats++;
         if (at(b.addr) < DA && b.addr[4:0] == '0) begin      // a status word read as data lies at 16
           if (r_resp[1]) desc_bad = 1'b1;
           if (r_last && !desc_bad) n_fetched++;
@@ -186,7 +201,7 @@ module dma_test #(
         if (wi == int'(b.n)) begin
           e = 1'b0;
           for (int i = 0; i < int'(b.n); i++) e = e | wbad[at(b.addr)/8+i];
-          bq_at.push_back(now + 1 + lat(1)); bq_resp.push_back(e ? 2'd3 : {1'b0, 1'($urandom)}); bq_addr.push_back(b.addr);
+          bq_at.push_back(now + 1 + lat(1)); bq_resp.push_back(e ? write_fault : success_resp); bq_addr.push_back(b.addr);
           awq.delete(0); wi = 0;
         end
       end
@@ -261,7 +276,7 @@ module dma_test #(
     k = 0;
     while ((busy || k == 0) && k < 400000) begin @(negedge ck); k++; end
     end_at = now; running = 1'b0;
-    if (busy) begin bad("chain does not end"); $display("FAIL: chain does not end"); $finish; end
+    if (busy) $fatal(1, "FAIL: chain does not end");
     checks++;
     if (m_done != n_desc || m_err[2] != stopped) bad($sformatf("%0d descriptors done, expected %0d", m_done, n_desc));
     if (arq.size() != 0 || awq.size() != 0 || wq.size() != 0 || bq_at.size() != 0) bad("bursts open at the end");
@@ -314,6 +329,30 @@ module dma_test #(
   endtask
 
   // ------------------------------------------------------------------------------------------------ the tests
+  // One word can move into the held W register. The remaining payload must
+  // occupy every FIFO credit before either write channel is released.
+  task automatic fill_and_drain();
+    int full_before;
+    full_before = n_room0;
+    fill_read_beats = 0;
+    slow = FILL;
+    no_errors();
+    places(1);
+    src[0] = DA;
+    dst[0] = MB / 2;
+    len[0] = 8 * (FIFO_WORDS + 1);
+    fence[0] = 0;
+    irqb[0] = 1;
+    prepare(1, 1);
+    go();
+    finish_chain(0);
+    if (n_room0 == full_before) bad("directed transfer never used the last FIFO credit");
+    if (fill_read_beats != FIFO_WORDS + 1)
+      bad($sformatf("read %0d payload words before write release, expected %0d", fill_read_beats, FIFO_WORDS + 1));
+    $display("%s: directed fill returned %0d payload words before write release, %0d full clocks",
+             NAME, fill_read_beats, n_room0 - full_before);
+  endtask
+
   task automatic offsets();
     int k, p;
     no_errors(); k = 0; p = 0;
@@ -373,14 +412,91 @@ module dma_test #(
     prepare(6, 3); go(); finish_chain(1'b1);
     irq_clr = 1'b0;
   endtask
+  typedef enum {CLEAN, DESC_FIRST, DESC_LAST, DATA_READ, DATA_WRITE, STATUS_WRITE} fault_site;
+  task automatic response_chain(input fault_site site, input logic [1:0] code);
+    bit aborts;
+    logic [2:0] flags;
+    int errors_before;
+    errors_before = errs;
+    aborts = site == DESC_FIRST || site == DESC_LAST;
+    flags = {aborts, site == DATA_WRITE || site == STATUS_WRITE, site == DATA_READ};
+    slow = 5;
+    no_errors();
+    places(3);
+    for (int k = 0; k < 3; k++) begin
+      src[k] = DA + 16*k + 1; dst[k] = DA + 256 + 16*k + 2;
+      len[k] = 5; fence[k] = 1'b1; irqb[k] = k == 2;
+    end
+    read_fault = code; write_fault = code;
+    case (site)
+      DESC_FIRST:   rbad[4*place[1]]   = 1'b1;
+      DESC_LAST:    rbad[4*place[1]+1] = 1'b1;
+      DATA_READ:    rbad[src[1]/8]     = 1'b1;
+      DATA_WRITE:   wbad[dst[1]/8]     = 1'b1;
+      STATUS_WRITE: wbad[4*place[1]+2] = 1'b1;
+      CLEAN: ;
+    endcase
+    for (int i = 0; i < 4; i++) begin read_count[i] = 0; write_count[i] = 0; end
+    irq_clr = 1'b1; @(negedge ck); irq_clr = 1'b0;
+    if (irq !== 1'b0) bad("irq still high before response case");
+    count_responses = 1;
+    prepare(3, aborts ? 1 : 3); go(); finish_chain(aborts);
+    count_responses = 0;
+    // Each completed descriptor reads two descriptor beats and one data word, and
+    // receives one data-write and one status-write response. An aborted fetch reads two beats.
+    for (int i = 0; i < 4; i++) begin
+      int nr, nw;
+      nr = (i == success_resp) ? (aborts ? 5 : 9) : 0;
+      nw = (i == success_resp) ? (aborts ? 2 : 6) : 0;
+      if (aborts || site == DATA_READ) nr += int'(i == code) - int'(i == success_resp);
+      if (site == DATA_WRITE || site == STATUS_WRITE) nw += int'(i == code) - int'(i == success_resp);
+      if (read_count[i] != nr || write_count[i] != nw)
+        bad($sformatf("response %0d counts R=%0d B=%0d expected %0d %0d", i, read_count[i], write_count[i], nr, nw));
+    end
+    if (done_count !== (aborts ? 16'd1 : 16'd3) || err !== flags || irq !== 1'b1 || busy !== 1'b0)
+      bad($sformatf("response case termination count=%0d err=%b irq=%b busy=%b", done_count, err, irq, busy));
+    checks++;
+    if (errs != errors_before)
+      $display("%s: response case site=%0d fault=%b success=%b errors=%0d", NAME, site, code, success_resp, errs-errors_before);
+  endtask
+
+  task automatic responses();
+    response_chain(CLEAN, OKAY);
+    for (int c = 2; c <= 3; c++) begin
+      response_chain(DESC_FIRST, 2'(c)); response_chain(DESC_LAST, 2'(c));
+      response_chain(DATA_READ, 2'(c)); response_chain(DATA_WRITE, 2'(c));
+      response_chain(STATUS_WRITE, 2'(c));
+    end
+    $display("%s: 11 ordinary AXI response cases complete, %0d errors", NAME, errs);
+    // Deliberately out of contract: this master issues no exclusives. Separately
+    // check its documented bit-1 error decoding when a slave returns EXOKAY.
+    success_resp = EXOKAY; response_chain(CLEAN, EXOKAY); success_resp = OKAY;
+    read_fault = SLVERR; write_fault = DECERR;
+    $display("%s: EXOKAY robustness case complete, %0d cumulative errors", NAME, errs);
+  endtask
   int n_rst = 0, ref_clocks = 0;
   task automatic sweep(input int mode);
     logic [7:0] first [MB];
+    int d;
     slow = mode; ref_clocks = 0; n_rst = 0;
     random_chain(9, 60, 0);
     len[1] = 0; len[3] = 0; irqb[2] = 1'b1; fence[3] = 1'b1; fence[5] = 1'b1;
     for (int i = 0; i < MB; i++) first[i] = $urandom;
-    for (int d = -1; d < ref_clocks + 6 && errs < 20; d++) begin
+    // The first run measures this chain's latency. The fast run samples its start,
+    // middle, completion and idle clocks. The extended run resets after every clock.
+    for (int sample = -1; sample < (ALL_RESETS ? ref_clocks + 6 : 8) && errs < 20; sample++) begin
+      d = sample;
+      if (!ALL_RESETS) begin
+        case (sample)
+          2: d = 7;
+          3: d = ref_clocks / 4;
+          4: d = ref_clocks / 2;
+          5: d = ref_clocks - 2;
+          6: d = ref_clocks - 1;
+          7: d = ref_clocks + 1;
+          default: d = sample;
+        endcase
+      end
       for (int i = 0; i < MB; i++) begin mem[i] = first[i]; want[i] = first[i]; end
       if (d >= 0) begin                         // errors before the reset, none after it
         for (int k = 0; k < 9; k++) if (k % 2 == 0) rbad[src[k]/8] = 1'b1; else wbad[dst[k]/8] = 1'b1;
@@ -406,10 +522,11 @@ module dma_test #(
     for (int i = 0; i < MB; i++) begin mem[i] = $urandom; want[i] = mem[i]; end
     no_errors();
     @(negedge ck); @(negedge ck); rst = 1'b0;
+    responses();
     offsets();
     $display("%s: offsets done, %0d chains, %0d errors", NAME, n_run, errs); $fflush;
     if (LF >= 7) speed();
-    if (SWEEP) begin sweep(0); sweep(5); end
+    sweep(0); sweep(5);
     // the counter of descriptors at its end, and irq_clr all the time
     slow = 0; irq_clr = 1'b1;
     random_chain(12, 100, 0);
@@ -432,6 +549,7 @@ module dma_test #(
       finish_chain(c % 4 == 3);
       if (c % 2) begin irq_clr = 1'b1; @(negedge ck); irq_clr = 1'b0; end
     end
+    fill_and_drain();
     checks++;
     if (most_ring != 4) bad("never four descriptors in work");
     if (n_room0 == 0) bad("FIFO never used to the last word");
@@ -444,10 +562,12 @@ module dma_test #(
   end
 endmodule
 
-// One descriptor of the greatest length. The memory only computes: byte a holds f(a).
-module long_test (input logic clk, output logic done, output int errs, output int checks);
-  localparam logic [31:0] SRC = 32'h7f40_0f35, DST = 32'h3f80_0ff2;
-  localparam logic [23:0] LEN = 24'hff_ffff;
+// The address-derived memory permits a high-address crossing without allocating 4 GiB.
+module long_test #(parameter bit EXTENDED = 0) (input logic clk, output logic done, output int errs, output int checks);
+  localparam logic [31:0] SRC = EXTENDED ? 32'h7f40_0f35 : 32'h7fff_fff5;
+  localparam logic [31:0] DST = EXTENDED ? 32'h3f80_0ff2 : 32'h3fff_fff2;
+  localparam logic [23:0] LEN = EXTENDED ? 24'hff_ffff : 24'd4097;
+  localparam int WORDS = (int'(DST[2:0]) + int'(LEN) + 7) / 8;
   logic        rst = 1'b1, start_valid = 1'b0, start_ready, busy, irq, irq_clr = 1'b0;
   logic [31:0] start_desc = 32'h0000_0400, ar_addr, aw_addr;
   logic [15:0] done_count;
@@ -509,34 +629,35 @@ module long_test (input logic clk, output logic done, output int errs, output in
     done = 0; errs = 0; checks = 0;
     repeat (3) @(negedge clk);
     rst = 1'b0; start_valid = 1'b1; @(negedge clk); start_valid = 1'b0;
-    while (!irq && clocks < 2200000) @(negedge clk);
+    while (!irq && clocks < WORDS + 1000) @(negedge clk);
     @(negedge clk); @(negedge clk);
     checks++;
     if (!irq || busy || !status || done_count != 16'd1 || err != '0) begin errs++; $display("ERROR long: not finished"); end
-    if (clocks > 2097152 + 100) begin errs++; $display("ERROR long: %0d clocks", clocks); end
+    if (clocks > (int'(LEN) + 7) / 8 + 100) begin errs++; $display("ERROR long: %0d clocks", clocks); end
     $display("long: %0d bytes in %0d clocks, %0d errors", LEN, clocks, errs); $fflush;
     done = 1;
   end
 endmodule
 
-module tb_axi_dma;
+module tb_axi_dma #(parameter bit EXTENDED = 0);
   logic clk = 1'b0;
   always #5 clk = ~clk;
-  localparam int T = 3;
+  localparam int T = 3, RANDOM_CHAINS = EXTENDED ? 400 : 64;
   logic [T-1:0] done;
   int errs [T];
   int checks [T];
-  dma_test #(.NCHAIN(400), .SWEEP(1), .NAME("512 words")) t0 (.clk(clk), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
-  dma_test #(.LF(5), .NCHAIN(400), .SWEEP(1), .NAME("32 words")) t1 (.clk(clk), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
-  long_test t2 (.clk(clk), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+  dma_test #(.NCHAIN(RANDOM_CHAINS), .ALL_RESETS(EXTENDED), .NAME("512 words")) t0 (.clk(clk), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+  dma_test #(.LF(5), .NCHAIN(RANDOM_CHAINS), .ALL_RESETS(EXTENDED), .NAME("32 words")) t1 (.clk(clk), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+  long_test #(.EXTENDED(EXTENDED)) t2 (.clk(clk), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
   initial begin
     int e, c;
+    $display("axi_dma: extended=%0d, %0d random chains per FIFO", EXTENDED, RANDOM_CHAINS);
     wait (&done);
     e = 0; c = 0;
     for (int i = 0; i < T; i++) begin e += errs[i]; c += checks[i]; end
     if (e == 0) $display("PASS: %0d checks", c);
-    else $display("FAIL: %0d errors", e);
+    else $fatal(1, "FAIL: %0d errors", e);
     $finish;
   end
-  initial begin #60000000; $display("FAIL: timeout"); $finish; end
+  initial begin #60000000; $fatal(1, "FAIL: timeout"); end
 endmodule
