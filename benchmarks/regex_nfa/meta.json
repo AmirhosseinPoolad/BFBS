@@ -1,8 +1,8 @@
 {
   "name": "regex_nfa",
-  "domain": "Text processing",
+  "domain": "Network security",
   "language": "SystemVerilog",
   "description": "Regular expression matcher for byte streams: run-time loaded position (Glushkov) automata, 2 groups of 64 positions with a full follow matrix, any character class by a 256-entry bitmap in block RAM, 16 rules with ^, $ and report-once, one byte per clock without backtracking",
   "verified": true,
-  "notes": "TB: 26 rule sets (HTTP, text and random expressions) and 411 records on the default size, every beat compared with Python's re (gen_vectors.py compiles the expressions, re gives the expected matches). A model that follows the port transfers checks all beats as well, on 2 groups x 64 positions x 8 rules, 1 x 32 x 4, 3 x 96 x 5, 8 x 32 x 1 and 1 x 256 x 32: every bit of the follow, accept, start and class sets on its own (not at 256 positions), random automata with configuration writes, gaps and stalls at any time, one-clock resets at 40 offsets, writes waiting behind stalled beats, byte-to-beat latency, records across an offset wrap (8 and 16 bits). The simulation takes about 20 minutes: raise SIM_TIMEOUT (default 600 s)"
+  "notes": "TB: scripts/sim.sh regex_nfa (3 min) runs the default size and 1 group x 32 positions x 4 rules. On the default size 26 rule sets (HTTP, text and random expressions) and 411 records are compared beat by beat with Python's re (gen_vectors.py compiles the expressions, re gives the expected matches). A model that follows the port transfers checks all beats as well: every bit of the follow, accept, start and class sets on its own, random automata with configuration writes, gaps and stalls at any time, one-clock resets at 40 offsets, writes waiting behind stalled beats, byte-to-beat latency, records of 66,500 bytes and across a wrap of an 8-bit offset. EXTENDED=1 adds 3 x 96 x 5 (16-bit offset), 8 x 32 x 1 and 1 x 256 x 32 (no single-bit test there) and more random automata; it took 29 minutes. From the benchmark directory: iverilog -g2012 -s tb_regex_nfa -Ptb_regex_nfa.EXTENDED=1 -o /tmp/rx.vvp tb_regex_nfa.sv regex_nfa.sv && vvp -n /tmp/rx.vvp."
 }

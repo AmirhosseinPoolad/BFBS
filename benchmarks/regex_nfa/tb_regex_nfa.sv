@@ -5,6 +5,8 @@
 //   - random automata with configuration writes, gaps and stalls at any time, one-clock resets at every offset
 //   - both ends of each parameter range of the header: 8 groups x 32 positions x 1 rule, 1 x 256 x 32
 //   - clocks from byte to beat, no idle clock at full speed, order of configuration and records, offset wrap
+// The default run has the default size and 1 group x 32 positions x 4 rules with all of these tests, but few random automata.
+// EXTENDED = 1 adds the other sizes and the full number of random automata.
 `timescale 1ns/1ps
 module rx_test #(
   parameter int E = 2,
@@ -478,21 +480,27 @@ module rx_test #(
   end
 endmodule
 
-module tb_regex_nfa;
+module tb_regex_nfa #(parameter bit EXTENDED = 0);
   logic clk = 1'b0;
   always #5 clk = ~clk;
-  logic [4:0] done;
-  int errs [5];
-  int checks [5];
-  rx_test #(.FILE(1), .NRAND(60)) t0 (.clk(clk), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
-  rx_test #(.E(1), .P(32), .R(4), .OW(8), .NRAND(200)) t1 (.clk(clk), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
-  rx_test #(.E(3), .P(96), .R(5), .OW(16), .NRAND(20)) t2 (.clk(clk), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
-  rx_test #(.E(8), .P(32), .R(1), .NRAND(40)) t3 (.clk(clk), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
-  rx_test #(.E(1), .P(256), .R(32), .NRAND(4), .BITS(0)) t4 (.clk(clk), .done(done[4]), .errs(errs[4]), .checks(checks[4]));
+  localparam int T = EXTENDED ? 5 : 2;
+  logic [T-1:0] done;
+  int errs [T];
+  int checks [T];
+  rx_test #(.FILE(1), .NRAND(EXTENDED ? 60 : 8)) t0 (.clk(clk), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+  rx_test #(.E(1), .P(32), .R(4), .OW(8), .NRAND(EXTENDED ? 200 : 20)) t1 (.clk(clk), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+  if (EXTENDED) begin : g_ext
+    rx_test #(.E(3), .P(96), .R(5), .OW(16), .NRAND(20)) t2 (.clk(clk), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+    rx_test #(.E(8), .P(32), .R(1), .NRAND(40)) t3 (.clk(clk), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
+    rx_test #(.E(1), .P(256), .R(32), .NRAND(4), .BITS(0)) t4 (.clk(clk), .done(done[4]), .errs(errs[4]), .checks(checks[4]));
+  end
   initial begin
+    int e, c;
     wait (&done);
-    if (errs[0] + errs[1] + errs[2] + errs[3] + errs[4] == 0) $display("PASS: %0d checks", checks[0] + checks[1] + checks[2] + checks[3] + checks[4]);
-    else $display("FAIL: %0d errors", errs[0] + errs[1] + errs[2] + errs[3] + errs[4]);
+    e = 0; c = 0;
+    for (int i = 0; i < T; i++) begin e += errs[i]; c += checks[i]; end
+    if (e == 0) $display("PASS: %0d checks", c);
+    else $display("FAIL: %0d errors", e);
     $finish;
   end
 endmodule
