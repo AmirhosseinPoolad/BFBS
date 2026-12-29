@@ -1,6 +1,6 @@
 {
   "name": "servo_pid",
-  "domain": "Industrial control",
+  "domain": "Motor control",
   "language": "SystemVerilog",
   "description": "Motor axis servo controller: quadrature encoder input with glitch filter, 32-bit position and index latch, filtered velocity measurement, position PID cascaded with a velocity PID (18x18 multipliers, clamping anti-windup, output limits), velocity mode, following-error trip, register port",
   "verified": true,
