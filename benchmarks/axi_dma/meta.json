@@ -1,6 +1,6 @@
 {
   "name": "axi_dma",
-  "domain": "Data movement",
+  "domain": "On-chip interconnect",
   "language": "SystemVerilog",
   "description": "Scatter-gather DMA engine with a 64-bit AXI4 master port: chains of descriptors fetched ahead, any byte address and length up to 16 MB, realignment at one word per clock, eight open bursts in each direction, fences, status write-back with errors, interrupts",
   "verified": true,
