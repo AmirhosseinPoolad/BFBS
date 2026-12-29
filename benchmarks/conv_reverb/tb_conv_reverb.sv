@@ -13,17 +13,23 @@
 // KS = 1.2e-5 covers the 18-bit twiddles and IR spectra, N/8 the 24-bit source spectra (1/12 LSB^2 per bin plus
 // the forward transform), N/24 the inverse transform (rounding of the N input bins and of the stages, in half
 // LSBs), 1/8 the output rounding.
-// Every sample must be within 6 sigma, and the rms of error/sigma over a whole run must stay below 1.1.
+// Outside directed overload tests, both ears must be within 6 sigma and the RMS of error/sigma below 1.1.
+// During overload the bench checks the block flag and, for selected steady-state inputs, clipped polarity.
 // Where the last two terms dominate, the mean error is checked as well: truncation instead of rounding in the
 // inverse transform shifts it by -1.7 LSB for N = 128, but hardly moves the rms.
-// Six sizes run side by side:
+// scripts/sim.sh conv_reverb runs a short regression at the default hardware size (ENVS=128).
+// For the extended regression run these commands from the benchmark directory, with MASK set to 95
+// for envs a,b,c,d,e,g, then to 32 for env f (complete default-size history):
+//   iverilog -g2012 -s tb_conv_reverb -Ptb_conv_reverb.ENVS=$MASK -o /tmp/cr.vvp tb_conv_reverb.sv conv_reverb.sv
+//   vvp -n /tmp/cr.vvp
+// Extended environments:
 //   env a: 8 sources, B = 64, 8 partitions: all features, dense responses, random timing
 //   env b: 2 sources, B = 8, 1024 partitions: full partition range, history longer than the response
 //   env c: default size (8 sources, B = 64, 1024 partitions): full-length load, cycle count of a block
 //   env d: 8 sources, B = 8, 8 partitions, and env e: the smallest size (2 sources, B = 4, 4 partitions):
 //          random loads at any phase, flushes, frame errors, resets under load; env e sweeps the reset
 //          instant clock by clock, also during an overload
-//   env f: default size with the complete history in use; takes hours, only if selected with ENVS
+//   env f: default size with the complete history in use; 54 min 36 s in the original standalone run
 //   env g: 2 sources, B = 4, 64 partitions: resets when the products of a block take longer than the arrival and
 //          the transforms of the next one
 `timescale 1ns/1ps
@@ -265,12 +271,12 @@ module cr_env #(
         still <= rst || finished || (s_valid && s_ready) || (m_valid && m_ready) || (ir_valid && ir_ready) ? 0 : still + 1;
         if (still == 200000) begin
             fail("stalled");
-            $display("FAIL stalled, %0d errors in env %0d", errors, SCEN);
-            $finish;
+            $fatal(1, "FAIL stalled, %0d errors in env %0d", errors, SCEN);
         end
     end
 
     // ---------------- output side ----------------
+    int resumed_beats = 0;
     int mrdy;                                         // percent of cycles with m_ready
     always @(posedge clk) #1 m_ready = !rst && rnd(100) < mrdy;
 
@@ -280,6 +286,7 @@ module cr_env #(
     wire  [NCH+50:0]     pay = {m_last, m_clip, m_ovl, m_mask, m_left, m_right};
     always @(posedge clk) begin
         if (!rst && hold && (!m_valid || pay !== hpay)) fail("output changed while stalled");
+        if (!rst && hold && m_valid && m_ready) resumed_beats++;
         hold <= !rst && m_valid && !m_ready;
         hpay <= pay;
     end
@@ -313,7 +320,9 @@ module cr_env #(
 
     int  tout;
     real sgl, sgr;
-    bit  bovl, quiet;                                 // quiet: the error is mostly that of the inverse transform
+    logic [NCH-1:0] block_mask;
+    logic block_ovl;
+    bit  quiet;                                 // quiet: the error is mostly that of the inverse transform
     task start_block(input int b);
         int c, p, v;
         real w, nl, nr, hl, hr;
@@ -339,7 +348,9 @@ module cr_env #(
             end
             sgl = $sqrt(KS*KS*FS*FS * nl / (2.0*B) + 2.0*B/8.0 * hl + 2.0*B/24.0 + 0.125);
             sgr = $sqrt(KS*KS*FS*FS * nr / (2.0*B) + 2.0*B/8.0 * hr + 2.0*B/24.0 + 0.125);
-            bovl = m_ovl;
+            block_mask = m_mask;
+            block_ovl = m_ovl;
+            if (m_ovl !== 1'b0 && m_ovl !== 1'b1) fail("unknown block overload flag");
             quiet = KS*KS*FS*FS * (nl + nr) / (2.0*B) + 2.0*B/8.0 * (hl + hr) < 2.0*B/24.0;
             if (m_ovl) n_ovl = n_ovl + 1;
         end
@@ -387,6 +398,11 @@ module cr_env #(
         real x;
         n = nout;
         if (n % B == 0) start_block(n / B);
+        else begin
+            if (m_mask !== block_mask) fail("source mask changed within block");
+            if (m_ovl !== block_ovl) fail("overload flag changed within block");
+        end
+        if (m_clip !== 1'b0 && m_clip !== 1'b1) fail("unknown sample clip flag");
         yl = 0.0; yr = 0.0;
         for (c = 0; c < NCH; c++) if (use_v[c] >= 0) begin
             v = c * NV + use_v[c];
@@ -459,6 +475,7 @@ module cr_env #(
             2: scen_c;
             5: scen_f;
             6: scen_g;
+            7: scen_fast;
             default: scen_r;
         endcase
         finished = 1;
@@ -480,8 +497,7 @@ module cr_env #(
         end
     endtask
 
-    // ------------------------------------------------------------------ env a
-    task scen_a;
+    task check_delay;
         begin
             // no response loaded: silence, but the right number of samples
             frames(2*B); drain;
@@ -489,6 +505,50 @@ module cr_env #(
             load(3, 2, B*2, -1.0, 0.5, 77, 0, 0);
             frames(4*B); drain;
             note("delay done");
+        end
+    endtask
+
+    task scen_fast;
+        int v, far;
+        begin
+            check_delay;
+            mrdy = 45;
+            for (int ch = 0; ch < NCH; ch++)
+                load(ch, 5, B + ch + 1, (ch+1)/64.0, -(ch+1)/96.0, B+ch, 0, 0);
+            frames(3*B);
+            frame(1); frames(2*B-1); drain;
+            covered(nchk == 2*11*B, "both ears on every in-range sample");
+            covered(resumed_beats > 0, "transfer after output stall");
+            // Responses of six and seven partitions, one of them loaded again and another load left unfinished while audio runs,
+            // orphan samples and partial frames. The input is slower than the processing.
+            sgap = 94; igap = 10; xkind = 1; xamp = 0.7;
+            load(1, 1, 7*B-3, 0.2, 0.0, 24, 0, 0);
+            load(4, 0, 2*B, 0.1, 0.3, 0, 0, 0);
+            fork
+                begin
+                    frames(B + 5); orphans(2); frames(B); partial(5, 1); frames(2*B); partial(3, 0); frames(6*B);
+                end
+                begin
+                    load(1, 1, 6*B+7, 0.2, 0.0, 20, 0, 0);
+                    load(6, 0, B, 0.1, 1.0, 0, 0, 1);
+                end
+            join
+            sgap = 0; igap = 0; frames((B - nf % B) % B); drain;
+            covered(n_muted > 0, "mute during load");
+            v = NV + use_v[1]; far = use_v[1] < 0 ? 0 : tix[v*MAXT + nt[v] - 1];
+            covered(far >= 6*B && nout - B - hstart >= far, "last block uses seven partitions of response and history");
+            // All eight sources sum to -6 full scale on the left. Check the overload and its recovery.
+            for (int ch = 0; ch < NCH; ch++) load(ch, 2, 1, -1.0, 0.0, 0, 0, 0);
+            overload(4, 0.75, 3, 1);
+            covered(nblk == 28 && nout == 28*B && n_ovl > 0 && n_clip > 0, "overload and recovery blocks");
+            report("fast default");
+        end
+    endtask
+
+    // ------------------------------------------------------------------ env a
+    task scen_a;
+        begin
+            check_delay;
             // dense decaying responses, one source after the other, lengths around the partition size
             load(0, 0, P*B, 0.05, 0.001, 0, 0, 0);
             load(1, 0, B, 0.1, 0.1, 0, 0, 0);
@@ -801,10 +861,10 @@ module tb_conv_reverb;
     logic clk = 0;
     always #5 clk = ~clk;
     parameter int SEED = 0;                           // changes all random stimulus
-    parameter int ENVS = 95;                          // bit per environment, for partial runs
-    logic [6:0] fin;
-    int         err [7], total;
-    assign total = err[0] + err[1] + err[2] + err[3] + err[4] + err[5] + err[6];
+    parameter int ENVS = 128;                         // bits 0..6 select a..g; bit 7 selects the fast run
+    logic [7:0] fin;
+    int         err [8], total;
+    assign total = err[0] + err[1] + err[2] + err[3] + err[4] + err[5] + err[6] + err[7];
     if (ENVS & 1) begin : a
         cr_env #(.NCH(8), .LOGB(6), .LOGP(3),  .SCEN(0), .SEED(SEED), .MAXF(16384), .MAXT(1024)) e (.clk, .finished(fin[0]), .errors(err[0]));
     end else begin : a
@@ -835,7 +895,7 @@ module tb_conv_reverb;
         assign fin[4] = 1;
         assign err[4] = 0;
     end
-    if (ENVS & 32) begin : f                          // several hours, not in the default run
+    if (ENVS & 32) begin : f                          // full history at default size
         cr_env #(.NCH(8), .LOGB(6), .LOGP(10), .SCEN(5), .SEED(SEED), .MAXF(68000), .MAXT(1024)) e (.clk, .finished(fin[5]), .errors(err[5]));
     end else begin : f
         assign fin[5] = 1;
@@ -847,17 +907,26 @@ module tb_conv_reverb;
         assign fin[6] = 1;
         assign err[6] = 0;
     end
+    if (ENVS & 128) begin : fast
+        cr_env #(.NCH(8), .LOGB(6), .LOGP(10), .SCEN(7), .SEED(SEED), .MAXF(2048), .MAXT(128)) e (.clk, .finished(fin[7]), .errors(err[7]));
+    end else begin : fast
+        assign fin[7] = 1;
+        assign err[7] = 0;
+    end
     initial begin
         #1;
         wait (&fin);
-        if (ENVS != 95) $display("partial run, %0d errors", total);
-        else if (total == 0) $display("PASS");
-        else $display("FAIL %0d errors", total);
+        if (total != 0) $fatal(1, "FAIL ENVS=%0d errors=%0d", ENVS, total);
+        case (ENVS)
+            128: $display("PASS fast default-size regression");
+            95:  $display("PASS extended regression");
+            32:  $display("PASS default-size full history");
+            default: $display("partial run ENVS=%0d, %0d errors", ENVS, total);
+        endcase
         $finish;
     end
     initial begin
         #400000000;
-        $display("FAIL timeout (finished g..a = %b)", fin);
-        $finish;
+        $fatal(1, "FAIL timeout (finished fast,g..a = %b)", fin);
     end
 endmodule
