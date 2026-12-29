@@ -5,9 +5,10 @@
 // memory is read back through the port and compared, words the program must not touch included. The run
 // time of every program is compared with the documented formula, the read latency with 4 clocks.
 // While programs run, the host writes to and reads from places the program does not use.
-// Runs: three small sizes (random programs, extreme sums, limits of the descriptor fields, one-clock resets at every clock), then the
-// default size: the network of gen_net.py (expected features and outputs from Python) and random programs.
-// +full=0 leaves out the default size.
+// The default run takes the smallest environment through random programs of all four operations, stalls, extreme sums and one-clock
+// resets at every third clock of a run, then checks two classifier outputs at the default widths, including address wrap and an aborted run.
+// +extended runs all five smaller environments, the smallest with a reset at every clock, and the default-size network and random programs.
+// +full=0 selects the original smaller-size regression only, and +full=1 selects the entire extended regression.
 `timescale 1ns/1ps
 
 module cnn_env #(
@@ -599,7 +600,7 @@ module cnn_env #(
 endmodule
 
 
-module tb_cnn_accel;
+module tb_cnn_accel #(parameter bit EXTENDED = 0);
     logic clk = 0;
     always #5 clk = ~clk;
 
@@ -614,12 +615,19 @@ module tb_cnn_accel;
     cnn_env #(.ID(5), .CH(128), .BC(16), .FD(65536), .WD(512), .QD(256)) e5 (.clk(clk5));
 
     // back-door copy of the weights into the default-size DUT (59392 port writes otherwise)
-    event copy, fcopy;
+    event copy, fcopy, clear_classifier;
     genvar c, i, j;
     generate for (c = 0; c < 8; c = c + 1) begin : g_c
         always @(fcopy) for (int w = 0; w < 256; w++) e5.dut.g_col[c].mem[w] = e5.fm[w*8 + c];
         for (i = 0; i < 8; i = i + 1) begin : g_i
             for (j = 0; j < 16; j = j + 1) begin : g_j
+                // Known stale weights distinguish a dropped host write from uninitialized storage.
+                always @(clear_classifier) begin
+                    e5.dut.g_col[c].u.g_pair[i].g_d[j].u.mem0[511] = 0;
+                    e5.dut.g_col[c].u.g_pair[i].g_d[j].u.mem1[511] = 0;
+                    e5.dut.g_col[c].u.g_pair[i].g_d[j].u.mem0[0] = 0;
+                    e5.dut.g_col[c].u.g_pair[i].g_d[j].u.mem1[0] = 0;
+                end
                 always @(copy) for (int w = 0; w < 512; w++) for (int k = 0; k < 8; k++) begin
                     e5.dut.g_col[c].u.g_pair[i].g_d[j].u.mem0[w][8*k +: 8] = e5.wm[(w*128 + 16*c + 2*i)*8 + j/2][8*(8*(j%2) + k) +: 8];
                     e5.dut.g_col[c].u.g_pair[i].g_d[j].u.mem1[w][8*k +: 8] = e5.wm[(w*128 + 16*c + 2*i + 1)*8 + j/2][8*(8*(j%2) + k) +: 8];
@@ -648,9 +656,72 @@ module tb_cnn_accel;
         e5.set_wm((word*128 + o)*8 + i/16, d);
     endtask
 
+    task automatic load_classifier(input int base, first_lane);
+        logic [127:0] data;
+        for (int g = 0; g < 2; g++) for (int o = 0; o < 8; o++) for (int b = 0; b < 8; b++) begin
+            for (int k = 0; k < 16; k++)
+                data[8*k +: 8] = fcw[128*g + 16*b + k][8*o +: 8];
+            e5.put(1, (((base + g) % 512)*128 + first_lane + o)*8 + b, data);
+        end
+    endtask
+
+    int classifier_bytes = 0;
+    task automatic classifier_boundary();
+        logic [127:0] data;
+        int expected, reads_before, runs_before;
+        $readmemh("net_fc.hex", fcw);
+        $readmemh("net_q.hex", nq);
+        $readmemh("net_exp.hex", nex);
+        @(negedge clk5) e5.rst = 1;
+        @(negedge clk5) e5.rst = 0;
+        reads_before = e5.n_rd;
+        runs_before = e5.n_run;
+        -> clear_classifier;
+        for (int a = 0; a < 128*8; a++) begin
+            e5.set_wm(511*128*8 + a, 0);
+            e5.set_wm(a, 0);
+        end
+        load_classifier(511, 120);
+        for (int o = 0; o < 128; o++) begin
+            if (o < 120) e5.put(2, 255*128 + o, 0);
+            else e5.put(2, 255*128 + o, nq[1152 + o - 120]);
+        end
+        // Each group advances one word. Both feature and weight addresses wrap to zero.
+        e5.layer(63, 0, 0, 0, -128, 127, 65535, 32768, 511, 255,
+                 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 0, 0);
+        for (int pic = 0; pic < 2; pic++) begin
+            for (int b = 0; b < 16; b++) begin
+                for (int k = 0; k < 16; k++) data[8*k +: 8] = nex[264*pic + 16*b + k];
+                e5.put(0, (65535*8 + b) % (65536*8), data);
+            end
+            e5.flush();
+            if (pic == 0) begin
+                e5.go(63, 63);
+                repeat (32) @(negedge clk5);
+                if (e5.busy !== 1) e5.err("classifier must be busy before reset");
+                e5.rst = 1;
+                @(negedge clk5) e5.rst = 0;
+                if (e5.busy !== 0 || e5.done !== 0) e5.err("classifier reset failed to abort");
+            end
+            e5.go(63, 63);
+            e5.finish();
+            e5.compare(32768, 1);  // port data vs. model, including validity and latency
+            for (int o = 0; o < 128; o++) begin
+                expected = 0;
+                if (o >= 120) expected = $signed(nex[264*pic + 256 + o - 120]);
+                if (e5.fbyte(32768, o) !== expected)
+                    e5.err($sformatf("picture %0d channel %0d disagrees with Python (%0d)", pic, o, expected));
+                classifier_bytes++;
+            end
+        end
+        if (e5.n_rd - reads_before != 16 || e5.n_run - runs_before != 3)
+            e5.err("classifier command or response count");
+        $display("default classifier: %0d output bytes, %0d bank reads, %0d starts including one abort, %0d errors",
+                 classifier_bytes, e5.n_rd - reads_before, e5.n_run - runs_before, e5.errors);
+    endtask
+
     // the reference network: words 0..8 conv, 9..17 depthwise, 18..19 pointwise, 20..55 conv, 56..57 fully connected
     task automatic network();
-        logic [127:0] d;
         int e, got, top, v;
         $readmemh("net_img.hex", img);
         $readmemh("net_fc.hex", fcw);
@@ -664,15 +735,10 @@ module tb_cnn_accel;
         for (int o = 0; o < 256; o++) for (int n = 0; n < 128; n++) setw(18 + o/128, o%128, n, nextw());
         for (int g = 0; g < 2; g++) for (int p = 0; p < 9; p++) for (int q = 0; q < 2; q++) for (int o = 0; o < 128; o++)
             for (int n = 0; n < 128; n++) setw(20 + (g*9 + p)*2 + q, o, n, nextw());
-        for (int n = 0; n < 256; n++) for (int o = 0; o < 8; o++) setw(56 + n/128, o, n%128, fcw[n][8*o +: 8]);
         @(negedge clk5);
         -> copy;
         @(negedge clk5);
-        // the classifier weights also through the port
-        for (int w = 56; w < 58; w++) for (int o = 0; o < 8; o++) for (int b = 0; b < 8; b++) begin
-            for (int k = 0; k < 16; k++) d[8*k +: 8] = fcw[(w-56)*128 + b*16 + k][8*o +: 8];
-            e5.put(1, (w*128 + o)*8 + b, d);
-        end
+        load_classifier(56, 0);
         // scales: entries 0; 1; 2; 3,4; 5,6; 7,8; 9 (outputs 8..127 of the last layer give 0)
         e = 0;
         for (int n = 0; n < 1160; n++) begin e5.put(2, e, nq[n]); e++; end
@@ -767,17 +833,25 @@ module tb_cnn_accel;
     endtask
 
     int full = 1;
+    bit extended_run;
     initial begin
-        void'($value$plusargs("full=%d", full));
-        on = 6'b000001; e1.suite(60, 3000, 1);
-        on = 6'b000010; e2.suite(40, 1500, 1);
-        on = 6'b000100; e3.suite(24, 500, 5);
-        on = 6'b001000; e4.init(); e4.field_limits();
-        on = 6'b100000; e6.init(); e6.short_reset_sweep();
-        if (full != 0) begin on = 6'b010000; network(); default_random(); end
+        extended_run = $value$plusargs("full=%d", full);
+        extended_run = extended_run || EXTENDED || $test$plusargs("extended");
+        if (extended_run) begin
+            on = 6'b000001; e1.suite(60, 3000, 1);
+            on = 6'b000010; e2.suite(40, 1500, 1);
+            on = 6'b000100; e3.suite(24, 500, 5);
+            on = 6'b001000; e4.init(); e4.field_limits();
+            on = 6'b100000; e6.init(); e6.short_reset_sweep();
+            if (full != 0) begin on = 6'b010000; network(); default_random(); end
+        end
+        else begin on = 6'b000001; e1.suite(60, 3000, 3); end
+        if (full != 0) begin on = 6'b010000; classifier_boundary(); end
         total += e1.checks + e2.checks + e3.checks + e4.checks + e6.checks + e5.checks;
         bad   += e1.errors + e2.errors + e3.errors + e4.errors + e6.errors + e5.errors;
-        if (bad == 0 && total > 1000) $display("PASS (%0d checks)", total);
+        total += classifier_bytes;
+        if (full != 0 && classifier_bytes != 256) bad++;
+        if (bad == 0 && (!extended_run || total > 1000)) $display("PASS (%0d checks)", total);
         else $display("FAIL: %0d errors in %0d checks", bad, total);
         $finish;
     end
