@@ -331,8 +331,9 @@ module mfcc_frontend (
         mel_q <= mel_rom[bcnt];
         mv1 <= bst == B_MEL && bcnt <= 9'd256;
         mv2 <= mv1; ms2 <= mel_q[20:16]; mp2 <= pq;
-        mph <= pq[50:25] * mel_q[15:0];
-        mpl <= pq[24:0] * mel_q[15:0];
+        // Explicit positive signed operands preserve the complete unsigned products in synthesis.
+        mph <= $signed({1'b0, pq[50:25]}) * $signed({1'b0, mel_q[15:0]});
+        mpl <= $signed({1'b0, pq[24:0]}) * $signed({1'b0, mel_q[15:0]});
         mv3 <= mv2; ms3 <= ms2; mp3 <= mp2;
         mr3 <= 51'(({mph, 25'd0} + 67'(mpl)) >> 16);
         ev  <= 1'b0;
@@ -368,7 +369,7 @@ module mfcc_frontend (
         en1 <= en; ex1 <= lead;
         sh2 <= en1 << (6'd50 - ex1); ex2 <= ex1;
         log_q <= log_rom[sh2[49:42]]; fr3 <= sh2[41:26]; ex3 <= ex2;
-        gm <= log_q[10:0] * fr3; gb <= log_q[28:11]; ex5 <= 7'(ex3) + {2'b00, rs, 1'b0};
+        gm <= $signed({1'b0, log_q[10:0]}) * $signed({1'b0, fr3}); gb <= log_q[28:11]; ex5 <= 7'(ex3) + {2'b00, rs, 1'b0};
         gl <= ex5 < 7'd32 ? '0 : {6'(ex5 - 7'd32), 18'd0} + 24'(gb) + 24'((gm + 27'd32768) >> 16);
         if (gv[5]) lmem[gi[5]] <= gl;
         lq <= lmem[bcnt[4:0]];
