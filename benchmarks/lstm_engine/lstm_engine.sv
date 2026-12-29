@@ -28,11 +28,14 @@
 //   beats[l] = inputs of the layer / COLS + groups[l] * ROWS / COLS
 //   Needed: sum of groups[l] <= GROUPS, sum of groups[l] * beats[l] <= WDEPTH, 1 <= in_beats <= INBEATS,
 //           1 <= layers <= LAYERS, groups[l] >= 1. The default holds 8 layers of 512 cells with 160 inputs.
-// Time per frame (busy): sum of groups[l] * beats[l], plus 29 + log2(COLS) + ROWS / EL clocks per layer to drain the
-// pipeline before the next layer reads its result, plus 1. The default with a full weight memory needs 4096 + 8 * 40 + 1.
+// Busy clocks per frame with an available output buffer: sum of groups[l] * beats[l], plus
+// 29 + log2(COLS) + ROWS / EL clocks per layer to drain the pipeline before the next layer reads its result, plus 1.
+// The default with a full weight memory needs 4096 + 8 * 40 + 1.
 //
 // Configuration port (cw_valid / cw_ready). A pending write keeps the next frame from starting, and is taken as soon as
-// no frame is being computed. Weights and biases have no reset; the layer count is 0 after reset, which holds in_ready low.
+// no frame is being computed. Configuration transfers occur on rising edges with cw_valid and cw_ready high.
+// cw_ready is low during reset. Accepted weight and bias writes finish even if a subsequent reset aborts a frame.
+// Reset clears the layer count, which holds in_ready low until the frame dimensions are configured again.
 // Do not change in_beats or the layer count while a frame is partly transferred on the input port. After a change of
 // the layer sizes the stored states have no meaning: start every stream with in_first.
 //   cw_sel 0: weights. cw_addr = {beat address, gate, row, half}, half (log2(COLS/4) bits) selects 4 weights, lowest
@@ -111,7 +114,7 @@ module lstm_engine #(
   typedef enum logic [1:0] {S_IDLE, S_WAIT, S_RUN, S_FIN} state_t;
   state_t st;
 
-  assign cw_ready = st == S_IDLE;
+  assign cw_ready = !rst && st == S_IDLE;
   assign cw_go    = cw_valid & cw_ready;
 
   always_ff @(posedge clk) begin
@@ -129,11 +132,7 @@ module lstm_engine #(
         cfg_layers <= cw_data[16 +: LW+1];
       end
     end
-    if (rst) begin
-      wl_v       <= 1'b0;
-      bias_we    <= 1'b0;
-      cfg_layers <= '0;
-    end
+    if (rst) cfg_layers <= '0;
   end
 
   // ------------------------------------------------------------------------------------------------ input buffers
@@ -328,7 +327,7 @@ module lstm_engine #(
         first <= g_slab[s-1].first;
         x     <= g_slab[s-1].x;
         wa    <= g_slab[s-1].wa;
-        wv    <= g_slab[s-1].wv & ~rst;
+        wv    <= g_slab[s-1].wv;
         wla   <= g_slab[s-1].wla;
         wld   <= g_slab[s-1].wld;
       end
@@ -345,7 +344,6 @@ module lstm_engine #(
         for (int r = 0; r < EL; r++)
           for (int h = 0; h < NH; h++)
             wr_en[(r*4+g)*NH+h] <= wv && wla[RHW-1:0] == RHW'((g*ROWS + s*EL + r) * NH + h);
-      if (rst) wr_en <= '0;
     end
 
     logic [LV:0] f_v, f_first;                    // flags along the adder tree
