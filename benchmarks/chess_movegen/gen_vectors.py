@@ -5,6 +5,11 @@ The model is a plain 0x88 mailbox generator: it makes every pseudo-legal move on
 and then looks from the king outwards for attackers, so it shares no method with the RTL (bitboards,
 pin and check masks). It has to reproduce the published perft tables below before anything is written.
 
+Published perft fixtures and continuations played from them are accompanied by constructed
+geometry and range cases. The latter check moves from a supplied board without proving that
+legal play reached it. Some en passant fixtures have no legal preceding double push, and FREE
+has nine pawns per side to exercise pawn movement alongside the locked ranks.
+
 vectors.txt, one record per position:
   P <board, 64 hex digits, h8 first> <black to move> <castling> <ep valid> <ep file> <depth> <in check>
     <root moves> <nodes> <captures> <en passant> <castlings> <promotions>
