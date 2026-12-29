@@ -3,10 +3,14 @@
 //   0 without a pause: s_ready always high, bins without a gap, first bin after exactly the documented latency
 //   1 with pauses between frames only, every length from 0 on    2 with random pauses anywhere    3 with a random m_ready
 //   4 with both    5 output closed until the input stops, amount taken compared, then open or slow
-//   6 one-clock resets with a sample offered, at every (small sizes) or many places of two frames, each followed by frames,
+//   6 one-clock resets with a sample offered, at every (small sizes) or many places of five frames, each followed by frames,
 //     once immediately and once after a silence long enough for anything left inside to come out
 // Checked in every clock: no unknown handshake, outputs hold while stalled, s_ready low in reset and otherwise only when two frames
 // wait in the buffer, no output without a frame. s_inv, s_win, s_tag and s_data are random when they have no meaning.
+//
+// The default run replays all frames of every size without a pause and does everything else with fewer frames and, from 64 points
+// on, fewer reset points. EXTENDED = 1 replays all frames in every mode with the dense reset points (about 12 minutes):
+//   iverilog -g2012 -s tb_fft1024_sdf -Ptb_fft1024_sdf.EXTENDED=1 -o /tmp/fft.vvp fft1024_sdf.sv tb_fft1024_sdf.sv && vvp -n /tmp/fft.vvp
 `timescale 1ns/1ps
 
 module fft_env #(
@@ -15,6 +19,7 @@ module fft_env #(
     parameter string FILE = "n64.hex",
     parameter int MAXW = 4096,
     parameter int RSTEP = 1,                                             // distance of the reset points
+    parameter int NF = 0,                                                // frames replayed in the modes 1 to 4, 0: all
     parameter int ID = 0
 ) (
     output logic   done,
@@ -37,7 +42,7 @@ module fft_env #(
     fft1024_sdf #(.LOGN(LOGN), .CH(CH)) dut (.*);
 
     logic [31:0] vec [MAXW];
-    integer      F, seed;
+    integer      F, L, seed;
     integer      sent, got;                                              // beats since the last reset
     integer      base;                                                   // frame of the file that beat 0 belongs to
     integer      cyc, t_first, t_out0, t_outn;                           // clocks of the first sample, the first and the last bin
@@ -164,6 +169,7 @@ module fft_env #(
         errors = 0; checks = 0; done = 0; seed = 11 + ID; rmode = 1; steady = 1; sent = 0; got = 0; base = 0;
         $readmemh(FILE, vec);
         F = vec[0];
+        L = NF == 0 ? F : NF;
         if (vec[1 + F*FW] !== 32'hfedcba98) begin
             fail("vector file damaged");
             $display("FAIL: vector file");
@@ -179,19 +185,19 @@ module fft_env #(
         if (t_outn - t_out0 != F*N - 1) fail("bins of a stream without pauses have gaps");
         // 1: pauses between frames; the output is as long as the input or shorter
         #1; restart(3);
-        send(0, F*N, 1, 100);
-        drain(F*N);
+        send(0, L*N, 1, 100);
+        drain(L*N);
         // 2
         #1; restart(5);
-        send(0, F*N, 2, 100);
-        drain(F*N);
+        send(0, L*N, 2, 100);
+        drain(L*N);
         steady = 0;
         // 3, 4
         for (int m = 0; m < 4; m++) begin
             #1; restart(m);
             rmode = 2 + m % 2;
-            send(0, F*N, m / 2 * 2, 100*N);
-            drain(F*N);
+            send(0, L*N, m / 2 * 2, 100*N);
+            drain(L*N);
         end
         // 5: two frames in the buffer, everything in front of it full
         for (int m = 0; m < 3; m++) begin
@@ -238,15 +244,15 @@ module fft_env #(
     end
 endmodule
 
-module tb_fft1024_sdf;
+module tb_fft1024_sdf #(parameter bit EXTENDED = 0);
     localparam int K = 4;
     logic   [K-1:0] done;
     integer errors [K];
     integer checks [K];
     fft_env #(.ID(0), .LOGN(4), .CH(1), .FILE("n16.hex"), .MAXW(3922)) e0 (.done(done[0]), .errors(errors[0]), .checks(checks[0]));
-    fft_env #(.ID(1), .LOGN(6), .CH(3), .FILE("n64.hex"), .MAXW(23082)) e1 (.done(done[1]), .errors(errors[1]), .checks(checks[1]));
-    fft_env #(.ID(2), .LOGN(8), .CH(1), .FILE("n256.hex"), .MAXW(15382), .RSTEP(7)) e2 (.done(done[2]), .errors(errors[2]), .checks(checks[2]));
-    fft_env #(.ID(3), .LOGN(10), .CH(2), .FILE("n1024.hex"), .MAXW(61452), .RSTEP(311)) e3 (.done(done[3]), .errors(errors[3]), .checks(checks[3]));
+    fft_env #(.ID(1), .LOGN(6), .CH(3), .FILE("n64.hex"), .MAXW(23082), .RSTEP(EXTENDED ? 1 : 5), .NF(EXTENDED ? 0 : 12)) e1 (.done(done[1]), .errors(errors[1]), .checks(checks[1]));
+    fft_env #(.ID(2), .LOGN(8), .CH(1), .FILE("n256.hex"), .MAXW(15382), .RSTEP(EXTENDED ? 7 : 97), .NF(EXTENDED ? 0 : 8)) e2 (.done(done[2]), .errors(errors[2]), .checks(checks[2]));
+    fft_env #(.ID(3), .LOGN(10), .CH(2), .FILE("n1024.hex"), .MAXW(61452), .RSTEP(EXTENDED ? 311 : 1553), .NF(EXTENDED ? 0 : 4)) e3 (.done(done[3]), .errors(errors[3]), .checks(checks[3]));
 
     integer e, c;
     initial begin
