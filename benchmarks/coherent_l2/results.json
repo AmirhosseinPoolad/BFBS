@@ -2,7 +2,7 @@
  "name": "coherent_l2",
  "flow": "yosys-generic",
  "status": "ok",
- "flow_seconds": 553,
+ "flow_seconds": 465,
  "atoms": 111429,
  "luts": 56362,
  "ffs": 14282,
