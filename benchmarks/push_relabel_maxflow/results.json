@@ -1,0 +1,19 @@
+{
+ "name": "push_relabel_maxflow",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 568,
+ "atoms": 268399,
+ "luts": 125142,
+ "ffs": 81198,
+ "adders": 61034,
+ "mults": 0,
+ "ram_slices": 878,
+ "ios": 147,
+ "atoms_no_io": 268252,
+ "nets": 260736,
+ "avg_fanout": 3.3,
+ "logic_depth": 14,
+ "comb_loops": false,
+ "other_cells": {}
+}

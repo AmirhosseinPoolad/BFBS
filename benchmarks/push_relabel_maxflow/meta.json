@@ -1,0 +1,8 @@
+{
+ "name": "push_relabel_maxflow",
+ "domain": "Graph processing",
+ "language": "Verilog",
+ "description": "Goldberg-Tarjan Highest-Label Push-Relabel (HLPP) maximum-flow graph accelerator (1024 vertices, 8192 residual arcs, 16-way parallel banked adjacency scanner): 16-bank interleaved CSR edge BRAMs and 16 replicated height BRAMs, 1024-entry pipelined highest-label/largest-excess tournament selector, 16-lane prefix-sum burst push planner, 1-cycle hardware CAM gap detection and parallel gap relabeling, periodic backward-BFS global relabeling, and 2-phase exact flow conservation",
+ "verified": true,
+ "notes": "Verified at full default N_VERT=1024, M_EDGES=8192, PAR_LANES=16 against independent Edmonds-Karp BFS max-flow solver across CLRS 6-vertex network (flow=23), 10-vertex reverse-arc cancellation diamond (flow=100), 12-vertex disconnected graph (flow=0), 128-vertex 2400-residual-arc random capacitated network (flow=19974, gr=5), and 24-vertex narrow-bridge bottleneck graph (flow=45, gap=3) with residual capacity readback verifying exact flow conservation and Max-Flow == Min-Cut"
+}

@@ -1,0 +1,22 @@
+{
+ "name": "ebpf_xdp_cluster",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 166,
+ "atoms": 127866,
+ "luts": 84806,
+ "ffs": 27974,
+ "adders": 10252,
+ "mults": 48,
+ "ram_slices": 4608,
+ "ios": 178,
+ "atoms_no_io": 127688,
+ "nets": 129805,
+ "avg_fanout": 3.9,
+ "logic_depth": 11,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 3,
+  "$scopeinfo": 26
+ }
+}

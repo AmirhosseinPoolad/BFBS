@@ -1,0 +1,8 @@
+{
+  "name": "av1_cdef_wiener",
+  "domain": "Video coding",
+  "language": "Verilog",
+  "description": "AV1 10-bit in-loop CDEF (8-direction detector + 64-PE 768-constrain directional filter) and 16-wide 7x7 separable symmetric Wiener loop-restoration pipeline for 64x64 superblocks",
+  "verified": true,
+  "notes": "Bit-exact verification at full 64x64 superblock against independent AV1 spec reference: 8-angle directional phantom, bypass isolation (both/CDEF-only/Wiener-only), and ringing-artifact + asymmetric Wiener superblock"
+}
