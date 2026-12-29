@@ -1,6 +1,6 @@
 {
   "name": "lms_dfe",
-  "domain": "Channel equalization",
+  "domain": "Communications",
   "language": "SystemVerilog",
   "description": "Adaptive QAM equalizer (QPSK, 16- and 64-QAM): 16-tap half-symbol-spaced complex feed-forward filter and 8-tap decision feedback, all taps adapted by delayed LMS with training, decision-directed and hold modes; three folded lanes keep 24 multipliers busy at one symbol per 8 clocks, saturating 24-bit taps with read/write access",
   "verified": true,
