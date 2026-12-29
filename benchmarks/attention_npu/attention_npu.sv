@@ -5,10 +5,11 @@
 //   Ah = softmax_row(Qh Kh^T * scale), optional causal mask and sequence-length mask
 //   Y  = X + concat_h(Ah Vh) Wo                            Y overwrites X
 //
-// The defaults (H = 16 heads of 64, D = 1024, 64 tokens) are the attention geometry of BERT-large /
-// GPT-2 medium: 16 output-stationary 64x64 arrays, 65536 int8 MACs. All heads run in lockstep; each
-// has its own weights. A layer takes about 6D + 13C + 100 clocks, independent of the
-// masks (7.1k at the defaults).
+// The default layer processes windows of up to 32 tokens, each with 128 features. Four heads of
+// dimension 32 run in lockstep on four 32x32 arrays (4096 int8 MACs). The weights persist between
+// windows: configuring the four matrices takes 8192 host writes, plus 128 norm and seven scale
+// writes. Each full window takes 512 input writes, 1284 compute clocks and 512 output reads.
+// Both causal and length-masked windows use the same schedule.
 //
 // Architecture
 //   Each head owns one CxC array that is reused for five products: Q, K, V, S = Q K^T, Z = A V, and
@@ -25,10 +26,13 @@
 //   requantize   q = sat8(round(acc * M / 2^(8+s))), M: 16-bit unsigned, s: 0..31, round half up
 //   scores       t = sat16(round(acc * M / 2^(8+s))), Q8.8 in units of log2, so M absorbs both the
 //                quantizer scales, 1/sqrt(C) and log2(e)
-//   softmax      p = 2^(t - tmax): 256-entry fraction table, Q1.15; a = min(127, round(128 p / sum p)), Q0.7
+//   softmax      p approximates 2^(t - tmax) as a Q1.15 integer code. Shift the 256-entry
+//                fraction table right by the whole-octave difference, truncating. Masked p = 0.
+//                With r = floor(2^31 / sum(p)), a = min(127, (p*r + 2^23) >> 24), Q0.7.
 //   layer norm   z = (D x - sum x) * floor(2^28 / floor(sqrt(D sum x^2 - (sum x)^2))) / 2^16   (Q.12)
 //                n = sat8(round(z * gamma + beta)), gamma, beta: signed Q8.8 per feature, including
-//                the 1/output scale
+//                the 1/output scale. A constant token has zero centered numerator, so z = 0 and
+//                the output is the rounded, saturated beta term.
 //   output       y = sat8(round(o + x * Mx / 2^8)), o = sat24(round(acc * M / 2^(8+s))) in Q.8,
 //                Mx: unsigned Q8.8
 //
@@ -381,8 +385,8 @@ endmodule
 
 // ---------------------------------------------------------------- top: control, lanes, arrays
 module attention_npu #(
-    parameter int C  = 64,                 // array size = tokens = head dimension
-    parameter int H  = 16,                 // heads
+    parameter int C  = 32,                 // array size = tokens = head dimension
+    parameter int H  = 4,                 // heads
     localparam int LC = $clog2(C),
     localparam int LH = $clog2(H),
     localparam int LD = LC + LH,           // D = C * H features

@@ -147,6 +147,18 @@ class Script:
     def xset(s, x):
         s.x = x
         for a, d in enumerate(s.pack(x)): s.wr(1, a, d)
+    def poke_weights(s, h, word, group, b):
+        """host write of eight weights: lanes 8*group.. of one word of head h, in all four matrices' address space"""
+        C, D = s.C, s.D; lanes = slice(8 * group, 8 * group + 8)
+        s.wr(0, (h * 4 * D + word) * (C // 8) + group, sum((int(v) & 255) << (8 * k) for k, v in enumerate(b)))
+        if word < 3 * D: s.cfg[("wq", "wk", "wv")[word // D]][h, word % D, lanes] = b
+        else:
+            t, k = divmod(word - 3 * D, C)
+            s.cfg["wo"][h * C + k, t * C + 8 * group:t * C + 8 * group + 8] = b
+    def poke_x(s, n, x):
+        """host write of one whole token"""
+        s.x = s.x.copy(); s.x[n] = x; p = s.pack(s.x)
+        for a in range(n * s.D // 8, (n + 1) * s.D // 8): s.wr(1, a, p[a])
     def ln(s, gamma, beta):
         s.cfg["gamma"], s.cfg["beta"] = gamma, beta
         for d in range(s.D): s.wr(2, d, (int(beta[d]) & 0xffff) << 16 | (int(gamma[d]) & 0xffff))
@@ -172,7 +184,12 @@ class Script:
         for w in s.pack(y)[n * s.D // 8:(n + 1) * s.D // 8]: c = (((c << 1) | (c >> 63)) & (2**64 - 1)) ^ w
         return c
     def verify(s, y, brief):
-        if not s.full and not brief:
+        if s.full:
+            # One expected word per accepted burst beat, in host address order.
+            for addr, word in enumerate(s.pack(y)):
+                s.op(10, addr, word)
+            return
+        if not brief:
             for a, d in enumerate(s.pack(y)): s.op(5, a, d)
         for n in range(s.C): s.op(7, n, s.checksum(y, n))
     def chain(s, first, second, tag):
@@ -218,6 +235,7 @@ def recall(s, seed, causal=False):
     assert (np.sign(got) == np.sign(x[want, 2 * C:3 * C])).all() and np.abs(got).min() > 30, "recall failed"
 
 def small(C, H, f, rounds, runlen, step):
+    """step: distance of the aborts, or a list of their clocks (norm pass 2 runs from about 78 to 110, output drains from 335)"""
     rng = np.random.default_rng(C * 100 + H); s = Script(C, H); D = s.D
     g = lambda lo, hi: rng.integers(lo, hi + 1, D)
     s.weights(11, 0); s.xfill(12, 0); s.ln(g(6000, 9000), g(-2000, 2000))
@@ -234,7 +252,7 @@ def small(C, H, f, rounds, runlen, step):
     # projection, the last 2D clocks: before that the next run starts in the clock after the reset and
     # works on the X that is there, later aborts need a reload. Every third time the last token is read in
     # the clock after the reset instead: its lane is the last one that the aborted control words reach.
-    for k, cyc in enumerate(range(0, runlen - 1, step)):
+    for k, cyc in enumerate(step if isinstance(step, list) else range(0, runlen - 1, step)):
         s.abort(cyc)
         if cyc > runlen - 2 * D - 6: s.xfill(100 + k, 0)
         elif k % 3 == 1: s.op(7, C - 1, s.checksum(s.x, C - 1))
@@ -269,9 +287,14 @@ def small(C, H, f, rounds, runlen, step):
         s.run(bool(rng.integers(2)), int(rng.integers(1, C + 1)), tag=f"random {k}")
     s.write(f)
 
-def large(C, H, f):
+def large(C, H, f, host=False):
     rng = np.random.default_rng(7); s = Script(C, H, full=True)
     s.weights(21, 0); s.xfill(22, 0); s.ln(rng.integers(6000, 9001, s.D), rng.integers(-2000, 2001, s.D))
+    if host:                         # the ends of the host address ranges, over the direct fill
+        for h, word, group in [(0, 0, 0), (H - 1, 4 * s.D - 1, C // 8 - 1)] + [
+                (k % H, k % 4 * s.D + int(rng.integers(s.D)), int(rng.integers(C // 8))) for k in range(16)]:
+            s.poke_weights(h, word, group, rng.integers(-128, 128, 8))
+        for n in (0, C - 4, C - 1): s.poke_x(n, rng.integers(-128, 128, s.D))
     calibrated(s, 1.5, causal=True, length=C - 3, tag="calibrated causal")
     recall(s, 23)
     s.write(f)
@@ -284,6 +307,8 @@ if __name__ == "__main__":
             o.write("        " + " ".join(f"8'd{k+i}: exp2_neg = 16'd{EXP[k+i]};" for i in range(4)) + "\n")
         o.write("    endcase\nendfunction\n")
     small(8, 4, "vec_c8h4.hex", 12, 395, 5)
+    small(8, 4, "vec_c8h4s.hex", 1, 395, [0, 60, 84, 100, 170, 230, 340, 346, 352, 358, 392])
     small(16, 2, "vec_c16h2.hex", 4, 498, 31)
+    large(32, 4, "vec_c32h4.hex", host=True)
     large(64, 4, "vec_c64h4.hex")
     large(16, 64, "vec_c16h64.hex")
