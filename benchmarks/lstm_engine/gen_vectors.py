@@ -7,7 +7,8 @@ fixed-point result is known to be an LSTM and not just what the hardware happens
 floating-point LSTM that runs freely on its own state is printed only: a recurrent network with random weights can
 amplify rounding errors.
 
-Writes vec_<cfg>_ops.hex (one operation per line, hex fields) and vec_<cfg>_exp.hex (expected output words):
+Writes the complete scripts vec_<cfg>_ops.hex and, for b and d, the short quick_<cfg>_ops.hex (one operation per line, hex
+fields), each with a matching _exp.hex (expected output words):
   c sel addr data     configuration write
   w seed sc n mode    weights of beats 0..n-1: mode 0 hash >>> sc, mode 1 constant seed[15:0]; through the port
   l seed sc n mode    the same, loaded straight into the weight memories
@@ -215,11 +216,11 @@ class Cfg:
         assert s.err < STEP_LIM, (what, s.err)
         s.err, s.free, s.ovf = 0.0, 0.0, 0
 
-    def write(s):
+    def write(s, prefix="vec"):
         s.sync()
-        open(f"vec_{s.name}_ops.hex", "w").write("\n".join(s.ops) + "\n")
-        open(f"vec_{s.name}_exp.hex", "w").write("\n".join(s.exp) + "\n")
-        print(f"{s.name}: {len(s.ops)} operations, {len(s.exp)} output words")
+        open(f"{prefix}_{s.name}_ops.hex", "w").write("\n".join(s.ops) + "\n")
+        open(f"{prefix}_{s.name}_exp.hex", "w").write("\n".join(s.exp) + "\n")
+        print(f"{prefix} {s.name}: {len(s.ops)} operations, {len(s.exp)} output words")
 
 
 def auto_shift(fan_in, sc, h_rms=0.35, z_rms=1.5):
@@ -336,7 +337,65 @@ def small(name, seed, sweep, **p):
             s.frame(t % 2, 0, s.x())            # in_first stays low: reset itself must restart the streams
         s.sync()
     s.report("after resets")
+    # 9. writes offered at the start of a frame to what its last layer reads at the end: they must wait for the frame
+    top, last = len(g) - 1, sum(g) * R - 1
+    for what in ("weight", "bias", "shift"):
+        for _ in range(2):
+            s.frame(0, 1, s.x() | 1)
+            s.op("b")
+            if what == "weight":
+                s.patch(s.nbeats - 1, 3, R - 1, Cc // 4 - 1, [int(v) for v in s.rng.integers(20000, 32768, 4)])
+            elif what == "bias":
+                b = s.rng.integers(-20000, 20000, 4)
+                s.bias[last] = b
+                s.op("c", 1, last, sum((int(v) & 0xFFFF) << (16 * i) for i, v in enumerate(b)))
+                s.split()
+            else:
+                s.shifts[top] += 1
+                s.op("c", 2, top, s.shifts[top] << 16 | g[top])
+            s.frame(0, 1, s.x() | 1)
+            s.sync()
+    s.report("writes during a frame")
     s.write()
+
+
+def quick(name, seed, **p):
+    """short run of one configuration: two layers, stalls, restarts, cell saturation, a reset in a frame"""
+    s = Cfg(name, seed=seed, **p)
+    R, Cc, S = s.ROWS, s.COLS, s.STREAMS
+    if name == "d":
+        s.model(2, [1, 1], [17, 17], (2024, 2, 0), port=False)
+        s.patch(0, 3, R - 1, 1, [32767, -32768, -100, 223])
+    else:
+        s.model(3, [2, 1], [auto_shift(3 * Cc + 2 * R, 2), auto_shift(3 * R, 2)], (11, 2, 0))
+    s.op("p", 57, 112)
+    for st in (S - 1, 0, S - 1):
+        s.frame(st, 0, s.x())
+    s.sync()
+    s.op("p", 0, 0)
+    s.frame(0, 1, s.x())
+    s.sync(True)
+    s.frame(0, 0, s.x())
+    s.reset(15, 1)
+    s.op("c", 3, 0, len(s.groups) << 16 | s.inb)
+    for st in (0, S - 1, S - 1):
+        s.frame(st, 0, s.x())
+    s.sync(True)
+    s.report("short run")
+    if name != "d":
+        # gates open and candidate at +-1: the cell grows by 1 per frame and saturates at 16
+        s.model(1, [1], [18], (0, 0, 1), port=False)
+        for r in range(R):
+            v = [32767, 32767, 32767, 32767 if r % 3 else -32768]
+            s.bias[r] = v
+            s.op("c", 1, r, sum((int(q) & 0xFFFF) << (16 * i) for i, q in enumerate(v)))
+        s.split()
+        for t in range(18):
+            s.frame(0, int(t == 0), s.x())
+        s.sync()
+        assert s.ovf > 0
+        s.report("short cell saturation")
+    s.write("quick")
 
 
 def default():
@@ -365,7 +424,13 @@ if __name__ == "__main__":
                        ("tanh Q3.12", tanh_fx(z, 12), np.tanh(z / 4096)),
                        ("tanh Q4.11", tanh_fx(z, 11), np.tanh(z / 2048))]:
         print(f"{nm}: largest error {np.max(np.abs(y - 32768 * ref)):.3f} LSB")
-    small("a", 1, True, ROWS=16, COLS=4, EL=4, WDEPTH=512, GROUPS=8, LAYERS=4, STREAMS=4, INBEATS=8)
-    small("b", 2, False, ROWS=32, COLS=8, EL=16, WDEPTH=128, GROUPS=4, LAYERS=4, STREAMS=8, INBEATS=4)
-    small("c", 3, False, ROWS=8, COLS=4, EL=8, WDEPTH=64, GROUPS=4, LAYERS=2, STREAMS=2, INBEATS=4)
+    A = dict(ROWS=16, COLS=4, EL=4, WDEPTH=512, GROUPS=8, LAYERS=4, STREAMS=4, INBEATS=8)
+    B = dict(ROWS=32, COLS=8, EL=16, WDEPTH=128, GROUPS=4, LAYERS=4, STREAMS=8, INBEATS=4)
+    C = dict(ROWS=8, COLS=4, EL=8, WDEPTH=64, GROUPS=4, LAYERS=2, STREAMS=2, INBEATS=4)
+    D = dict(ROWS=128, COLS=8, EL=16, WDEPTH=4096, GROUPS=32, LAYERS=8, STREAMS=64, INBEATS=64)
+    quick("b", 2, **B)
+    quick("d", 4, **D)
+    small("a", 1, True, **A)
+    small("b", 2, False, **B)
+    small("c", 3, False, **C)
     default()
