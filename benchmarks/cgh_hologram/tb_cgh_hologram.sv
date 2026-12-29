@@ -4,13 +4,17 @@
 //  - output pixels, order, number of beats, out_last, stability under stalls. arg U may be either neighbour
 //    if the exact value is within 0.0005 step of a rounding boundary (error of the CORDIC); counted. Frames
 //    with one point have many such pixels: their phase is a multiple of 1/8 step
-//  - angle of every sum before the rounding to 8 bits, within 0.0005 step of $atan2
+//  - angle before byte rounding, within 0.0005 step of $atan2 of each nonzero quantized sum
 //  - the fixed-point sums against the wave formula in real arithmetic, within the documented rounding
 //  - cos/sin table of two pixels, length of the table set-up, clocks per frame
 //  - busy in every clock: high in the set-up and from the start to the last beat taken, low otherwise
 //  - points of the next frame loaded while a frame runs, start ignored in a frame and in the set-up
 //  - frames started in the first clock in which busy is low
 //  - one-clock resets in frames and in the table set-up, each followed by complete frames or a table check
+// The ordinary run checks the setup boundary, both full-depth point banks, one or a few
+// cases of every item above on the 8 x 4 array and a two-block frame on the default array.
+// Define CGH_EXTENDED for the complete suite on both reduced arrays and all four default
+// frames, including the maximum coherent sum.
 `timescale 1ns/1ns
 
 module cgh_harness #(
@@ -19,6 +23,7 @@ module cgh_harness #(
 ) ();
     localparam int PW = $clog2(POINTS), ACC = 32 + PW, STEPS = COLS*ROWS/LANES;
     localparam int REG = 1 << (PW+2);
+    localparam int FIRST_START_EDGE = 2078;       // first rising edge with rst low is edge 1
     localparam real PI = 3.14159265358979323846;
     localparam real ANG_TOL = 0.0005;            // steps of 1/256 turn
 
@@ -134,7 +139,9 @@ module cgh_harness #(
     logic [8*LANES:0]     was;
     integer               g;
     logic                 live = 0;              // a frame was started and its last beat is not taken yet
-    integer               since = 0;             // clocks since the reset
+    integer               since = 0;             // completed rising edges since the last reset
+    wire                  setup_busy = since < FIRST_START_EDGE - 1;
+    wire                  expect_busy = setup_busy || live;
     always @(posedge clk) begin
         cyc <= cyc + 1;
         since <= rst ? 0 : since + 1;
@@ -142,9 +149,14 @@ module cgh_harness #(
         if (ended && !rst && cfg_valid && cfg_addr == (PW+3)'(REG + 4)) n_first = n_first + 1;
         if (rst && dut.ld[ROWS*COLS-1] === 1'b1) n_rcopy = n_rcopy + 1;   // reset while the read-out is armed
         if (rst) live <= 0;
-        else if (since > 0 && since < 2048) begin
-            if (busy !== 1'b1) fail("busy in the table set-up", busy, 1);
-        end else if (since > 2080 && busy !== live) fail("busy", busy, live);
+        else begin
+            if (busy !== expect_busy) fail("busy", busy, expect_busy);
+            if (cfg_valid && cfg_addr == (PW+3)'(REG + 4)) begin
+                if (since + 1 == FIRST_START_EDGE - 1 || since + 1 == FIRST_START_EDGE)
+                    $display("%m: start offered on edge %0d, busy=%b", since + 1, busy);
+                if (!expect_busy) live <= 1;
+            end
+        end
         out_ready <= (stall == 100) ? (cyc % 1500) >= 1400 : rnd(100) >= stall;
         if (rst) held <= 0;
         else begin
@@ -221,11 +233,17 @@ module cgh_harness #(
                     R[j] = rnd(1 << 26);
                 end
             end
+            load_points;
+        end
+    endtask
+
+    task load_points;
+        begin
             reference;
-            for (int j = 0; j < n; j++) begin
+            for (int j = 0; j < m_n; j++) begin
                 cfg(4*j, X[j]); cfg(4*j + 1, Y[j]); cfg(4*j + 2, R[j]); cfg(4*j + 3, {A[j][15:0], F[j][15:0]});
             end
-            cfg(REG, n); cfg(REG + 1, bx); cfg(REG + 2, by); cfg(REG + 3, mode * 64 + shift);
+            cfg(REG, m_n); cfg(REG + 1, m_bx); cfg(REG + 2, m_by); cfg(REG + 3, m_mode * 64 + m_shift);
             // must be ignored, in a frame and in the table set-up; not sent when the frame ends in this clock
             if (busy === 1'b1 && !(out_valid === 1'b1 && out_last)) cfg(REG + 4, 0);
         end
@@ -274,7 +292,6 @@ module cgh_harness #(
             end
             w_n = e_n; si = 0; ai = 0; oi = 0; n_frame = n_frame + 1;
             cfg(REG + 4, 0);
-            live <= 1;
             frame_start = cyc;
             @(posedge clk);
             if (busy !== 1'b1) fail("busy after start", busy, 1);
@@ -303,12 +320,9 @@ module cgh_harness #(
     endtask
 
     task check_setup;
-        integer c0;
         begin
-            c0 = cyc;
-            while (busy !== 1'b0 && cyc < c0 + 5000) @(posedge clk);
-            if (cyc - c0 < 2048 || cyc - c0 > 2080) fail("clocks of the table set-up", cyc - c0, 2078);
-            repeat (4) @(posedge clk);
+            while (since < FIRST_START_EDGE - 1) @(posedge clk);
+            @(negedge clk);                      // final local table write has committed
             for (int k = 0; k < 2048; k++) begin
                 if (dut.g_row[0].g_pix[0].u_pix.tab[k] !== {ts[k][15:0], tc[k][15:0]})
                     fail("table, first pixel", dut.g_row[0].g_pix[0].u_pix.tab[k], {ts[k][15:0], tc[k][15:0]});
@@ -379,18 +393,127 @@ module cgh_harness #(
         end
     endtask
 
-    task run_full;
+    // One case or a few of everything in run_small
+    task run_brief;
         begin
             run = 1;
             reset;
             check_setup;
-            prepare(0, 400, 2, 1, 0, 0);          launch;     // more points than read-out clocks
-            prepare(7, 40, 1, 2, 1, 26);          launch;
+            prepare(0, POINTS, 3, 2, 0, 0); launch; check_speed(POINTS, 6);
+            prepare(0, 1, 4, 3, 0, 0);      launch; check_speed(1, 12);
+            for (int s = 2; s <= 6; s++) begin
+                prepare(s, POINTS, 1, 1, 0, 0);           launch;
+                prepare(s, POINTS, 1, 1, 1, ACC - 9);     launch;
+            end
+            for (int s = 0; s < 64; s = s + 3) begin prepare(7, 1 + rnd(POINTS), 1, 1, 1, s); launch; end
+            for (int s = 8; s < 12; s++) begin prepare(s, 1, 1, 1, 1, 15); launch; end
+            for (int k = 0; k < 10; k++) begin
+                stall = (k % 5 == 0) ? 100 : (k % 5 == 1) ? 50 : (k % 5 == 2) ? 90 : 0;
+                prepare((k % 3 == 0) ? 1 : (k % 3 == 1) ? 7 : 0, (k % 4 == 0) ? 1 + rnd(3) : 1 + rnd(POINTS),
+                        1 + rnd(3), 1 + rnd(3), k % 2, 20 + rnd(16));
+                launch;
+            end
+            stall = 0;
+            prepare(0, 5, 2, 2, 0, 0); launch;
+            for (int k = 0; k < 6; k++) begin
+                stall = (k % 3 == 1) ? 50 : 0;
+                prepare((k % 2) ? 7 : 0, 1 + rnd(8), 2, 1 + rnd(2), k % 2, 20 + rnd(10)); launch_now;
+            end
             finish_frame;
-            prepare(2, POINTS, 1, 1, 0, 0);       launch;     // full scale of the accumulators
-            prepare(5, 100, 1, 1, 0, 0);          launch;
-            finish_frame;
+            if (n_first != 6) fail("starts in the first idle clock", n_first, 6);
+            for (int d = 0; d < 160; d = d + 4) begin
+                stall = (d % 16 == 12) ? 100 : 0;
+                prepare(0, 3, 2, 1, 0, 0); launch;
+                repeat (d) @(posedge clk);
+                reset;
+                stall = 0;
+                prepare(7, 1 + rnd(8), 1, 1, 0, 0); launch;
+                prepare(0, 2, 1, 2, 0, 0); launch;
+                finish_frame;
+            end
+            for (int d = 3; d < 18; d++) begin   // a reset in the set-up, then at every clock around its last entry
+                reset;
+                repeat ((d == 3) ? 1000 : 2064 + d) @(posedge clk);
+                reset;
+                check_setup;
+            end
+            prepare(0, 9, 2, 2, 0, 0); launch; finish_frame;
             repeat (200) @(posedge clk);
+            run = 0;
+        end
+    endtask
+
+    task run_full(input bit extended);
+        begin
+            run = 1;
+            reset;
+            check_setup;
+            if (extended) begin
+                prepare(0, 400, 2, 1, 0, 0); launch;         // more points than read-out clocks
+            end
+            prepare(7, 40, 1, 2, 1, 26); launch;
+            check_speed(40, 2);
+            if (extended) begin
+                prepare(2, POINTS, 1, 1, 0, 0); launch;      // full scale of the accumulators
+                prepare(5, 100, 1, 1, 0, 0); launch;
+                finish_frame;
+            end
+            repeat (200) @(posedge clk);
+            run = 0;
+        end
+    endtask
+
+    // Offer start on consecutive edges spanning the end of setup. The first point
+    // reads the last table word written, and both points contribute to every pixel.
+    task run_setup_boundary;
+        begin
+            run = 1;
+            reset;
+            m_n = 2; m_bx = 1; m_by = 1; m_mode = 0; m_shift = 0;
+            X[0] = 0; Y[0] = 0; R[0] = 0; A[0] = 30000; F[0] = 65504;
+            X[1] = 0; Y[1] = 0; R[1] = 0; A[1] = 5000;  F[1] = 16384;
+            load_points;
+            while (since < FIRST_START_EDGE - 2) @(negedge clk);
+            cfg(REG + 4, 0);
+            if (since + 1 != FIRST_START_EDGE - 1) fail("blocked start edge", since + 1, FIRST_START_EDGE - 1);
+            start_frame;                         // offer start again on the very next edge
+            if (since != FIRST_START_EDGE) fail("eligible start edge", since, FIRST_START_EDGE);
+            check_speed(2, 1);
+            run = 0;
+        end
+    endtask
+
+    // Exercise both physical banks at the default point depth using only two pixels.
+    task run_high_addresses;
+        longint component, expected_re;
+        integer phase;
+        begin
+            run = 1;
+            reset;
+            check_setup;
+            m_n = POINTS; m_bx = 1; m_by = 1; m_mode = 0; m_shift = 0;
+            component = (POINTS/2 - 1) * 64'sd65535 * 32767;
+            for (int bank = 0; bank < 2; bank++) begin
+                for (int j = 0; j < POINTS; j++) begin
+                    X[j] = 0; Y[j] = 0; R[j] = 0; A[j] = 65535;
+                    // Lower half on +real, upper half on +imaginary, final point on -real.
+                    if (j < POINTS/2) phase = 0;
+                    else if (j == POINTS - 1) phase = 32768;
+                    else phase = 16384;
+                    F[j] = phase + bank*16384;  // rotate the second bank by a quarter turn
+                end
+                load_points;
+                expected_re = bank == 0 ? component : -component;
+                for (int i = 0; i < e_n; i++) begin
+                    if (e_re[i] !== expected_re) fail("address fixture real", e_re[i], expected_re);
+                    if (e_im[i] !== component) fail("address fixture imaginary", e_im[i], component);
+                    if (e_val[i] !== 32 + 64*bank) fail("address fixture phase", e_val[i], 32 + 64*bank);
+                end
+                launch;
+                finish_frame;
+            end
+            // Any legal x, y, rho, amplitude and phase at every address, one frame per bank
+            repeat (2) begin prepare(7, POINTS, 1, 1, 0, 0); launch; finish_frame; end
             run = 0;
         end
     endtask
@@ -405,14 +528,30 @@ endmodule
 
 module tb_cgh_hologram;
     cgh_harness #(.COLS(8),  .ROWS(4),  .LANES(2), .POINTS(64)) u_small ();
+`ifdef CGH_EXTENDED
     cgh_harness #(.COLS(4),  .ROWS(16), .LANES(1), .POINTS(16)) u_tall ();
+`endif
     cgh_harness #(.COLS(64), .ROWS(32), .LANES(8), .POINTS(4096)) u_full ();
+    cgh_harness #(.COLS(2), .ROWS(1), .LANES(1), .POINTS(4096), .MAXPIX(2)) u_points ();
+    integer errors;
     initial begin
+        u_points.run_setup_boundary;
+        u_points.run_high_addresses; u_points.summary;
+        errors = u_points.errors;
+`ifdef CGH_EXTENDED
         u_small.run_small; u_small.summary;
         u_tall.run_small;  u_tall.summary;
-        u_full.run_full;   u_full.summary;
-        if (u_small.errors + u_tall.errors + u_full.errors == 0) $display("PASS");
-        else $display("FAIL %0d errors", u_small.errors + u_tall.errors + u_full.errors);
+        errors = errors + u_small.errors + u_tall.errors;
+        u_full.run_full(1);
+`else
+        u_small.run_brief; u_small.summary;
+        errors = errors + u_small.errors;
+        u_full.run_full(0);
+`endif
+        u_full.summary;
+        errors = errors + u_full.errors;
+        if (errors == 0) $display("PASS");
+        else $display("FAIL %0d errors", errors);
         $finish;
     end
     initial begin

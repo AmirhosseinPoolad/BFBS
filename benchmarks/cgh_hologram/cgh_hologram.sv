@@ -7,7 +7,8 @@
 //       phase_j(x,y) = rho_j * ((x - xj)^2 + (y - yj)^2) + fj,   rho_j = p^2 / (2 * wavelength * zj)
 //       U(x,y) = sum over j of Aj * exp(i * 2 pi * phase_j(x,y))
 //   Output per pixel, 8 bits:  mode 0  arg U, 256 steps per turn (kinoform); 0 for U = 0. The angle is
-//                                      within 0.0005 step of the exact one before it is rounded to 8 bits
+//                                      within 0.0005 step of atan2(Im U, Re U) for the nonzero quantized
+//                                      complex sum, measured before rounding the angle to a byte
 //                              mode 1  128 + (Re U >> shift), clipped to 0..255 (amplitude hologram)
 //   The frame is computed block by block (COLS x ROWS pixels), each block over all points.
 //
@@ -30,11 +31,13 @@
 //   bank again: points written before it have to be written again.
 // Output (out_valid & out_ready): LANES pixels per beat, leftmost in bits 7:0. Blocks in raster order,
 //   pixels of a block in raster order. out_last marks the final beat of the frame.
-// busy: high during the table set-up after reset (2048 + 30 clocks) and from the clock after start until
-//   the last beat has been taken.
+// Number rising edges after synchronous reset release starting at 1. At edges 1 through 2077,
+//   busy is sampled high and start is ignored. Edge 2078 can accept start and writes the final
+//   entry into each local table. After an accepted start, busy stays high through the last beat.
 // Speed without stalls: one block every max(points, COLS*ROWS/LANES + COLS + ROWS + 14) clocks. Blocks
 //   overlap: the sums are shifted out while the next block is computed.
-// Restrictions: COLS, ROWS, LANES, POINTS powers of two; LANES < COLS; COLS, ROWS <= 1024.
+// COLS, ROWS, LANES and POINTS are powers of two. LANES < COLS, COLS and ROWS <= 1024.
+// POINTS must be at least 2 so the configuration register selector has three bits.
 
 // t = rho*d*d + add with d = o + OFFSET pixels. Two multipliers, 5 clocks.
 module cgh_axis #(
