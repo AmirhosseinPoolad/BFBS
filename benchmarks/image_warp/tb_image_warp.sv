@@ -5,6 +5,9 @@
 //  - the output pixels are computed from the formulas in the header, with products u*A00 instead of running sums and with
 //    clamped coordinates instead of banks; every transferred pixel, user and last are compared.
 // Four pictures computed by gen_warp.py (checked there against floating point) are independent of this model.
+// The default run takes every test once, with fewer random frames. Its frames at the default size send only the first, middle and last
+// lines; the lines between are skipped in design and model, which hold the same known contents there. +extended runs the long selection
+// with complete 1024x768 frames.
 `timescale 1ns/1ps
 
 module warp_env #(
@@ -25,6 +28,7 @@ module warp_env #(
     task automatic err(input string s);
         errors++;
         if (errors <= 20) $display("env %0d @%0t ERROR %s", ID, $time, s);
+        if (errors == 1000) begin $display("FAIL: env %0d stopped after 1000 errors", ID); $finish; end
     endtask
 
     // ---------------------------------------------------------------- model state
@@ -565,6 +569,32 @@ module warp_env #(
         if (t2 - t1 != 99 + 37) err("frame period");
     endtask
 
+    // both buffers filled with a pattern that differs from pixel to pixel, in the design and in the model
+    function automatic logic [23:0] pattern(input int b, input int px, input int py);
+        pattern = 24'(px*40503) ^ 24'(py*69069) ^ (b ? 24'h5a3c96 : 24'h0);
+    endfunction
+    event prefill;
+    genvar gb, gp;
+    generate for (gb = 0; gb < 2; gb = gb + 1) begin : g_fb
+        for (gp = 0; gp < 4; gp = gp + 1) begin : g_fp
+            always @(prefill) for (int k = 0; k < MAX_W*MAX_H/4; k++)
+                dut.g_buf[gb].g_bank[gp].mem[k] = pattern(gb, 2*(k % (MAX_W/2)) + gp % 2, 2*(k / (MAX_W/2)) + gp / 2);
+        end
+    end endgenerate
+    task automatic fill_buffers();
+        for (int b = 0; b < 2; b++) for (int j = 0; j < MAX_H; j++) for (int i = 0; i < MAX_W; i++)
+            img[(b*MAX_H + j)*MAX_W + i] = pattern(b, i, j);
+        -> prefill;
+        @(negedge clk);
+    endtask
+    // a frame of the maximum size of which only lines 0..3, the middle four and the last four are sent
+    task automatic skipped_frame();
+        for (int j = 0; j < MAX_H; j++) if (j < 4 || (j >= MAX_H/2 - 2 && j < MAX_H/2 + 2) || j >= MAX_H - 4) begin
+            if (j == MAX_H/2 - 2 || j == MAX_H - 4) begin y = j; dut.wy = j; end
+            for (int i = 0; i < MAX_W; i++) put($urandom, i == 0 && j == 0, i == MAX_W - 1);
+        end
+    endtask
+
     task automatic start_up();
         repeat (3) @(negedge clk);
         pulse_rst();
@@ -611,13 +641,15 @@ module tb_image_warp;
     endtask
 
     int checks, errors;
+    bit extended;
     initial begin
+        extended = $test$plusargs("extended");
         e1.start_up();
         e1.timing();
         e1.flags();
         e1.size_change();
         e1.partial_sets();
-        e1.random_frames(300);
+        e1.random_frames(extended ? 300 : 80);
         e1.limits();
         e1.last_lines();
         e1.reset_sweep(1);
@@ -626,49 +658,78 @@ module tb_image_warp;
         sw(6'b000010);
         e2.start_up();
         e2.reference();
-        e2.random_frames(40);
+        e2.random_frames(extended ? 40 : 8);
         e2.report(0);
 
         sw(6'b000100);
         e3.start_up();
         e3.timing();
-        e3.random_frames(200);
+        e3.random_frames(extended ? 200 : 60);
         e3.report(0);
 
         sw(6'b001000);
         repeat (3) @(negedge clk4);
         e4.pulse_rst();
-        // lens correction of a full picture, half a turn (the last source line is needed first), reduction to a thumbnail
-        for (int i = 0; i < 17; i++) e4.cs[i] = 0;
-        e4.cs[0] = {16'd767, 16'd1023};
-        e4.cs[1] = 24'h102030;
-        e4.cs[2] = 268435456/800; e4.cs[4] = -1023*268435456/1600;
-        e4.cs[6] = 268435456/800; e4.cs[7] = -767*(268435456/1600);
-        e4.cs[8] = -262144; e4.cs[9] = 62915; e4.cs[10] = -5243; e4.cs[11] = 1049; e4.cs[12] = -734;
-        e4.cs[13] = 800*4096; e4.cs[14] = 800*4096; e4.cs[15] = 1023*2048; e4.cs[16] = 767*2048;
-        e4.load();
-        e4.frame(1024, 768);
-        for (int i = 8; i < 13; i++) e4.cs[i] = 0;
-        e4.cs[2] = -e4.cs[2]; e4.cs[4] = -e4.cs[4]; e4.cs[6] = -e4.cs[6]; e4.cs[7] = -e4.cs[7];
-        e4.load();
-        e4.frame(1024, 768);
-        e4.random_set(0, 1024, 768, 160, 120);
-        e4.cs[2] = 268435456/125; e4.cs[3] = 268435456/900; e4.cs[4] = -170000000; e4.cs[5] = 268435456/1000; e4.cs[6] = 268435456/125; e4.cs[7] = -130000000;
-        e4.cs[13] = 800*4096; e4.cs[14] = 800*4096; e4.cs[15] = 1023*2048; e4.cs[16] = 767*2048;
-        e4.load();
-        e4.frame(1024, 768);
+        if (extended) begin
+            // lens correction of a full picture, half a turn (the last source line is needed first), reduction to a thumbnail
+            for (int i = 0; i < 17; i++) e4.cs[i] = 0;
+            e4.cs[0] = {16'd767, 16'd1023};
+            e4.cs[1] = 24'h102030;
+            e4.cs[2] = 268435456/800; e4.cs[4] = -1023*(268435456/1600);
+            e4.cs[6] = 268435456/800; e4.cs[7] = -767*(268435456/1600);
+            e4.cs[8] = -262144; e4.cs[9] = 62915; e4.cs[10] = -5243; e4.cs[11] = 1049; e4.cs[12] = -734;
+            e4.cs[13] = 800*4096; e4.cs[14] = 800*4096; e4.cs[15] = 1023*2048; e4.cs[16] = 767*2048;
+            e4.load();
+            e4.frame(1024, 768);
+            for (int i = 8; i < 13; i++) e4.cs[i] = 0;
+            e4.cs[2] = -e4.cs[2]; e4.cs[4] = -e4.cs[4]; e4.cs[6] = -e4.cs[6]; e4.cs[7] = -e4.cs[7];
+            e4.load();
+            e4.frame(1024, 768);
+            e4.random_set(0, 1024, 768, 160, 120);
+            e4.cs[2] = 268435456/125; e4.cs[3] = 268435456/900; e4.cs[4] = -170000000; e4.cs[5] = 268435456/1000; e4.cs[6] = 268435456/125; e4.cs[7] = -130000000;
+            e4.cs[13] = 800*4096; e4.cs[14] = 800*4096; e4.cs[15] = 1023*2048; e4.cs[16] = 767*2048;
+            e4.load();
+            e4.frame(1024, 768);
+        end
+        else begin
+            e4.fill_buffers();
+            for (int i = 0; i < 17; i++) e4.cs[i] = 0;
+            e4.cs[1] = 24'h102030;
+            e4.cs[13] = 800*4096; e4.cs[14] = 800*4096; e4.cs[15] = 1023*2048; e4.cs[16] = 767*2048;
+            // seven lines of 1024 pixels, one source pixel per step, 127 1/3 lines apart and falling by almost four lines from left to
+            // right: they cross all lines that were sent. The second frame, in the other buffer, is read turned by 180 degrees
+            e4.cs[0] = {16'd6, 16'd1023};
+            e4.cs[2] = 268435456/800;     e4.cs[4] = -1023*(268435456/1600);
+            e4.cs[5] = 1307; e4.cs[6] = 42725977; e4.cs[7] = -767*(268435456/1600);
+            e4.load();
+            e4.skipped_frame();
+            for (int i = 2; i < 8; i++) e4.cs[i] = -e4.cs[i];
+            e4.load();
+            e4.skipped_frame();
+            // the whole picture with lens correction in 160x120, then rotated and reduced
+            e4.cs[0] = {16'd119, 16'd159};
+            e4.cs[2] = 268435456/125; e4.cs[3] = 0; e4.cs[4] = -159*(268435456/250);
+            e4.cs[5] = 0; e4.cs[6] = 268435456/125; e4.cs[7] = -119*(268435456/250);
+            e4.cs[8] = -262144; e4.cs[9] = 62915; e4.cs[10] = -5243; e4.cs[11] = 1049; e4.cs[12] = -734;
+            e4.load();
+            e4.skipped_frame();
+            for (int i = 8; i < 13; i++) e4.cs[i] = 0;
+            e4.cs[3] = 268435456/900; e4.cs[5] = 268435456/1000;
+            e4.load();
+            e4.skipped_frame();
+        end
         e4.report(0);
 
         sw(6'b010000);
         e5.start_up();
         e5.span();
-        e5.random_frames(12);
+        e5.random_frames(extended ? 12 : 3);
         e5.report(0);
 
         sw(6'b100000);
         e6.start_up();
         e6.span();
-        e6.random_frames(12);
+        e6.random_frames(extended ? 12 : 3);
         e6.report(0);
 
         checks = e1.checks + e2.checks + e3.checks + e4.checks + e5.checks + e6.checks;
