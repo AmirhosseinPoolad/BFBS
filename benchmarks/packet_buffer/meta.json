@@ -1,6 +1,6 @@
 {
   "name": "packet_buffer",
-  "domain": "Traffic management",
+  "domain": "Networking",
   "language": "SystemVerilog",
   "description": "Shared-memory packet buffer: 8192 cells of 64 bytes, 128 queues linked in block RAM, 128-bit streams, per-queue static and dynamic (share of free memory) admission thresholds with whole-packet drop and constant-time cell return, byte-based deficit round-robin scheduler",
   "verified": true,
