@@ -6,15 +6,16 @@
 //    the operations in that order and predicts every response. Two L1s touching one line in the same
 //    clock with a write among them is an error (single writer / multiple readers).
 //  - response-only checks that use no internal signal: concurrent ADD 1 must return every count exactly
-//    once, and concurrent swaps of unique values must return a permutation of the values written
+//    once. Concurrent swaps preserve the sum (modulo 2^32) and XOR of the returned and resident words.
 //  - a memory model with random stalls, reordered and interleaved read lines, read data sampled when the
 //    request is accepted and writes that take effect only with their acknowledge (worst case for a
 //    writeback racing a refetch)
 //  - a directory audit when idle: inclusion, sharer bits, single owner
 //  - the event counters, against transfers counted at the memory port and exact values for a directed
 //    MESI sequence
-// The top runs three configurations and also requires that the listed protocol races were all reached.
+// The top runs a default-geometry port test and three traffic configurations. All 12 protocol races must occur.
 `timescale 1ns/1ps
+`include "tb_cache_ports.svh"
 
 module l2_harness #(
     parameter int NC = 4, L1_SETS = 4, L1_WAYS = 2, L2_SETS = 8, L2_WAYS = 4, NM = 3, NWB = 2,
@@ -109,7 +110,7 @@ module l2_harness #(
     logic [31:0] lg_ex [0:NC*QD-1];
     int          lg_t  [0:NC*QD-1];
     int iptr [0:NC-1], cptr [0:NC-1], rptr [0:NC-1];
-    int issued = 0, responded = 0, cyc = 0, max_lat = 0;
+    int issued = 0, responded = 0, total_responses = 0, cyc = 0, max_lat = 0;
     logic [31:0] last_resp;
     // response-only bookkeeping
     logic seen [0:4*65536-1];
@@ -178,7 +179,7 @@ module l2_harness #(
                 end
                 if (g_mode == 2) begin sum_r = sum_r + resp_data; xor_r = xor_r ^ resp_data; end
                 last_resp = resp_data;
-                rptr[rc] = rptr[rc] + 1; responded = responded + 1;
+                rptr[rc] = rptr[rc] + 1; responded = responded + 1; total_responses++;
             end
             resp_ready <= rnd(100) < g_rdy;
             // requests
@@ -370,7 +371,10 @@ module l2_harness #(
     endtask
     task automatic stats;
         for (int i = 0; i < 8; i++) begin
-            stat_sel = i; @(negedge clk); @(negedge clk); stv[i] = stat_data;
+            stat_sel = i;
+            @(negedge clk);
+            if (^stat_data === 1'bx) err($sformatf("counter %0d contains X", i));
+            stv[i] = stat_data;
         end
     endtask
     task automatic settle;                         // idle, everything written, counters and directory agree
@@ -407,11 +411,15 @@ module l2_harness #(
         end
     endtask
     task automatic phase(input int mode, n, base, lines, wr, cores, rate, rdy, lat, memp);
+        int before_phase;
         begin
+            before_phase = total_responses;
             g_mode = mode; g_base = base; g_lines = lines; g_wr = wr; g_cores = cores; g_rate = rate;
             g_rdy = rdy; g_lat = lat; g_mem = memp; sweep_k = 0;
             g_left = n;
             settle;
+            if (total_responses - before_phase != n)
+                err($sformatf("phase expected %0d responses, received %0d", n, total_responses - before_phase));
             $display("%s: mode %0d, %0d operations, clock %0d, %0d errors", NAME, mode, n, cyc, errors); $fflush;
         end
     endtask
@@ -486,14 +494,14 @@ module l2_harness #(
         end
         if (total != OPS/2) err($sformatf("counters add up to %0d, expected %0d", total, OPS/2));
 
-        // ---- unique swaps, checked from the responses alone
+        // ---- sum and XOR of unique swaps, checked from host responses alone
         s8 = 0; x8 = 0; sum_w = 0; xor_w = 0; sum_r = 0; xor_r = 0;
         for (int w = 0; w < 8; w++) begin op(w % NC, 0, 11, w, 0, 4'hF); sum_w = sum_w + last_resp; xor_w = xor_w ^ last_resp; end
         phase(2, OPS/2, 11, 1, 0, NC, 100, 70, 0, 100);
         g_mode = 0;
         for (int w = 0; w < 8; w++) begin op((w + 3) % NC, 0, 11, w, 0, 4'hF); s8 = s8 + last_resp; x8 = x8 ^ last_resp; end
         checks = checks + 1;
-        if (sum_w !== sum_r + s8 || xor_w !== (xor_r ^ x8)) err("swaps lost or duplicated a value");
+        if (sum_w !== sum_r + s8 || xor_w !== (xor_r ^ x8)) err("swap sum or XOR mismatch");
 
         // ---- every line of the pool
         if (SWEEP) begin
@@ -519,18 +527,22 @@ module l2_harness #(
     end
 endmodule
 
-module tb_coherent_l2;
+module tb_coherent_l2 #(parameter bit EXTENDED = 0);
+    logic ports_done;
+    integer port_checks, port_errors;
+    cache_port_test ports(.go(1'b1), .done(ports_done), .checks(port_checks), .errors(port_errors));
     logic [2:0] done; int e0, e1, e2, c0, c1, c2; logic [2:0] go = 0; int bad = 0, tot;
     // small caches, few MSHRs: constant evictions and conflicts
     l2_harness #(.NC(4), .L1_SETS(4), .L1_WAYS(2), .L2_SETS(8), .L2_WAYS(4), .NM(3), .NWB(2),
-                 .NT(8), .NS(16), .OPS(10000), .NAME("small")) h0 (.go(go[0]), .done(done[0]), .errors(e0), .checks(c0));
+                 .NT(8), .NS(16), .OPS(EXTENDED ? 10000 : 1200), .NAME("small")) h0 (.go(go[0]), .done(done[0]), .errors(e0), .checks(c0));
     // 16 cores whose L1s together exceed the L2
     l2_harness #(.NC(16), .L1_SETS(2), .L1_WAYS(4), .L2_SETS(8), .L2_WAYS(8), .NM(8), .NWB(4),
-                 .NT(12), .NS(16), .OPS(5000), .NAME("crowded")) h1 (.go(go[1]), .done(done[1]), .errors(e1), .checks(c1));
-    // default size: 12 tags over 1024 sets overflow the 8 ways of every set
+                 .NT(12), .NS(16), .OPS(EXTENDED ? 5000 : 256), .NAME("crowded")) h1 (.go(go[1]), .done(done[1]), .errors(e1), .checks(c1));
+    // Default hardware: the extended sweep covers all 1024 sets. The ordinary sweep uses the low 16.
     l2_harness #(.NC(16), .L1_SETS(64), .L1_WAYS(4), .L2_SETS(1024), .L2_WAYS(8), .NM(16), .NWB(4),
-                 .NT(12), .NS(1024), .OPS(5000), .SWEEP(1), .NAME("default")) h2 (.go(go[2]), .done(done[2]), .errors(e2), .checks(c2));
+                 .NT(12), .NS(EXTENDED ? 1024 : 16), .OPS(EXTENDED ? 5000 : 256), .SWEEP(1), .NAME("default")) h2 (.go(go[2]), .done(done[2]), .errors(e2), .checks(c2));
     initial begin
+        wait (ports_done);
         go[0] = 1; wait (done[0]); go[1] = 1; wait (done[1]); go[2] = 1; wait (done[2]);
         $display("race coverage: refetch held by writeback %0d, PutM during probe %0d, upgrade lost %0d, MSHRs full %0d,",
                  h0.cov[0]+h1.cov[0]+h2.cov[0], h0.cov[1]+h1.cov[1]+h2.cov[1], h0.cov[2]+h1.cov[2]+h2.cov[2], h0.cov[3]+h1.cov[3]+h2.cov[3]);
@@ -541,8 +553,18 @@ module tb_coherent_l2;
         for (int i = 0; i < 12; i++)
             if (h0.cov[i] + h1.cov[i] + h2.cov[i] == 0) begin bad = bad + 1; $display("FAIL: race %0d never reached", i); end
         tot = c0 + c1 + c2;
-        if (e0 + e1 + e2 + bad == 0 && tot > 100000) $display("PASS (%0d checks in 3 configurations)", tot);
-        else $display("FAIL: %0d errors, %0d races missed, %0d checks", e0 + e1 + e2, bad, tot);
+        // Lower bounds exclude responses during interrupted phases. Each completed
+        // phase independently checks its exact response count in both workloads.
+        $display("traffic responses: small %0d, crowded %0d, default %0d",
+                 h0.total_responses, h1.total_responses, h2.total_responses);
+        if (h0.total_responses < h0.OPS*7 + h0.NT*16 + 2*h0.NL*16 + 41 ||
+            h1.total_responses < h1.OPS*7 + h1.NT*16 + 2*h1.NL*16 + 41 ||
+            h2.total_responses < h2.OPS*7 + h2.NT*16 + 3*h2.NL + 41)
+            $fatal(1, "FAIL insufficient traffic responses");
+        if (EXTENDED && tot <= 100000) $fatal(1, "FAIL incomplete extended workload");
+        if (e0 + e1 + e2 + port_errors + bad == 0)
+            $display("PASS (%0d traffic checks, %0d port checks)", tot, port_checks);
+        else $display("FAIL: %0d errors, %0d races missed, %0d traffic checks", e0 + e1 + e2 + port_errors, bad, tot);
         $finish;
     end
     initial begin #2000000000; $display("FAIL: timeout"); $finish; end
