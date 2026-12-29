@@ -138,6 +138,7 @@ def main():
             words.append(tag << 4 | kind << 1 | inv)
             words += [(x[n][1] & 0xffff) << 16 | x[n][0] & 0xffff for n in range(N) for x in ch]
             words += [y[n][i] & 0xffffffff for n in range(N) for y in X for i in (0, 1)]
+        assert worst[N] < N, "model too far from the definition"
         words.append(0xfedcba98)
         with open("n%d.hex" % N, "w") as f:
             f.write("".join("%x\n" % w for w in words))
