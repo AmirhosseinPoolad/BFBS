@@ -38,6 +38,7 @@ module tb_nvme_raid6_ctrl;
     wire                    rlast;
     wire                    resp_valid;
     wire [N_DRIVES-1:0]     crc_err_mask;
+    wire [4:0]              loc_drive_id;
     wire [7:0]              status;
 
     nvme_raid6_ctrl #(
@@ -63,6 +64,7 @@ module tb_nvme_raid6_ctrl;
         .rlast        (rlast),
         .resp_valid   (resp_valid),
         .crc_err_mask (crc_err_mask),
+        .loc_drive_id (loc_drive_id),
         .status       (status)
     );
 
@@ -147,6 +149,7 @@ module tb_nvme_raid6_ctrl;
     reg [STRIPE_BITS-1:0] rd_buf;
     reg [7:0]             last_status;
     reg [N_DRIVES-1:0]    last_crc_mask;
+    reg [4:0]             last_loc_drive_id;
     integer               err_cnt;
 
     task compute_golden_pq;
@@ -185,8 +188,9 @@ module tb_nvme_raid6_ctrl;
                 $display("FAIL: timeout waiting for resp_valid");
                 $finish;
             end
-            last_status   = status;
-            last_crc_mask = crc_err_mask;
+            last_status       = status;
+            last_crc_mask     = crc_err_mask;
+            last_loc_drive_id = loc_drive_id;
             @(posedge clk);
         end
     endtask
@@ -506,21 +510,47 @@ module tb_nvme_raid6_ctrl;
         end
 
         // -------------------------------------------------------------------
-        // Test 3: Silent corruption (valid CRC on drive 6, stale parity) -> pq_loc_valid == 1
+        // Test 3: Silent corruption (valid CRC on drive 6 & drive 13, stale parity)
+        //         -> pq_loc_valid == 1 and loc_drive_id identifies exact corrupted drive!
         // -------------------------------------------------------------------
         gen_rand_block(corrupt_blk);
         corrupt_blk = corrupt_blk ^ gold_data[0][6] ^ 512'hFACE_FEED;
         send_write_op(OP_WRITE_DRIVE, stripe_ids[0], 5'd6, corrupt_blk);
         send_simple_op(OP_VERIFY_STRIPE, stripe_ids[0], 5'd0, 5'd0, 5'd0);
         if (last_crc_mask !== 18'd0 || last_status[0] !== 1'b1 || last_status[1] !== 1'b1 ||
-            last_status[2] !== 1'b1 || last_status[3] !== 1'b0 || last_status[5] !== 1'b1 || last_status[7] !== 1'b0) begin
-            $display("FAIL: silent corruption locator mismatch: mask=%05x status=%02x", last_crc_mask, last_status);
+            last_status[2] !== 1'b1 || last_status[3] !== 1'b0 || last_status[5] !== 1'b1 ||
+            last_status[7] !== 1'b0 || last_loc_drive_id !== 5'd6) begin
+            $display("FAIL: silent corruption locator mismatch (drv 6): mask=%05x status=%02x loc=%0d",
+                     last_crc_mask, last_status, last_loc_drive_id);
             err_cnt = err_cnt + 1;
         end
-        send_simple_op(OP_RECOVER_1, stripe_ids[0], 5'd0, 5'd6, 5'd0);
+        send_simple_op(OP_RECOVER_1, stripe_ids[0], 5'd0, last_loc_drive_id, 5'd0);
         send_read_op(stripe_ids[0], 5'd6);
         if (rd_buf !== gold_data[0][6] || last_crc_mask !== 18'd0) begin
-            $display("FAIL: recovery after silent corruption failed");
+            $display("FAIL: recovery after silent corruption (drv 6) failed");
+            err_cnt = err_cnt + 1;
+        end
+        // Clean verify must report loc_drive_id == 5'h1F (no drive located)
+        send_simple_op(OP_VERIFY_STRIPE, stripe_ids[0], 5'd0, 5'd0, 5'd0);
+        if (last_status[7] !== 1'b1 || last_status[5] !== 1'b0 || last_loc_drive_id !== 5'h1F) begin
+            $display("FAIL: clean verify after silent recovery mismatch: status=%02x loc=%0d",
+                     last_status, last_loc_drive_id);
+            err_cnt = err_cnt + 1;
+        end
+        // Second silent-corruption localization check on drive 13
+        gen_rand_block(corrupt_blk);
+        corrupt_blk = corrupt_blk ^ gold_data[1][13] ^ 512'hDEAD_BEEF_1337;
+        send_write_op(OP_WRITE_DRIVE, stripe_ids[1], 5'd13, corrupt_blk);
+        send_simple_op(OP_VERIFY_STRIPE, stripe_ids[1], 5'd0, 5'd0, 5'd0);
+        if (last_crc_mask !== 18'd0 || last_status[5] !== 1'b1 || last_loc_drive_id !== 5'd13) begin
+            $display("FAIL: silent corruption locator mismatch (drv 13): mask=%05x status=%02x loc=%0d",
+                     last_crc_mask, last_status, last_loc_drive_id);
+            err_cnt = err_cnt + 1;
+        end
+        send_simple_op(OP_RECOVER_1, stripe_ids[1], 5'd0, last_loc_drive_id, 5'd0);
+        send_read_op(stripe_ids[1], 5'd13);
+        if (rd_buf !== gold_data[1][13] || last_crc_mask !== 18'd0) begin
+            $display("FAIL: recovery after silent corruption (drv 13) failed");
             err_cnt = err_cnt + 1;
         end
 

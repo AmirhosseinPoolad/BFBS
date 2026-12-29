@@ -58,17 +58,17 @@ module tb_rdma_roce_engine;
     always #5 clk = ~clk;
 
     initial begin
-        #200000;
+        #1200000;
         $display("FAIL: simulation timeout at t=%0t! tx_state=%0d rx_state=%0d tx_tvalid=%b rx_tready=%b",
                  $time, dut.tx_state, dut.rx_state, tx_tvalid, rx_tready);
         $finish;
     end
 
-    // Packet byte buffers
-    reg [7:0] tx_pkt   [0:511];
-    reg [7:0] exp_pkt  [0:511];
-    reg [7:0] rx_pkt   [0:511];
-    reg [7:0] save_pkt [0:511];
+    // Packet byte buffers (sized for full 4KB MTU + headers + ICRC)
+    reg [7:0] tx_pkt   [0:4351];
+    reg [7:0] exp_pkt  [0:4351];
+    reg [7:0] rx_pkt   [0:4351];
+    reg [7:0] save_pkt [0:4351];
     integer   tx_len;
     integer   save_len;
     integer   errors;
@@ -1096,8 +1096,146 @@ module tb_rdma_roce_engine;
             $display("FAIL [T8]: expected L1 QP cache hits > 0"); errors = errors + 1;
         end
 
+        // ====================================================================
+        // TEST 10: Regression Suite — 4KB Full-MTU Write, Unaligned VA,
+        //          >4KB Length NAK_INV, L1 MR Eviction Coherence, & SQ Window
+        // ====================================================================
+        // Configure QP 20 <-> QP 21 with credit_win = 2
+        config_qp(10'd20, 3'd3, 4'd3, 8'd2, 16'h0042, 24'd21, 32'h0A00_0002, 48'hAABB_CCDD_EEFF,
+                  24'h000100, 24'h000100);
+        config_qp(10'd21, 3'd3, 4'd3, 8'd2, 16'h0042, 24'd20, 32'h0A00_0001, 48'h0200_0000_0001,
+                  24'h000100, 24'h000100);
+        // MR for 4KB write: dma_base=0x0400 (words 0x400..0x5FF), len=4096
+        config_mr(2'd3, 1'b1, 4'b1111, 16'h0042, 32'h4096_0001, 48'h4000_0000_0000, 32'd4096, 16'h0400);
+
+        // 10a: Full 4096-byte MTU RDMA_WRITE_ONLY (exercises 10-bit rx_words_needed == 512)
+        dma_write64(16'h0800, 64'h1122_3344_5566_7788);
+        dma_write64(16'h09FF, 64'hCAFE_F00D_DEAD_C0DE); // word 511 (last 8 bytes of 4096B)
+        dma_write64(16'h0400, 64'h0000_0000_0000_0000);
+        dma_write64(16'h05FF, 64'h0000_0000_0000_0000);
+        push_wqe(10'd20, 8'h0A, 16'h0800, 48'h4000_0000_0000, 32'h4096_0001, 16'd4096, 24'h0A0001);
+        capture_tx_packet(1'b0, 1200, got);
+        if (!got || tx_len !== 4170) begin
+            $display("FAIL [T10a]: 4KB TX write len exp=4170 got=%0d (got=%0d)", tx_len, got);
+            errors = errors + 1;
+        end else begin
+            verify_tx_checksums("T10a_4KB_WRITE");
+        end
+        for (i = 0; i < tx_len; i = i + 1) rx_pkt[i] = tx_pkt[i];
+        inject_rx_packet(tx_len);
+        capture_tx_packet(1'b0, 1200, got); // ACK from QP 21
+        if (!got || tx_pkt[54] !== 8'h1F) begin
+            $display("FAIL [T10a]: expected positive ACK for 4KB write, got=%0d syn=%02x", got, tx_pkt[54]);
+            errors = errors + 1;
+        end
+        // Verify both first and 512th (last) 64-bit word committed cleanly into Host DMA BRAM!
+        begin : check_t10a_dma
+            reg [63:0] rd64;
+            dma_read64(16'h0400, rd64);
+            if (rd64 !== 64'h1122_3344_5566_7788) begin
+                $display("FAIL [T10a]: 4KB DMA word 0 exp=1122334455667788 got=%016x", rd64); errors = errors + 1;
+            end
+            dma_read64(16'h05FF, rd64);
+            if (rd64 !== 64'hCAFE_F00D_DEAD_C0DE) begin
+                $display("FAIL [T10a]: 4KB DMA word 511 exp=CAFEF00DDEADC0DE got=%016x", rd64); errors = errors + 1;
+            end
+        end
+        // Feed ACK back to QP 20
+        for (i = 0; i < tx_len; i = i + 1) rx_pkt[i] = tx_pkt[i];
+        inject_rx_packet(tx_len);
+        repeat (15) @(posedge clk);
+
+        // 10b: Unaligned VA (va_offset[2:0] != 0) must be rejected with NAK_ACC (0x62)
+        build_rx_write_pkt(24'd21, 24'h000101, 48'h4000_0000_0003, 32'h4096_0001, 16'd8, 8'hAA, plen);
+        inject_rx_packet(plen);
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_pkt[54] !== 8'h62) begin
+            $display("FAIL [T10b]: unaligned VA expected NAK_ACC(0x62), got=%0d syn=%02x", got, tx_pkt[54]);
+            errors = errors + 1;
+        end
+
+        // 10c: >4KB RETH dmalen must be rejected with NAK_INV (0x61)
+        build_rx_write_pkt(24'd21, 24'h000101, 48'h4000_0000_0000, 32'h4096_0001, 16'd8, 8'hBB, plen);
+        // Patch RETH dmalen (bytes 66..69) to 32'h0000_2000 (8192 bytes) and recompute ICRC
+        rx_pkt[66] = 8'h00; rx_pkt[67] = 8'h00; rx_pkt[68] = 8'h20; rx_pkt[69] = 8'h00;
+        begin : patch_t10c
+            reg [31:0] new_icrc;
+            new_icrc = golden_roce_icrc_rx(plen);
+            rx_pkt[plen-4] = new_icrc[7:0];
+            rx_pkt[plen-3] = new_icrc[15:8];
+            rx_pkt[plen-2] = new_icrc[23:16];
+            rx_pkt[plen-1] = new_icrc[31:24];
+        end
+        inject_rx_packet(plen);
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_pkt[54] !== 8'h61) begin
+            $display("FAIL [T10c]: >4KB dmalen expected NAK_INV(0x61), got=%0d syn=%02x", got, tx_pkt[54]);
+            errors = errors + 1;
+        end
+
+        // 10d: L1 MR cache coherence on way eviction (overwrite way 3 in same hash set with new rkey)
+        // rkey_hash(32'h4096_0001) == rkey_hash(32'h4096_0100) since (0x4096^0x0001) vs (0x4196^0x0101)
+        // Use rkey 32'h4097_0000 which hashes to exact same 8-bit set: (0x00^0x00^0x97^0x40)==(0x01^0x00^0x96^0x40)
+        config_mr(2'd3, 1'b1, 4'b1111, 16'h0042, 32'h4097_0000, 48'h5000_0000_0000, 32'd4096, 16'h0600);
+        // Old rkey 32'h4096_0001 was cached in L1 during 10a/10b; it MUST now be invalidated -> NAK_ACC!
+        build_rx_write_pkt(24'd21, 24'h000101, 48'h4000_0000_0000, 32'h4096_0001, 16'd8, 8'hCC, plen);
+        inject_rx_packet(plen);
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_pkt[54] !== 8'h62) begin
+            $display("FAIL [T10d]: evicted L1 MR rkey expected NAK_ACC(0x62), got=%0d syn=%02x", got, tx_pkt[54]);
+            errors = errors + 1;
+        end
+
+        // 10e: SQ window/credit enforcement (credit_win=2) + cumulative ACK draining 3rd queued WQE
+        @(negedge clk); tx_tready = 1'b0;
+        push_wqe(10'd20, 8'h0A, 16'h0800, 48'h5000_0000_0000, 32'h4097_0000, 16'd8, 24'h0A0010);
+        push_wqe(10'd20, 8'h0A, 16'h0800, 48'h5000_0000_0008, 32'h4097_0000, 16'd8, 24'h0A0011);
+        push_wqe(10'd20, 8'h0A, 16'h0800, 48'h5000_0000_0010, 32'h4097_0000, 16'd8, 24'h0A0012);
+        // First 2 WQEs (PSN 0x101, 0x102) transmit immediately
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_pkt[53] !== 8'h01) begin
+            $display("FAIL [T10e]: expected WQE1 PSN 0x101, got=%0d psn=%02x", got, tx_pkt[53]); errors = errors + 1;
+        end
+        for (i = 0; i < tx_len; i = i + 1) save_pkt[i] = tx_pkt[i];
+        save_len = tx_len;
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_pkt[53] !== 8'h02) begin
+            $display("FAIL [T10e]: expected WQE2 PSN 0x102, got=%0d psn=%02x", got, tx_pkt[53]); errors = errors + 1;
+        end
+        // 3rd WQE MUST stall while 2 packets are unacked (credit_win=2)!
+        for (i = 0; i < tx_len; i = i + 1) rx_pkt[i] = tx_pkt[i]; // hold pkt2 in rx_pkt
+        begin : check_win_stall
+            integer p2_len;
+            p2_len = tx_len;
+            capture_tx_packet(1'b0, 40, got);
+            if (got) begin
+                $display("FAIL [T10e]: 3rd WQE transmitted despite credit_win=2 full!"); errors = errors + 1;
+            end
+            // Now deliver pkt1 then pkt2 to QP 21, capture QP 21's ACK for PSN 0x102 (cumulative!)
+            for (i = 0; i < save_len; i = i + 1) exp_pkt[i] = rx_pkt[i]; // save pkt2
+            for (i = 0; i < save_len; i = i + 1) rx_pkt[i] = save_pkt[i];
+            inject_rx_packet(save_len);
+            capture_tx_packet(1'b0, 200, got); // discard ACK(0x101) to test cumulative ACK(0x102)
+            for (i = 0; i < p2_len; i = i + 1) rx_pkt[i] = exp_pkt[i];
+            inject_rx_packet(p2_len);
+            capture_tx_packet(1'b0, 200, got); // ACK(0x102)
+            if (!got || tx_pkt[54] !== 8'h1F || tx_pkt[53] !== 8'h02) begin
+                $display("FAIL [T10e]: expected ACK(0x102), got=%0d syn=%02x psn=%02x", got, tx_pkt[54], tx_pkt[53]);
+                errors = errors + 1;
+            end
+            // Feed cumulative ACK(0x102) to QP 20 -> frees both slots & unblocks 3rd WQE (PSN 0x103)!
+            for (i = 0; i < tx_len; i = i + 1) rx_pkt[i] = tx_pkt[i];
+            inject_rx_packet(tx_len);
+            capture_tx_packet(1'b0, 200, got);
+            if (!got || tx_pkt[53] !== 8'h03) begin
+                $display("FAIL [T10e]: 3rd WQE (PSN 0x103) failed to unblock after cumulative ACK, got=%0d psn=%02x",
+                         got, tx_pkt[53]);
+                errors = errors + 1;
+            end
+        end
+
         if (errors == 0) begin
-            $display("PASS: rdma_roce_engine all 9 test suites passed (QP cache hits=%0d)", cnt_r);
+            $display("PASS: rdma_roce_engine all 10 test suites passed (QP cache hits=%0d)", cnt_r);
         end else begin
             $display("FAIL: rdma_roce_engine failed with %0d errors", errors);
         end

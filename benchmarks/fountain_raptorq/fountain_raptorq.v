@@ -938,7 +938,10 @@ module fountain_raptorq #(
                     deg_rem  <= (raw_deg_v > cfg_k) ? cfg_k : raw_deg_v;
 
                     b_init_v  = {1'b0, prng_r[15:10]};
-                    b_idx    <= (b_init_v >= cfg_k) ? (b_init_v - cfg_k) : b_init_v[5:0];
+                    if (b_init_v >= cfg_k) b_init_v = b_init_v - cfg_k;
+                    if (b_init_v >= cfg_k) b_init_v = b_init_v - cfg_k;
+                    if (b_init_v >= cfg_k) b_init_v = b_init_v - cfg_k;
+                    b_idx    <= (b_init_v >= cfg_k) ? 6'd0 : b_init_v[5:0];
 
                     a_raw_v   = {1'b0, prng_r[20:16], 1'b1};
                     a_step   <= (a_raw_v >= cfg_k) ? 6'd1 : a_raw_v[5:0];

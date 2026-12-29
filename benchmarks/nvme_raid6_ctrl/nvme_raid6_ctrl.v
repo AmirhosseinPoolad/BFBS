@@ -1,16 +1,17 @@
-// Hardware NVMe RAID-6 (P+Q Reed-Solomon over GF(2^8), primitive polynomial 0x11D)
-// Dual-Parity Stripe Controller & 2-Disk Degraded Reconstruction Engine.
+// Hardware RAID-6 (P+Q Reed-Solomon over GF(2^8), primitive polynomial 0x11D)
+// Storage Stripe Controller & 2-Disk Degraded Reconstruction Engine with
+// 64-bit CRC-32C DIF Protection Information and Silent-Corruption Drive Locator.
 //
 // Features:
 //  - 16 data drives (0..15) + 2 parity drives (P = 16, Q = 17), 18 drives total.
 //  - 64-byte (512-bit) parallel stripe processing across all 18 drives per pass.
 //  - 256-stripe banked synchronous BRAM cache per drive (18 x 256 x 512b data +
-//    18 x 256 x 64b NVMe T10-DIF Protection Information: CRC-32C + AppTag + RefTag).
-//  - Exact T10-DIF Castagnoli CRC-32C (0x1EDC6F41, reflected 0x82F63B78, init ~0,
+//    18 x 256 x 64b DIF Protection Information: CRC-32C + AppTag + RefTag).
+//  - Exact Castagnoli CRC-32C (0x1EDC6F41, reflected 0x82F63B78, init ~0,
 //    final XOR ~0): streaming 64-bit/cycle on host I/O + 18 parallel 512-bit
 //    verification pipelines + 2 parallel 512-bit parity/recovery CRC generators.
 //  - Pipelined P+Q Reed-Solomon encoder/syndrome engine + 16-drive single-error
-//    silent-corruption syndrome locator (Q_syn == g^k * P_syn).
+//    silent-corruption syndrome locator outputting exact drive ID (loc_drive_id).
 //  - Pipelined 64-byte parallel 2-drive simultaneous degraded reconstruction engine
 //    handling all 4 erasure cases: (D_x, D_y), (D_x, P), (D_x, Q), and (P, Q).
 //  - Partial-stripe Read-Modify-Write (RMW) delta-P/Q update and DIF Guard fault
@@ -878,9 +879,10 @@ module nvme_raid6_ctrl #(
     output reg                      rvalid,
     output reg                      rlast,
 
-    // Completion status & per-drive T10-DIF error mask
+    // Completion status, silent-error located drive ID, & per-drive DIF error mask
     output reg                      resp_valid,
     output reg  [N_DATA+1:0]        crc_err_mask,
+    output reg  [4:0]               loc_drive_id,
     output reg  [7:0]               status
 );
     localparam N_DRIVES    = N_DATA + 2;          // 18 (0..15 data, 16=P, 17=Q)
@@ -1261,10 +1263,19 @@ module nvme_raid6_ctrl #(
     wire [DIF_BITS-1:0] rd_exp_dif   = {3'b000, cur_drive, cur_stripe, DIF_APP_TAG, rd_crc_final};
     wire                rd_crc_bad   = (rdif_reg != rd_exp_dif);
 
-    // Verify-stripe summary flags
+    // Verify-stripe summary flags & one-hot silent-corruption drive encoder
     wire                vfy_crc_any  = |vfy_err_vec;
     wire                vfy_pq_err   = p_err | q_err;
     wire                vfy_loc_ok   = p_err & q_err & (|loc_match);
+    reg  [4:0]          loc_drive_enc;
+    integer             le;
+    always @(*) begin
+        loc_drive_enc = 5'h1F;
+        for (le = 0; le < N_DATA; le = le + 1) begin
+            if (loc_match[le])
+                loc_drive_enc = le[4:0];
+        end
+    end
 
     // -----------------------------------------------------------------------
     // Main Controller FSM
@@ -1300,6 +1311,7 @@ module nvme_raid6_ctrl #(
             rlast          <= 1'b0;
             resp_valid     <= 1'b0;
             crc_err_mask   <= {N_DRIVES{1'b0}};
+            loc_drive_id   <= 5'h1F;
             status         <= 8'd0;
         end else begin
             // Default pulse clears
@@ -1479,6 +1491,7 @@ module nvme_raid6_ctrl #(
 
                 S_VFY_DONE: begin
                     crc_err_mask <= vfy_err_vec;
+                    loc_drive_id <= vfy_loc_ok ? loc_drive_enc : 5'h1F;
                     status <= {
                         ~(vfy_crc_any | vfy_pq_err), // [7] op_ok
                         1'b0,                         // [6] op_err

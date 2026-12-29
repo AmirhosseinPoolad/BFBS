@@ -1,3 +1,5 @@
+`timescale 1ns/1ps
+
 // =============================================================================
 // ambisonic_hoa_dec.v
 // 3rd-Order Higher-Order Ambisonics (HOA, 16 ACN/SN3D channels) Dual-Band

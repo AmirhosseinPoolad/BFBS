@@ -1,5 +1,5 @@
 // NIST Round-4 Post-Quantum KEM BIKE Black-Gray-Flip (BGF) QC-MDPC Decoder
-// Ring: F_2[X] / (X^R - 1), default prime R = 1021 (2 is primitive mod 1021),
+// Ring: F_2[X] / (X^R - 1), default prime R = 1021 (ord_1021(2) = 340),
 // column weight DV = 15 per secret polynomial H0, H1, PAR = 64 bits per chunk.
 //
 // Features:

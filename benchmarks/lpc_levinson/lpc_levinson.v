@@ -1,3 +1,5 @@
+`timescale 1ns/1ps
+
 // 12th-Order Speech Linear Predictive Coding (LPC) Analyzer & Lattice Residual Filter
 // Implements a complete fixed-point speech analysis front-end (GSM/CELP/Speex/FLAC style):
 //   1. Frame Buffer (256x16 BRAM), Pre-Emphasis Filter (x'[n] = x[n] - alpha*x[n-1]),

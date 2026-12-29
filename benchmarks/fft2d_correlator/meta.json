@@ -4,5 +4,5 @@
   "language": "Verilog",
   "description": "2D 64x64 complex radix-4 FFT + spectral matched-filter + 2D IFFT fast-convolution correlator with 4-lane parallel 64-point radix-4 pipelines, block-diagonal conflict-free transpose BRAMs, 64-way Q1.14 spectral multiplier bank, and 2D peak/SNR detector",
   "verified": true,
-  "notes": "Verified at full N=64 against double-precision 2D DFT/IDFT golden reference: 2D spatial shift localization (dx=19,dy=41), delta-kernel roundtrip IFFT(FFT(I))==I across 4096 pixels, and phase-modulated shift (dx=53,dy=7) with hardware kernel conjugation and runtime twiddle writeback"
+  "notes": "Verified at full N=64 against double-precision 2D DFT/IDFT golden reference: 2D spatial shift localization (dx=19,dy=41), delta-kernel roundtrip IFFT(FFT(I))==I across 4096 pixels, phase-modulated shift (dx=53,dy=7) with hardware kernel conjugation and runtime twiddle writeback, and full-scale sh==2 butterfly saturation guard"
 }

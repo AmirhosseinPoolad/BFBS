@@ -10,10 +10,10 @@
 // Tests:
 //   1. Uniform Flow Equilibrium (periodic & transmissive) -> bit-exact match
 //      across all 16x16x4 cells + exact mass/energy conservation telemetry
-//   2. 1D Sod Shock Tube along X (transmissive, 6 RK3 steps) -> vs real golden
-//   3. 1D Sod Shock Tube along Y (transmissive, 6 RK3 steps) -> vs real golden
+//   2. 1D Sod Shock Tube along X (transmissive, 4 RK3 steps) -> vs real golden
+//   3. 1D Sod Shock Tube along Y (transmissive, 4 RK3 steps) -> vs real golden
 //      + exact X/Y rotational symmetry check
-//   4. 2D Periodic Coupled Vortex + Blast Perturbation (6 RK3 steps) -> vs
+//   4. 2D Periodic Coupled Vortex + Blast Perturbation (4 RK3 steps) -> vs
 //      real golden + hardware mass/energy conservation telemetry verification
 // Pure Verilog-2005.
 // ============================================================================

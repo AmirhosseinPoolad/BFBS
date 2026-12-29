@@ -534,7 +534,7 @@ module roce_qp_cache #(
     reg [ENTRIES*64-1:0]      c_cfg1;
     reg [3:0]                 repl_ptr;
 
-    integer ia, ib, iu;
+    integer ia, ib, iu, iw;
     reg               upd_hit;
     reg [3:0]         upd_hit_idx;
 
@@ -584,17 +584,29 @@ module roce_qp_cache #(
             c_cfg1   <= {(ENTRIES*64){1'b0}};
         end else if (upd_en) begin
             if (upd_inval_only) begin
-                if (upd_hit)
-                    c_valid[upd_hit_idx] <= 1'b0;
+                if (upd_hit) begin
+                    for (iw = 0; iw < ENTRIES; iw = iw + 1) begin
+                        if (iw[3:0] == upd_hit_idx)
+                            c_valid[iw] <= 1'b0;
+                    end
+                end
             end else if (upd_hit) begin
-                c_cfg0[upd_hit_idx*64 +: 64] <= upd_cfg0;
-                c_cfg1[upd_hit_idx*64 +: 64] <= upd_cfg1;
+                for (iw = 0; iw < ENTRIES; iw = iw + 1) begin
+                    if (iw[3:0] == upd_hit_idx) begin
+                        c_cfg0[iw*64 +: 64] <= upd_cfg0;
+                        c_cfg1[iw*64 +: 64] <= upd_cfg1;
+                    end
+                end
             end else begin
-                c_valid[repl_ptr]                <= 1'b1;
-                c_tag[repl_ptr*QP_BITS +: QP_BITS] <= upd_qp;
-                c_cfg0[repl_ptr*64 +: 64]        <= upd_cfg0;
-                c_cfg1[repl_ptr*64 +: 64]        <= upd_cfg1;
-                repl_ptr                         <= repl_ptr + 4'd1;
+                for (iw = 0; iw < ENTRIES; iw = iw + 1) begin
+                    if (iw[3:0] == repl_ptr) begin
+                        c_valid[iw]                  <= 1'b1;
+                        c_tag[iw*QP_BITS +: QP_BITS] <= upd_qp;
+                        c_cfg0[iw*64 +: 64]          <= upd_cfg0;
+                        c_cfg1[iw*64 +: 64]          <= upd_cfg1;
+                    end
+                end
+                repl_ptr <= repl_ptr + 4'd1;
             end
         end
     end
@@ -731,12 +743,13 @@ module roce_mr_table #(
     wire [31:0] sel_length   = sel_entry[47:16];
     wire [15:0] sel_dma_base = sel_entry[15:0];
 
-    // Wrap-safe 48-bit VA bounds check
+    // Wrap-safe 48-bit VA bounds & 8-byte DMA word alignment check
     wire        va_canonical = (s1_va[63:48] == 16'd0);
     wire        va_ge_base   = (s1_va[47:0] >= sel_base_va);
     wire [47:0] va_offset    = s1_va[47:0] - sel_base_va;
+    wire        va_aligned   = (va_offset[2:0] == 3'd0);
     wire [48:0] va_end_off   = {1'b0, va_offset} + {17'd0, s1_dmalen};
-    wire        bounds_ok    = va_canonical && va_ge_base && (va_end_off <= {17'd0, sel_length});
+    wire        bounds_ok    = va_canonical && va_ge_base && va_aligned && (va_end_off <= {17'd0, sel_length});
     wire        pd_ok        = (sel_pd == s1_pd);
     wire        perm_ok      = ((sel_perm & s1_perm_mask) == s1_perm_mask);
     wire        all_ok       = any_way_hit && sel_valid && pd_ok && perm_ok && bounds_ok;
@@ -769,12 +782,14 @@ module roce_mr_table #(
                     init_idx <= init_idx + {{(MR_SET_BITS-1){1'b0}}, 1'b1};
             end
 
-            // Coherent L1 MR cache update/invalidate on CSR write
+            // Coherent L1 MR cache update/invalidate on CSR write (also invalidates evicted set entries)
             if (wr_en) begin
                 for (j = 0; j < CACHE_NUM; j = j + 1) begin
                     if (mc_valid[j] && (mc_rkey[j*32 +: 32] == wr_rkey)) begin
                         mc_valid[j]                      <= wr_valid;
                         mc_entry[j*ENTRY_W +: ENTRY_W]   <= wr_pack;
+                    end else if (mc_valid[j] && (rkey_hash(mc_rkey[j*32 +: 32]) == wr_set)) begin
+                        mc_valid[j]                      <= 1'b0;
                     end
                 end
             end else if (s1_valid && !s1_cache_hit && (m0_hit || m1_hit || m2_hit || m3_hit)) begin
@@ -1310,8 +1325,9 @@ module rdma_roce_engine #(
     reg        rx_hdr_ok;
     reg        rx_icrc_ok;
     reg [15:0] rx_eff_dmalen;
-    reg [8:0]  rx_words_needed;
-    reg [8:0]  rx_words_written;
+    reg [9:0]  rx_words_needed;
+    reg [9:0]  rx_words_written;
+    reg [23:0] rx_ack_clr_psn;
     reg [47:0] rx_pay_hold;
     reg [15:0] rx_commit_dma_addr;
     reg [8:0]  rx_commit_word_idx;
@@ -1900,9 +1916,9 @@ module rdma_roce_engine #(
             desc_wdata = {1'b1, tx_opcode, tx_psn, tx_dma_base, tx_rtx_alloc_ptr,
                           tx_dmalen, tx_rkey, tx_rem_va, tx_wr_id, 7'd0};
         end else if (rx_state == RX_ACK_DONE) begin
-            // Clear valid bit on completed/ACKed descriptor
+            // Clear valid bit on each completed/ACKed descriptor (cumulative ACK safe)
             desc_we    = 1'b1;
-            desc_waddr = {rx_bth_dst_qp[9:0], rx_bth_psn[WIN_BITS-1:0]};
+            desc_waddr = {rx_bth_dst_qp[9:0], rx_ack_clr_psn[WIN_BITS-1:0]};
             desc_wdata = 192'd0;
         end
 
@@ -2198,8 +2214,11 @@ module rdma_roce_engine #(
     // Priority: 1. ACK/NAK (resp_fifo) > 2. Read Resp (rresp_fifo)
     //         > 3. Retransmit (rtx_trig_fifo) > 4. New SQ WQE (wqe_fifo)
     // ------------------------------------------------------------------------
-    wire [23:0] tx_inflight_cnt = tx_sq_psn - tx_sq_una_psn;
-    wire [23:0] tx_rtx_diff     = tx_rtx_cur_psn - tx_sq_una_psn;
+    wire [23:0] tx_inflight_cnt   = tx_sq_psn - tx_sq_una_psn;
+    wire [23:0] tx_fetch_inflight = qp_sq_tx_q[63:40] - qp_sq_tx_q[39:16];
+    wire [23:0] tx_fetch_win_lim  = ((qp_sq_tx_q[15:8] == 8'd0) || (qp_sq_tx_q[15:8] > 8'd8))
+                                    ? 24'd8 : {16'd0, qp_sq_tx_q[15:8]};
+    wire [23:0] tx_rtx_diff       = tx_rtx_cur_psn - tx_sq_una_psn;
     wire [15:0] tx_words_alloc  = (tx_eff_dmalen + 16'd7) >> 3;
 
     always @(posedge clk or negedge rst_n) begin
@@ -2335,8 +2354,8 @@ module rdma_roce_engine #(
                             tx_rtx_first   <= 1'b1;
                             rtx_trig_rd_en <= 1'b1;
                             tx_state       <= TX_FETCH_QP;
-                        end else if (!wqe_empty) begin
-                            // Priority 4: New SQ WQE
+                        end else if (!wqe_empty && !wqe_rd_en) begin
+                            // Priority 4: Peek New SQ WQE (popped in TX_FETCH_QP2 once window space is verified)
                             tx_src      <= 2'd3;
                             tx_qp_idx   <= wqe_rd_data[159:150];
                             tx_opcode   <= wqe_rd_data[149:142];
@@ -2345,7 +2364,6 @@ module rdma_roce_engine #(
                             tx_rkey     <= wqe_rd_data[77:46];
                             tx_dmalen   <= wqe_rd_data[45:30];
                             tx_wr_id    <= wqe_rd_data[29:6];
-                            wqe_rd_en   <= 1'b1;
                             tx_state    <= TX_FETCH_QP;
                         end
                     end
@@ -2364,7 +2382,8 @@ module rdma_roce_engine #(
                         tx_qp_state     <= qpc_a_cfg1[7:5];
                         tx_qp_max_retry <= qpc_a_cfg1[4:1];
                         tx_ack_req_en   <= qpc_a_cfg1[0];
-                        cnt_qp_cache_hits <= cnt_qp_cache_hits + 16'd1;
+                        if (!((tx_src == 2'd3) && (tx_fetch_inflight >= tx_fetch_win_lim)))
+                            cnt_qp_cache_hits <= cnt_qp_cache_hits + 16'd1;
                     end else begin
                         tx_rem_mac      <= qp_cfg0_tx_q[63:16];
                         tx_rem_ip       <= qp_cfg1_tx_q[63:32];
@@ -2383,12 +2402,17 @@ module rdma_roce_engine #(
                         // Retransmit check
                         tx_state <= TX_RTX_CHECK;
                     end else if (tx_src == 2'd3) begin
-                        // New SQ WQE: validate RTS state & window space
+                        // New SQ WQE: validate RTS state & in-flight window/credit space
                         if ((qpc_a_hit ? qpc_a_cfg1[7:5] : qp_cfg1_tx_q[7:5]) != QP_RTS) begin
-                            tx_state <= TX_IDLE;
+                            wqe_rd_en <= 1'b1; // discard WQE for non-RTS QP
+                            tx_state  <= TX_IDLE;
+                        end else if (tx_fetch_inflight >= tx_fetch_win_lim) begin
+                            // SQ window full: keep WQE queued so ACKs/ReadResps/RTX can drain
+                            tx_state  <= TX_IDLE;
                         end else begin
-                            tx_psn   <= qp_sq_tx_q[63:40];
-                            tx_state <= TX_PREP;
+                            wqe_rd_en <= 1'b1;
+                            tx_psn    <= qp_sq_tx_q[63:40];
+                            tx_state  <= TX_PREP;
                         end
                     end else begin
                         // ACK/NAK or Read Response
@@ -2601,7 +2625,7 @@ module rdma_roce_engine #(
 
     always @(*) begin
         stage_we    = 1'b0;
-        stage_waddr = rx_words_written;
+        stage_waddr = rx_words_written[8:0];
         stage_wdata = 64'd0;
         if (rx_fire && (rx_state == RX_RECV)) begin
             if (rx_is_write_op && (rx_beat_cnt >= 10'd9) && (rx_words_written < rx_words_needed)) begin
@@ -2646,8 +2670,9 @@ module rdma_roce_engine #(
             rx_hdr_ok           <= 1'b1;
             rx_icrc_ok          <= 1'b0;
             rx_eff_dmalen       <= 16'd0;
-            rx_words_needed     <= 9'd0;
-            rx_words_written    <= 9'd0;
+            rx_words_needed     <= 10'd0;
+            rx_words_written    <= 10'd0;
+            rx_ack_clr_psn      <= 24'd0;
             rx_pay_hold         <= 48'd0;
             rx_commit_dma_addr  <= 16'd0;
             rx_commit_word_idx  <= 9'd0;
@@ -2724,8 +2749,8 @@ module rdma_roce_engine #(
                         rx_ip_csum_acc   <= 20'd0;
                         rx_hdr_ok        <= 1'b1;
                         rx_icrc_ok       <= 1'b0;
-                        rx_words_needed  <= 9'd0;
-                        rx_words_written <= 9'd0;
+                        rx_words_needed  <= 10'd0;
+                        rx_words_written <= 10'd0;
                         rx_eff_dmalen    <= 16'd0;
                         if (rx_tlast) begin
                             // Truncated frame (1 beat)
@@ -2797,8 +2822,14 @@ module rdma_roce_engine #(
                                 rx_reth_rkey[31:16]<= {rx_tdata[55:48], rx_tdata[63:56]};
                                 rx_aeth_msn[15:0]  <= {rx_tdata[7:0],   rx_tdata[15:8]};
                                 if (rx_bth_opcode == OP_RDMA_READ_RESP) begin
-                                    rx_eff_dmalen   <= rx_rresp_len_calc;
-                                    rx_words_needed <= (rx_rresp_len_calc + 16'd7) >> 3;
+                                    if (rx_rresp_len_calc > 16'd4096) begin
+                                        rx_hdr_ok       <= 1'b0;
+                                        rx_eff_dmalen   <= 16'd0;
+                                        rx_words_needed <= 10'd0;
+                                    end else begin
+                                        rx_eff_dmalen   <= rx_rresp_len_calc;
+                                        rx_words_needed <= (rx_rresp_len_calc + 16'd7) >> 3;
+                                    end
                                     rx_pay_hold     <= rx_tdata[63:16];
                                 end
                             end
@@ -2807,24 +2838,29 @@ module rdma_roce_engine #(
                                     rx_reth_rkey[15:0] <= {rx_tdata[7:0], rx_tdata[15:8]};
                                     rx_reth_dmalen     <= {rx_reth_len_hi_b8, rx_reth_len_b8};
                                     if (rx_bth_opcode == OP_RDMA_WRITE_ONLY) begin
-                                        rx_eff_dmalen   <= rx_reth_len_b8;
-                                        rx_words_needed <= (rx_reth_len_b8 + 16'd7) >> 3;
+                                        if ({rx_reth_len_hi_b8, rx_reth_len_b8} <= 32'd4096) begin
+                                            rx_eff_dmalen   <= rx_reth_len_b8;
+                                            rx_words_needed <= (rx_reth_len_b8 + 16'd7) >> 3;
+                                        end else begin
+                                            rx_eff_dmalen   <= 16'd0;
+                                            rx_words_needed <= 10'd0;
+                                        end
                                         rx_pay_hold     <= {32'd0, rx_tdata[63:48]};
                                     end
                                 end else if (rx_bth_opcode == OP_RDMA_READ_RESP) begin
                                     if (rx_words_written < rx_words_needed)
-                                        rx_words_written <= rx_words_written + 9'd1;
+                                        rx_words_written <= rx_words_written + 10'd1;
                                     rx_pay_hold <= rx_tdata[63:16];
                                 end
                             end
                             default: begin
                                 if (rx_is_write_op) begin
                                     if (rx_words_written < rx_words_needed)
-                                        rx_words_written <= rx_words_written + 9'd1;
+                                        rx_words_written <= rx_words_written + 10'd1;
                                     rx_pay_hold <= {32'd0, rx_tdata[63:48]};
                                 end else if (rx_is_rresp_op) begin
                                     if (rx_words_written < rx_words_needed)
-                                        rx_words_written <= rx_words_written + 9'd1;
+                                        rx_words_written <= rx_words_written + 10'd1;
                                     rx_pay_hold <= rx_tdata[63:16];
                                 end
                             end
@@ -2888,14 +2924,23 @@ module rdma_roce_engine #(
                             OP_RDMA_WRITE_ONLY, OP_RDMA_READ_REQ: begin
                                 // Check 24-bit wrap-safe PSN against rq_epsn
                                 if ((rx_bth_psn - qp_rq_rx_q[63:40]) == 24'd0) begin
-                                    // Exact PSN match! Launch 4-way MR Protection lookup
-                                    mr_lkp_req  <= 1'b1;
-                                    mr_lkp_rkey <= rx_reth_rkey;
-                                    mr_lkp_pd   <= qpc_b_hit ? qpc_b_cfg0[15:0] : qp_cfg0_rx_q[15:0];
-                                    mr_lkp_perm <= (rx_bth_opcode == OP_RDMA_WRITE_ONLY) ? 4'b1000 : 4'b0100;
-                                    mr_lkp_va   <= rx_reth_va;
-                                    mr_lkp_len  <= rx_reth_dmalen;
-                                    rx_state    <= RX_WAIT_MR;
+                                    if (rx_reth_dmalen > 32'd4096) begin
+                                        // Exceeds 4KB single-packet MTU -> NAK Invalid Request
+                                        cnt_mr_err   <= cnt_mr_err + 16'd1;
+                                        resp_wr_en   <= 1'b1;
+                                        resp_wr_data <= {rx_bth_dst_qp[9:0], OP_ACK, SYN_NAK_INV,
+                                                         qp_rq_rx_q[63:40], qp_rq_rx_q[39:16]};
+                                        rx_state     <= RX_IDLE;
+                                    end else begin
+                                        // Exact PSN match! Launch 4-way MR Protection lookup
+                                        mr_lkp_req  <= 1'b1;
+                                        mr_lkp_rkey <= rx_reth_rkey;
+                                        mr_lkp_pd   <= qpc_b_hit ? qpc_b_cfg0[15:0] : qp_cfg0_rx_q[15:0];
+                                        mr_lkp_perm <= (rx_bth_opcode == OP_RDMA_WRITE_ONLY) ? 4'b1000 : 4'b0100;
+                                        mr_lkp_va   <= rx_reth_va;
+                                        mr_lkp_len  <= rx_reth_dmalen;
+                                        rx_state    <= RX_WAIT_MR;
+                                    end
                                 end else if ((rx_bth_psn[23:0] - qp_rq_rx_q[63:40]) >= 24'h800000) begin
                                     // Duplicate PSN (< rq_epsn mod 2^24): do not re-commit, re-send ACK
                                     cnt_dup_pkts <= cnt_dup_pkts + 16'd1;
@@ -2983,6 +3028,7 @@ module rdma_roce_engine #(
                             rx_cqe_req     <= 1'b1;
                             rx_cqe_data    <= {rx_bth_dst_qp[9:0], CQE_OK, OP_RDMA_READ_REQ,
                                                rx_aeth_syndrome, rx_bth_psn, rx_commit_wr_id, rx_eff_dmalen};
+                            rx_ack_clr_psn <= rx_bth_psn;
                             rx_state       <= RX_ACK_DONE;
                         end
                     end else begin
@@ -3002,9 +3048,9 @@ module rdma_roce_engine #(
                 end
 
                 RX_RD_DESC2: begin
-                    // Validate in-flight PSN window: rx_sq_inflight > 0 and rx_ack_diff < rx_sq_inflight
+                    // Validate in-flight PSN window: Read Resp must match oldest unacked PSN
                     if (rx_bth_opcode == OP_RDMA_READ_RESP) begin
-                        if ((rx_sq_inflight != 24'd0) && !rx_ack_diff[23] && (rx_ack_diff < rx_sq_inflight) &&
+                        if ((rx_sq_inflight != 24'd0) && (rx_ack_diff == 24'd0) &&
                             desc_rdata[191] && (desc_rdata[182:159] == rx_bth_psn)) begin
                             rx_commit_dma_addr  <= desc_rdata[158:143];
                             rx_commit_word_idx  <= 9'd0;
@@ -3018,7 +3064,7 @@ module rdma_roce_engine #(
                     end else begin
                         // OP_ACK: decode AETH syndrome[6:5]
                         if (rx_aeth_syndrome[6:5] == 2'b00) begin
-                            // Positive ACK
+                            // Positive (possibly cumulative) ACK
                             if ((rx_sq_inflight != 24'd0) && !rx_ack_diff[23] && (rx_ack_diff < rx_sq_inflight)) begin
                                 rx_sq_upd_req  <= 1'b1;
                                 rx_sq_upd_qp   <= rx_bth_dst_qp[9:0];
@@ -3032,6 +3078,7 @@ module rdma_roce_engine #(
                                 rx_cqe_data    <= {rx_bth_dst_qp[9:0], CQE_OK, desc_rdata[190:183],
                                                    rx_aeth_syndrome, rx_bth_psn, desc_rdata[30:7],
                                                    desc_rdata[126:111]};
+                                rx_ack_clr_psn <= rx_sq_una_psn;
                                 rx_state       <= RX_ACK_DONE;
                             end else begin
                                 rx_state <= RX_IDLE;
@@ -3076,8 +3123,13 @@ module rdma_roce_engine #(
                 end
 
                 RX_ACK_DONE: begin
-                    // Descriptor cleared on this cycle -> return to idle
-                    rx_state <= RX_IDLE;
+                    // Clear all descriptors in [rx_sq_una_psn .. rx_bth_psn] without colliding with TX
+                    if (!((tx_state == TX_PREP) && (tx_src == 2'd3))) begin
+                        if (rx_ack_clr_psn == rx_bth_psn)
+                            rx_state <= RX_IDLE;
+                        else
+                            rx_ack_clr_psn <= rx_ack_clr_psn + 24'd1;
+                    end
                 end
 
                 default: rx_state <= RX_IDLE;

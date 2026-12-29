@@ -146,16 +146,19 @@ module scale_sat18 (
     wire signed [15:0] s0 = ovf0_p ? 16'sd32767 :
                             ovf0_n ? -16'sd32768 : din[15:0];
 
-    // sh == 1: round (din + 1) >>> 1, saturate 17-bit to 16-bit
-    wire signed [17:0] d1 = din + 18'sd1;
-    wire ovf1_p = (!d1[17]) && d1[16];
-    wire ovf1_n = ( d1[17]) && (!d1[16]);
+    // sh == 1: round (din + 1) >>> 1, saturate 18-bit to 16-bit
+    wire signed [18:0] d1 = {din[17], din} + 19'sd1;
+    wire ovf1_p = (!d1[18]) && (|d1[17:16]);
+    wire ovf1_n = ( d1[18]) && (~&d1[17:16]);
     wire signed [15:0] s1 = ovf1_p ? 16'sd32767 :
                             ovf1_n ? -16'sd32768 : d1[16:1];
 
-    // sh == 2: round (din + 2) >>> 2 (cannot overflow 16-bit signed for |din| <= 131072)
-    wire signed [17:0] d2 = din + 18'sd2;
-    wire signed [15:0] s2 = d2[17:2];
+    // sh == 2: round (din + 2) >>> 2, saturate 17-bit to 16-bit (avoids wrap at din=+131070)
+    wire signed [18:0] d2 = {din[17], din} + 19'sd2;
+    wire ovf2_p = (!d2[18]) && d2[17];
+    wire ovf2_n = ( d2[18]) && (!d2[17]);
+    wire signed [15:0] s2 = ovf2_p ? 16'sd32767 :
+                            ovf2_n ? -16'sd32768 : d2[17:2];
 
     wire signed [15:0] sel = (sh == 2'd0) ? s0 :
                              (sh == 2'd1) ? s1 : s2;

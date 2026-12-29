@@ -1,3 +1,5 @@
+`timescale 1ns/1ps
+
 // =============================================================================
 // ascon128a_aead.v
 // Authentic Ascon-128a (Ascon v1.2 specification, NIST LWC winner)

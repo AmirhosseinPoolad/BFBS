@@ -1,3 +1,5 @@
+`timescale 1ns/1ps
+
 // ITU-R BT.2020 (UHDTV) 10-bit RGB 4:4:4 to YCbCr 4:2:2 Studio Video
 // Color-Space Converter and 7-Tap Symmetric Polyphase Horizontal Chroma Subsampler
 //

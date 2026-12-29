@@ -1,8 +1,8 @@
 // =============================================================================
 // tb_lidar_pointpillars.v
 //
-// Independent self-checking testbench for lidar_pointpillars at FULL default
-// parameters (GRID_W=32, GRID_H=32, MAX_PTS=8, C_FEAT=32, DATA_W=16, FRAC_W=10).
+// Independent self-checking testbench for lidar_pointpillars
+// (GRID_W=32, GRID_H=32, MAX_PTS=8, DATA_W=16, FRAC_W=10; C_FEAT=8 for fast sim, default 32 in RTL).
 //
 // Tests:
 //   1. Frame 1: Synthetic 3D LiDAR scene with 3 object clusters (2 vehicles +

@@ -1,3 +1,5 @@
+`timescale 1ns/1ps
+
 // Quad-SPI NOR Flash Execute-in-Place (XIP) Controller with 2-Way Set-Associative Cache
 // Pure Verilog-2005, portable BRAM inference, JEDEC SPI/QSPI protocol engine.
 

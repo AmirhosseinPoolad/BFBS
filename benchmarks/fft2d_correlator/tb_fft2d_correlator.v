@@ -586,6 +586,53 @@ module tb_fft2d_correlator;
             errors = errors + 1;
         end
 
+        // =====================================================================
+        // TEST 4: Full-Scale Butterfly + scale_sat18 (sh == 2) Overflow Guard
+        //   Sets host_sel=3 cfg_fwd_scale=6'b10_10_10 (sh=2 per stage),
+        //   cfg_inv_scale=6'b00_00_00 (sh=0) with alternating (+32767, -32768)
+        //   quadrature pattern so radix4_bfly Stage-0 u1_r reaches +131070.
+        //   Verifies scale_sat18 saturates to +32767 instead of wrapping to -32768.
+        // =====================================================================
+        $display("=== Test 4: Full-Scale sh==2 Scaling Saturation Guard (host_sel=3) ===");
+        host_write_word(2'd3, 13'd0, {4'd0, 6'b00_00_00, 6'b10_10_10});
+        host_idle();
+
+        for (y = 0; y < N; y = y + 1) begin
+            for (x = 0; x < N; x = x + 1) begin
+                // Quadrant-alternating full-scale sinusoid: x&16/32 hits (+32767,-32768)
+                // in Stage-0 DIF radix-4 butterfly (a=0, b=16, c=32, d=48):
+                //   u1_r = (a_r - c_r) + (b_i - d_i) = (32767 - (-32768)) + (32767 - (-32768)) = +131070
+                case (x[5:4])
+                    2'd0: begin img_re[y*N + x] =  32767; img_im[y*N + x] =      0; end
+                    2'd1: begin img_re[y*N + x] =      0; img_im[y*N + x] =  32767; end
+                    2'd2: begin img_re[y*N + x] = -32768; img_im[y*N + x] =      0; end
+                    2'd3: begin img_re[y*N + x] =      0; img_im[y*N + x] = -32768; end
+                endcase
+                // Unit impulse spectral kernel (H = 1.0 in Q1.14)
+                kern_re[y*N + x] = 16384;
+                kern_im[y*N + x] = 0;
+            end
+        end
+
+        load_image_and_kernel();
+        run_correlator(1'b0);
+        readback_all_outputs();
+        // With fwd sh=2,2,2 (div 64 per 1D => div 4096 total) and inv sh=0,0,0 (x1),
+        // the inverse DFT recovers the exact input pattern scaled by 1 (unity roundtrip)!
+        // Any signed wraparound in sh==2 would flip the sign of img_re[0] from +32767 to negative.
+        if (hw_re[0] < 30000 || hw_im[16] < 30000 || hw_re[32] > -30000 || hw_im[48] > -30000) begin
+            $display("FAIL [Test4]: sh==2 full-scale wraparound detected: (0)=%0d, im(16)=%0d, (32)=%0d, im(48)=%0d",
+                     hw_re[0], hw_im[16], hw_re[32], hw_im[48]);
+            errors = errors + 1;
+        end else begin
+            $display("  [Test4 Full-Scale sh==2] OK: re(0)=%0d im(16)=%0d re(32)=%0d im(48)=%0d",
+                     hw_re[0], hw_im[16], hw_re[32], hw_im[48]);
+        end
+
+        // Restore default scaling
+        host_write_word(2'd3, 13'd0, {4'd0, 6'b01_01_01, 6'b01_01_01});
+        host_idle();
+
         if (errors == 0) begin
             $display("PASS");
         end else begin
