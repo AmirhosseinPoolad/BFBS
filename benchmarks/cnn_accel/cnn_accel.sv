@@ -51,7 +51,7 @@
 //   eight of them, in separate fields.
 // rst (synchronous) aborts a run; out words of the running layer may have been written. Host writes accepted
 //   before rst are completed, reads are dropped.
-// Restrictions: CH, BC, FD, WD, QD powers of 2; BC >= 8; CH >= 2*BC; FD, WD, QD <= 65536.
+// Restrictions: CH, BC, FD, WD, QD powers of 2; BC >= 8; CH >= 2*BC; 2 <= FD, WD, QD <= 65536.
 
 // Signed adder tree over N = 2^k terms, one register per level
 module cnn_tree #(
