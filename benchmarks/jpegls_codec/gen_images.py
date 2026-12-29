@@ -33,6 +33,8 @@ def reduce(e):                                          # to -128 .. 127
 
 class Contexts:
     """statistics of the 365 regular contexts and the two for run interruptions, used by both directions"""
+    LOWEST, HIGHEST = -128, 127                         # limits of the correction C
+
     def __init__(self):
         self.A, self.B, self.C, self.N = [4] * 367, [0] * 365, [0] * 365, [1] * 367
         self.neg = [0, 0]
@@ -56,11 +58,11 @@ class Contexts:
         if self.B[q] <= -n:
             self.B[q] = max(self.B[q] + n, 1 - n)
             if self.C[q] == -128: note("C at -128")
-            self.C[q] = max(self.C[q] - 1, -128)
+            self.C[q] = max(self.C[q] - 1, self.LOWEST)
         elif self.B[q] > 0:
             self.B[q] = min(self.B[q] - n, 0)
             if self.C[q] == 127: note("C at 127")
-            self.C[q] = min(self.C[q] + 1, 127)
+            self.C[q] = min(self.C[q] + 1, self.HIGHEST)
         note("A", self.A[q])
 
     def interruption(self, t, e, m):
@@ -235,7 +237,7 @@ def dots(W, H, ground, dot, p):
     return [[dot() if rng.random() < p else ground for _ in range(W)] for _ in range(H)]
 
 
-def steered(W, H, error):
+def steered(W, H, error, rng=rng):
     """every regular pixel gets the prediction error error(context number); every pixel that could start a run breaks it at once"""
     im, st = [], Contexts()
     for y in range(H):
@@ -304,6 +306,16 @@ def tall(H):                                            # one column
     return [[50 if y < 60000 else rng.randrange(256) if y % 97 == 0 else 51] for y in range(H)]
 
 
+def depends_on_limits(images):                          # some file must change if C stops one short of either limit
+    for name, value in (("LOWEST", -127), ("HIGHEST", 126)):
+        true, files = getattr(Contexts, name), [encode(im) for im in images]
+        setattr(Contexts, name, value)
+        changed = [n for n, im in enumerate(images) if encode(im) != files[n]]
+        setattr(Contexts, name, true)
+        print(f"files that change with {name} = {value}: {changed}")
+        assert changed, name
+
+
 def main():
     f = encode(H3)
     assert bytes(f[25:-2]) == H3_DATA
@@ -312,6 +324,7 @@ def main():
               dots(128, 40, 30, lambda: rng.randrange(31, 90), 0.05), dots(90, 30, 100, lambda: 228, 0.1), steered(64, 40, lambda q: -128),
               steered(64, 40, lambda q: 127), stripes(48, 9),
               steered(70, 50, lambda q: 3 + q % 5 if q % 2 else -3 - q % 5), steered(40, 40, lambda q: rng.choice([-1, 0])), wide(4096), page(4096), tall(65535), broken(64, 144),
+              steered(64, 40, lambda q: -33, random.Random(33)),
               [[0] * 40] * 12, ends_with_ff(), natural(9, 7, 6), natural(12, 6, 3)]      # the last four have special uses in the bench
     lines = []
     for n, im in enumerate(images):
@@ -328,6 +341,10 @@ def main():
         lines += [4 << 16 | (k == len(data) - 1) << 8 | v for k, v in enumerate(data)]
         print(f"image {n}: {W} x {H}, {len(data)} bytes")
     lines.append(15 << 16 | len(images))
+    counts = dict(seen)
+    depends_on_limits([im for im in images if len(im) < 1000])
+    seen.clear()
+    seen.update(counts)
     Path(__file__).with_name("images.hex").write_text("".join(f"{v:05x}\n" for v in lines))
     for k in sorted(seen): print(f"  {k}: {seen[k]}")
     for k in ("C at -128", "C at 127", "regular halved", "interruption 0 halved", "interruption 1 halved", "escape", "escape in a run", "bit stuffed",
