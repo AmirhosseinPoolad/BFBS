@@ -25,14 +25,17 @@
 //   26 MAD24   rd = low 32 bits of a[23:0] * b[23:0] + c, factors signed
 //   27 ISET    P[rd[1:0]] = a rel b, rc[2:0] = 0 eq, 1 ne, 2 lt, 3 le, 4 lt unsigned, 5 le unsigned
 //   32 FMA (a*b + c)   33 FADD   34 FMUL   35 FMIN   36 FMAX   37 FSET (relations 0..3)   38 I2F   39 F2I
-//   40 FRCP, 41 FRSQ   seeds of 1/a and 1/sqrt(a) with a relative error below 2^-7.9, to be refined with FMA
+//   40 FRCP, 41 FRSQ   seeds of 1/a and 1/sqrt(a), with relative error below 2^-7.9 for normal finite results.
+//   FRCP returns signed 2^-126 at |a| = 2^126 and signed zero for larger magnitudes through infinity.
 //   48 LDG  rd = global[ra + imm]   49 STG  global[ra + imm] = rb    50 LDL, 51 STL  the same in the scratchpad
 //   Addresses count 32-bit words. If threads of one warp store to the same word, the highest thread wins.
 //   Special registers: 0 thread in warp, 1 thread in group, 2 group, 3 global thread number, 4 threads per group,
 //   5 number of groups, 6 core, 7 warp slot, 8..15 kernel arguments.
 //
-// Arithmetic: IEEE 754 single precision, round to nearest even, one rounding in FMA. Subnormal operands and results are
-// zero (with sign; decided after rounding), NaN results are 7fc00000. FMIN/FMAX return the other operand if one is NaN
+// Arithmetic uses the binary32 format. Subnormal inputs become signed zero. FADD, FMUL and fused FMA round once to
+// 24 significant bits, nearest even, with unrestricted exponent. A rounded magnitude below 2^-126 becomes signed zero.
+// Thus 2^-126 - 2^-150 flushes to zero, while binary32 rounding at subnormal precision would give 2^-126.
+// NaN results are 7fc00000. FMIN/FMAX return the other operand if one is NaN
 // and order -0 below +0; relations take the zeros as equal and are false with NaN, except ne. F2I truncates and saturates, NaN gives 0.
 //
 // Errors end the warp and set a sticky bit of err: 0 stack overflow (more than SDEPTH entries), 1 SYNC with an empty stack,
@@ -48,8 +51,9 @@
 //            write h_addr 4..7: arguments {2i+1, 2i} with i = h_addr - 4.
 //   Selections 0 and 2 are write only and wait while busy. busy falls when all threads have ended and all stores are in memory.
 //
-// Reset (one clock is enough) ends the kernel, clears err and drops a host access that is still under way. The memories, the program
-// and the arguments keep their contents, except that stores under way may be lost.
+// Reset (one clock is enough) ends the kernel, clears err and holds h_ready low. Every accepted instruction or argument write
+// reaches all cores in order, including writes in flight at reset. Memories retain their contents. Pending global memory accesses
+// may be dropped. A launch accepted before reset is aborted.
 //
 // Pipeline: an issued instruction reads registers, predicates and operands in 3 clocks and writes its result 12 clocks after
 // it was selected. A core issues one instruction per clock as long as enough warps are ready; one warp alone reaches two
@@ -106,7 +110,7 @@ module simt_gpu #(
   logic [NRQ-1:0] gnt;                                    // registered grants
   logic [8:0]   h_pipe;                                   // read in the bank pipeline
 
-  assign h_ready = h_sel == 2'd1 ? !hq_v && !hq_wait : !busy;
+  assign h_ready = !rst && (h_sel == 2'd1 ? !hq_v && !hq_wait : !busy);
   assign h_go    = h_valid & h_ready;
   assign launch  = h_go && h_sel == 2'd2 && h_write && h_addr[2:0] == 3'd0;
 
@@ -126,7 +130,6 @@ module simt_gpu #(
     h_pipe <= {h_pipe[7:0], gnt[CORES] & ~hq_we};
     if (r_valid) hq_wait <= 1'b0;
     if (rst) begin
-      cb_v    <= 1'b0;
       hq_v    <= 1'b0;
       hq_wait <= 1'b0;
       h_pipe  <= '0;
@@ -192,16 +195,16 @@ module simt_gpu #(
   logic [CORES-1:0][2:0]      c_err;
 
   for (genvar c = 0; c < CORES; c++) begin : g_core
-    logic        cv, cs;                                  // configuration bus passes from core to core
+    logic        cv, cs;                                  // accepted configuration drains across reset
     logic [9:0]  ca;
     logic [63:0] cd;
     if (c == 0) begin : g_first
       always_ff @(posedge clk) begin
-        cv <= cb_v & ~rst;  cs <= cb_sel;  ca <= cb_a;  cd <= cb_d;
+        cv <= cb_v;  cs <= cb_sel;  ca <= cb_a;  cd <= cb_d;
       end
     end else begin : g_next
       always_ff @(posedge clk) begin
-        cv <= g_core[c-1].cv & ~rst;  cs <= g_core[c-1].cs;  ca <= g_core[c-1].ca;  cd <= g_core[c-1].cd;
+        cv <= g_core[c-1].cv;  cs <= g_core[c-1].cs;  ca <= g_core[c-1].ca;  cd <= g_core[c-1].cd;
       end
     end
     gpu_core #(.CORE(c), .LANES(LANES), .WARPS(WARPS), .IDEPTH(IDEPTH), .SLINES(SLINES), .SDEPTH(SDEPTH),
@@ -1053,7 +1056,7 @@ module gpu_lane #(parameter int WARPS = 16, AW = 19) (
   logic [11:0] seed4;
   logic [11:0] rom [512];
   logic [7:0]  se4;
-  logic        ss4, s_inf4, s_zero4, s_nan4;
+  logic        ss4, s_inf4, s_limit4, s_min4, s_nan4;
   logic [31:0] i5, i6, c4, c5;
   logic        f2i_neg5;
   logic signed [49:0] p5;
@@ -1129,7 +1132,8 @@ module gpu_lane #(parameter int WARPS = 16, AW = 19) (
     se4     <= op3 == FRCP ? 8'd253 - a3[30:23] : 8'd126 - 8'(hexp >>> 1);
     ss4     <= a3[31];
     s_inf4  <= a_z;
-    s_zero4 <= (&a3[30:23]) || (op3 == FRCP && a3[30:23] >= 8'd253);
+    s_limit4 <= (&a3[30:23]) || (op3 == FRCP && a3[30:23] >= 8'd253);
+    s_min4   <= a3[30:0] == 31'h7e80_0000;  // reciprocal at the normal boundary
     s_nan4  <= a_nan || (op3 == FRSQ && a3[31] && !a_z);
 
     // t5
@@ -1141,7 +1145,7 @@ module gpu_lane #(parameter int WARPS = 16, AW = 19) (
       SHL:           i5 <= rev(shr);
       SHR, SAR:      i5 <= shr;
       F2I:           i5 <= f2i_nan4 || f2i_small4 ? '0 : f2i_big4 ? (f2i_neg4 ? 32'h8000_0000 : 32'h7fff_ffff) : shr;
-      FRCP, FRSQ:    i5 <= s_nan4 ? 32'h7fc0_0000 : s_inf4 ? {ss4, 8'hff, 23'd0} : s_zero4 ? {ss4, 31'd0}
+      FRCP, FRSQ:    i5 <= s_nan4 ? 32'h7fc0_0000 : s_inf4 ? {ss4, 8'hff, 23'd0} : s_limit4 ? {ss4, 7'd0, s_min4, 23'd0}
                                   : {ss4, se4, seed4, 11'd0};
       FMIN, FMAX:    i5 <= f2i_nan4 && &b4[30:23] && |b4[22:0] ? 32'h7fc0_0000 : pick4 ? a4 : b4;
       default:       i5 <= pick4 ? a4 : b4;               // MOV, S2R, SEL, MIN, MAX

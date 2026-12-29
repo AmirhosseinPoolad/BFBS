@@ -40,7 +40,7 @@ def unpack(x):
 
 
 def pack(m, e, zero_sign=0):
-    """round m * 2**e to nearest even; results below 2**-126 after rounding are zero"""
+    """Round to 24 significant bits with unbounded exponent, then flush magnitudes below 2**-126."""
     if m == 0:
         return zero_sign << 31
     s, m = (1, -m) if m < 0 else (0, m)
@@ -149,7 +149,10 @@ def seed(a, root):
     if root:
         x = e - 127
         return (126 - (x >> 1)) << 23 | SEED[256 | (x & 1) << 7 | (a >> 16 & 127)] << 11
-    return s if e >= 253 else s | (253 - e) << 23 | SEED[a >> 16 & 127] << 11
+    magnitude = a & 0x7FFFFFFF
+    if magnitude >= 0x7E800000:
+        return s | (0x00800000 if magnitude == 0x7E800000 else 0)
+    return s | (253 - e) << 23 | SEED[a >> 16 & 127] << 11
 
 
 def sg(x):
@@ -380,10 +383,11 @@ def selftest(n=20000):
                 w = int(y[i])
                 w = QNAN if is_nan(w) else w
                 got = f(int(a[i]), int(b[i]))
-                # numpy keeps subnormals; a value that rounds up to 2**-126 differs too
-                if w & 0x7FFFFFFF < 0x00800001:
-                    assert got & 0x7FFFFFFF in (0, 0x00800000), (nm, i)
-                    continue
+                if (w & 0x7FFFFFFF) <= 0x00800000:
+                    # The midpoint at 24-bit precision is half a 2**-150 step below the minimum normal.
+                    left, right = float(fa[i]), float(fb[i])
+                    exact = left + right if nm == "add" else left * right
+                    w = (w & 0x80000000) | (0x00800000 if abs(exact) >= 2.0**-126 - 2.0**-151 else 0)
                 assert got == w, (nm, hex(a[i]), hex(b[i]), hex(got), hex(w))
         x = r.integers(-2**31, 2**31, n)
         for v in x[:5000]:

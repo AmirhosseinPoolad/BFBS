@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Kernels and expected results for tb_simt_gpu.sv (model: gpu_model.py).
 
-Writes vec_<cfg>.hex, one operation per line, all numbers hex:
+Writes quick_<cfg>.hex (ordinary) and vec_<cfg>.hex (extended). Each line is one operation, all numbers hex:
   i at n w..       write n instructions through the host port
   c a data         write host selection 2, address a
   m base n w..     write global memory through the host port (base and n even);  M: straight into the memory
@@ -808,9 +808,46 @@ def suite(s, big=False):
     edges(s)
 
 
+def arithmetic_boundaries(s):
+    """Check FRCP, FMUL and fused multiply-add with zero addend against independent boundary values."""
+    # The last three products straddle the 24-bit rounding midpoint. At the center,
+    # (31/16) * (1082401/2097152) = 1 - 2**-25, so nearest-even rounds to the minimum normal.
+    pairs = [
+        (0x7E7FFFFF, 0x3F800000), (0x7E800000, 0x3F800000), (0x7E800001, 0x3F800000),
+        (0x00800000, 0x3F7FFFFF), (0x00FFFFFF, 0x3F000000), (0x00800001, 0x3F7FFFFE),
+        (0x00800000, 0x3F7FFFFE), (0x00800000, 0x3F800000), (0x00800001, 0x3F800000),
+        (0x00F80000, 0x3F042107), (0x00F80000, 0x3F042108), (0x00F80000, 0x3F042109),
+    ]
+    rows = [(a | sign, b, sign) for sign in (0, 0x80000000) for a, b in pairs]
+    n = len(rows)
+    assert n % s.lanes == 0
+    s.code(k_fp())
+    s.args(0, 3 * n, n)
+    s.mem(0, [row[i] for i in range(3) for row in rows])
+    s.fill(3 * n, FPN * n, 0xDEADBEEF)
+    s.run(n // s.lanes, 0)
+    for i, (a, b, sign) in enumerate(rows):
+        x = float(np.uint32(a).view(np.float32))
+        y = float(np.uint32(b).view(np.float32))
+        product = x * y  # binary64 holds the exact product of two binary32 significands
+        expected = int(np.float32(product).view(np.uint32))
+        if abs(product) < 2.0**-126:
+            expected = sign | (0x00800000 if abs(product) >= 2.0**-126 - 2.0**-151 else 0)
+        base = 3 * n + FPN * i
+        assert s.m.g[base] == s.m.g[base + 2] == expected, (hex(a), hex(b), hex(expected))
+        reciprocal = s.m.g[base + 7]
+        if abs(x) >= 2.0**126:
+            assert reciprocal == sign | (0x00800000 if abs(x) == 2.0**126 else 0)
+        else:
+            r = float(np.uint32(reciprocal).view(np.float32))
+            assert abs(r * x - 1.0) < 2.0**-7.9, (hex(a), hex(reciprocal))
+    s.check(3 * n, FPN * n, port=True)
+
+
 def edges(s):
     """limits of the number range, guards that must be ignored, core and slot numbers"""
     L, W = s.lanes, s.warps
+    arithmetic_boundaries(s)
     rows = [r[:3] for r in EDGE] + ZEROS * 2
     n = len(rows)
     s.code(k_fp()); s.args(0, 3 * n, n); s.mem(0, [r[i] for i in range(3) for r in rows])
@@ -827,6 +864,118 @@ def edges(s):
     s.run(W * s.cores, 0, model=False); s.check(64, 32)
 
 
+def every_operation(s):
+    """one checked pass over all opcodes, special registers, error bits and host accesses during a kernel"""
+    rng, L, W = s.rng, s.lanes, s.warps
+    # special registers, entry at the end of the instruction memory
+    w = k_special().words()
+    at = 1024 - len(w)
+    s.code(w, at)
+    s.args(16, 0x11111111, 0x22222222, 0x33333333, 0x44444444, L.bit_length() - 1, s.cores, W)
+    n = s.threads(3, 1)
+    s.fill(16, 16 * n, 0xDEADBEEF)
+    s.m.run(3, 1, at)
+    for t in range(n):
+        s.m.g[16 + 16 * t + 6], s.m.g[16 + 16 * t + 7] = 3, 1
+    s.run(3, 1, entry=at, model=False)
+    s.check(16, 16 * n)
+    # integer operations: random operands of all magnitudes, equal ones, and the ends of the range
+    n = 32
+    a = rng.integers(0, 2**32, 3 * n, dtype=np.uint64)
+    a[::3] = (a[::3].astype(np.int64) << 32 >> 32) >> rng.integers(0, 30, n)
+    a[n:n + 4] = a[0:4]
+    a[5:11] = [0x4F000000, 0xCF000000, 0x7FFFFFFF, 0x80000000, 0, 0xFFFFFFFF]
+    s.code(k_alu()); s.args(0, 3 * n, n)
+    s.mem(0, a)
+    s.run(n // L, 0); s.check(3 * n, 24 * n)
+    # gather, scatter and equal addresses, then the whole scratchpad
+    n = s.threads(W * s.cores + 1, 0)
+    idx = rng.integers(0, 256, n)
+    idx[: n // 4] = idx[0]
+    s.code(k_gather())
+    s.args(0, 512, 1024, 768); s.mem(0, idx); s.mem(512, rng.integers(0, 2**32, 256, dtype=np.uint64)); s.fill(768, 256, 0)
+    s.run(W * s.cores + 1, 0); s.check(1024, 4 * n); s.check(768, min(n, 256))
+    n = s.threads(3, s.wmax)
+    s.code(k_local(s.m.share // L, 1, s.words)); s.args(s.words - n)
+    s.run(3, s.wmax); s.check(s.words - n, n)
+    # stack overflow and SYNC without an entry
+    for bad, err in ((nest(s.sdepth + 1), 1), (lambda k: k.SYNC(), 2)):
+        s.code(err_prog(bad)); s.args(64); s.fill(64, 4 * L, 7)
+        for t in range(4 * L):
+            s.m.g[64 + t] = 7 if (t // L) & 1 else t + 1000
+        s.run(4, 0, err=err, model=False); s.check(64, 4 * L)
+    # host reads and writes of the global memory during a kernel; an argument write waits for its end and moves the
+    # results of the next run, during which an instruction write waits
+    gr = 4 * W * s.cores
+    s.code(k_mandel(60)); s.args(2048, 0, *fbits([0.05, -1.0, -0.3]))
+    s.mem(0, rng.integers(0, 2**32, 64, dtype=np.uint64))
+    s.fill(2048, gr * L, 0)
+    s.m.run(gr, 0)
+    s.put("l", s.launch(gr, 0)); s.put("h", 0, 16, *s.m.g[0:16])
+    w = [int(x) for x in rng.integers(0, 2**32, 32, dtype=np.uint64)]
+    s.m.g[64:96] = w
+    s.put("w", 64, 32, *w); s.put("C", 4, 1024); s.put("g", 0); s.check(2048, gr * L); s.check(64, 32)
+    s.m.args[0:2] = [1024, 0]
+    s.fill(1024, gr * L, 0)
+    s.m.run(gr, 0)
+    s.put("l", s.launch(gr, 0)); s.put("I", 0, 1 << 58); s.put("g", 0); s.check(1024, gr * L)
+    # instruction 0 is EXIT now: the write has arrived and a run stores nothing
+    s.fill(1024, gr * L, 5)
+    s.run(gr, 0, model=False); s.check(1024, gr * L)
+    # reads dropped by a reset
+    for off in range(0, 16, 5):
+        s.put("r", off, off); s.check(2 * off, 2, port=True)
+
+
+def ordinary(s):
+    """Short regression for each implemented geometry, using the same scalar oracle as the extended suite."""
+    lanes = s.lanes
+    slots = s.warps * s.cores
+    threads = lanes * slots
+    if s.name == "d":
+        # A full group per core, including the last word of the final bank.
+        base = s.words - threads
+        s.code(k_full(1))
+        s.args(base)
+        s.fill(base, threads, 0xFEEDCAFE)
+        s.run(s.cores, s.wmax)
+        s.check(base, threads)
+        return
+
+    s.fill(0, s.words, 0)
+    s.host_ends()
+    if s.name in ("a", "b"):
+        edges(s)
+        s.code(k_sort())
+        s.args(0, 1024)
+        s.mem(0, s.rng.integers(0, 2**32, threads, dtype=np.uint64))
+        s.run(s.cores, s.wmax)
+        s.check(1024, threads)
+    else:
+        s.code(k_min())
+        s.args(2 * lanes)
+        s.mem(2 * lanes, s.rng.integers(0, 2**32, 2 * lanes, dtype=np.uint64), port=True)
+        s.run(1, 1)
+        s.check(0, 2 * lanes)
+
+    # The first group stores a result. The second traps on an illegal instruction
+    # and leaves its output sentinel in place. Reset clears the error for relaunch.
+    s.code(err_prog(lambda k: k.emit(6)))
+    s.args(0)
+    s.fill(0, 2 * lanes, 7)
+    for lane in range(lanes):
+        s.m.g[lane] = lane + 1000
+    launch = s.launch(2, 0)
+    s.put("l", launch)
+    s.put("k", 300, launch)
+    s.put("g", 4)
+    s.check(0, 2 * lanes)
+    s.resets = (1, 26, 65, 96)
+    deep(s, slots, 0)
+    if s.name == "a":
+        every_operation(s)
+
+
 CFG = dict(
     a=dict(seed=1, cores=2, lanes=4, warps=4, slines=64, sdepth=16, gbanks=2, glines=1024),
     b=dict(seed=2, cores=3, lanes=8, warps=8, slines=32, sdepth=16, gbanks=4, glines=512),
@@ -836,11 +985,29 @@ CFG = dict(
 )
 
 if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--mode", choices=("ordinary", "extended", "both"), default="both")
+    parser.add_argument("configs", nargs="*", metavar="CFG", help="configuration(s) a through e; default: all")
+    args = parser.parse_args()
+    for name in args.configs:
+        if name not in CFG:
+            parser.error(f"unknown configuration: {name}")
+
     selftest(4000)
-    for nm in sys.argv[1:] or CFG:
-        s = Cfg(nm, **CFG[nm])
-        s.resets = range(5, 400, 37) if nm == "b" else range(1, 321)
-        mini(s) if nm in "ce" else suite(s, nm == "d")
-        s.put("E", len(s.out))
-        open(f"vec_{nm}.hex", "w").write("\n".join(s.out) + "\n")
-        print(f"{nm}: {len(s.out)} operations, {s.m.count} thread instructions in the model")
+    for nm in args.configs or CFG:
+        modes = ("ordinary", "extended") if args.mode == "both" else (args.mode,)
+        for mode in modes:
+            s = Cfg(nm, **CFG[nm])
+            if mode == "ordinary":
+                ordinary(s)
+                prefix = "quick"
+            else:
+                s.resets = range(5, 400, 37) if nm == "b" else range(1, 321)
+                mini(s) if nm in "ce" else suite(s, nm == "d")
+                prefix = "vec"
+            s.put("E", len(s.out))
+            with open(f"{prefix}_{nm}.hex", "w") as stream:
+                stream.write("\n".join(s.out) + "\n")
+            print(f"{mode} {nm}: {len(s.out)} operations, {s.m.count} thread instructions in the model")

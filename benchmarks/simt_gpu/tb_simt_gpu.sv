@@ -1,28 +1,31 @@
-// Self-checking bench for simt_gpu: runs the operation scripts vec_<cfg>.hex (format in gen_programs.py). The expected memory
+// Self-checking bench for simt_gpu: quick_<cfg>.hex by default, vec_<cfg>.hex with EXTENDED=1 (format in gen_programs.py). The expected memory
 // contents come from a model that executes every thread by itself, without warps or a divergence stack.
 `timescale 1ns/1ps
+`include "tb_config_reset.svh"
 
-module tb_simt_gpu;
+module tb_simt_gpu #(parameter bit EXTENDED = 0);
   logic clk = 0;
   always #5 clk = ~clk;
-  wire [4:0] done;
+  wire [5:0] done;
   // a configuration that has finished gets no more clocks: idle, the default size would still take most of the run time
-  logic [4:0] run = '1;
+  logic [5:0] run = '1;
   always @(negedge clk) run <= ~done;
-  wire [4:0] ck = {5{clk}} & run;
+  wire [5:0] ck = {6{clk}} & run;
   wire [31:0] e0, e1, e2, e3, e4, n0, n1, n2, n3, n4;
+  wire [31:0] config_errors, config_words;
+  tb_config_reset u_config (.clk(ck[5]), .done(done[5]), .errors(config_errors), .words(config_words));
 
-  tb_run #(.NAME("a"), .CORES(2),  .LANES(4),  .WARPS(4),  .SLINES(64),   .SDEPTH(16), .GBANKS(2), .GLINES(1024), .SEED(1))
+  tb_run #(.EXTENDED(EXTENDED), .NAME("a"), .CORES(2),  .LANES(4),  .WARPS(4),  .SLINES(64),   .SDEPTH(16), .GBANKS(2), .GLINES(1024), .SEED(1))
     u_a (.clk(ck[0]), .done(done[0]), .errs(e0), .checks(n0));
-  tb_run #(.NAME("b"), .CORES(3),  .LANES(8),  .WARPS(8),  .SLINES(32),   .SDEPTH(16), .GBANKS(4), .GLINES(512),  .SEED(2))
+  tb_run #(.EXTENDED(EXTENDED), .NAME("b"), .CORES(3),  .LANES(8),  .WARPS(8),  .SLINES(32),   .SDEPTH(16), .GBANKS(4), .GLINES(512),  .SEED(2))
     u_b (.clk(ck[1]), .done(done[1]), .errs(e1), .checks(n1));
   // the smallest machine, and one whose scratchpad is larger than the global memory
-  tb_run #(.NAME("c"), .CORES(1),  .LANES(4),  .WARPS(2),  .IDEPTH(64), .SLINES(2),   .SDEPTH(2),  .GBANKS(2), .GLINES(2), .SEED(4))
+  tb_run #(.EXTENDED(EXTENDED), .NAME("c"), .CORES(1),  .LANES(4),  .WARPS(2),  .IDEPTH(64), .SLINES(2),   .SDEPTH(2),  .GBANKS(2), .GLINES(2), .SEED(4))
     u_c (.clk(ck[3]), .done(done[3]), .errs(e3), .checks(n3));
-  tb_run #(.NAME("e"), .CORES(1),  .LANES(16), .WARPS(2),  .IDEPTH(128), .SLINES(512), .SDEPTH(32), .GBANKS(2), .GLINES(32), .SEED(5))
+  tb_run #(.EXTENDED(EXTENDED), .NAME("e"), .CORES(1),  .LANES(16), .WARPS(2),  .IDEPTH(128), .SLINES(512), .SDEPTH(32), .GBANKS(2), .GLINES(32), .SEED(5))
     u_e (.clk(ck[4]), .done(done[4]), .errs(e4), .checks(n4));
 `ifndef SMALL_ONLY
-  tb_run #(.NAME("d"), .CORES(32), .LANES(32), .WARPS(16), .SLINES(1024), .SDEPTH(64), .GBANKS(8), .GLINES(2048), .SEED(3))
+  tb_run #(.EXTENDED(EXTENDED), .NAME("d"), .CORES(32), .LANES(32), .WARPS(16), .SLINES(1024), .SDEPTH(64), .GBANKS(8), .GLINES(2048), .SEED(3))
     u_d (.clk(ck[2]), .done(done[2]), .errs(e2), .checks(n2));
 `else
   assign done[2] = 1'b1;
@@ -31,16 +34,18 @@ module tb_simt_gpu;
 `endif
 
   initial begin
+    $display("SIMT regression EXTENDED=%0d", EXTENDED);
     wait (&done);
     #1;
-    if (e0 + e1 + e2 + e3 + e4 != 0 || n0 == 0 || n1 == 0 || n2 == 0 || n3 == 0 || n4 == 0)
-      $display("FAIL %0d errors", e0 + e1 + e2 + e3 + e4);
-    else $display("PASS %0d checks", n0 + n1 + n2 + n3 + n4);
+    if (config_words != 240 || config_errors != 0 || e0 + e1 + e2 + e3 + e4 != 0 || n0 == 0 || n1 == 0 || n2 == 0 || n3 == 0 || n4 == 0)
+      $fatal(1, "FAIL %0d errors", config_errors + e0 + e1 + e2 + e3 + e4);
+    else $display("PASS %0d checks", config_words + n0 + n1 + n2 + n3 + n4);
     $finish;
   end
 endmodule
 
 module tb_run #(
+  parameter bit EXTENDED = 0,
   parameter NAME = "a",
   parameter int CORES = 2, LANES = 4, WARPS = 4, SLINES = 64, SDEPTH = 16, GBANKS = 2, GLINES = 1024, IDEPTH = 1024, SEED = 1
 ) (input logic clk, output logic done, output int errs, output int checks);
@@ -157,7 +162,8 @@ module tb_run #(
 
   initial begin
     done = 0; errs = 0; checks = 0;
-    fd = $fopen({"vec_", NAME, ".hex"}, "r");
+    if (EXTENDED) fd = $fopen({"vec_", NAME, ".hex"}, "r");
+    else fd = $fopen({"quick_", NAME, ".hex"}, "r");
     if (fd == 0) fail("vector file missing");
     @(negedge clk);
     @(negedge clk);
