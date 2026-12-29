@@ -6,19 +6,23 @@
 //   u_4, u_8, u_16   smaller switches, more random runs and resets; u_4 also moves counters close to their
 //              wrap or saturation value by hierarchical assignment, together with those of the model
 //   u_def      default parameters: random runs, full mirror, and the known properties of iSLIP
+// The default run takes a few minutes: every kind of test at 4 ports, with fewer random runs and resets than in the
+// long run; at the other sizes host cells, inserted errors, random runs, a start on a filled switch and resets under
+// load (QUICK). EXTENDED = 1 (about 25 minutes) runs all of them at every size, with the two iSLIP properties at 32 ports:
+//   iverilog -g2012 -s tb_voq_switch -Ptb_voq_switch.EXTENDED=1 -o /tmp/voq.vvp tb_voq_switch.sv voq_switch.sv && vvp -n /tmp/voq.vvp
 `timescale 1ns/1ps
-module tb_voq_switch;
+module tb_voq_switch #(parameter bit EXTENDED = 0);
     logic clk = 0;
     always #5 clk = ~clk;
     wire [3:0] done;
     wire [31:0] e0, e1, e2, e3;
-    switch_bench #(.ID(0), .N(4),  .W(128), .CELL_LOG(2), .RUNS(72), .RESETS(100), .SEED(3))
+    switch_bench #(.ID(0), .N(4),  .W(128), .CELL_LOG(2), .RUNS(EXTENDED ? 72 : 24), .RESETS(EXTENDED ? 100 : 24), .SEED(3))
         u_4 (.clk(clk && done[0] !== 1'b1), .done(done[0]), .errs(e0));
-    switch_bench #(.ID(1), .N(8),  .W(512), .CELL_LOG(1), .RUNS(12), .RESETS(12), .SEED(5))
+    switch_bench #(.ID(1), .N(8),  .W(512), .CELL_LOG(1), .RUNS(EXTENDED ? 12 : 3), .RESETS(EXTENDED ? 12 : 2), .QUICK(!EXTENDED), .SEED(5))
         u_8 (.clk(clk && done[1] !== 1'b1), .done(done[1]), .errs(e1));
-    switch_bench #(.ID(2), .N(16), .W(128), .CELL_LOG(3), .RUNS(6), .RESETS(4), .SEED(7))
+    switch_bench #(.ID(2), .N(16), .W(128), .CELL_LOG(3), .RUNS(EXTENDED ? 6 : 2), .RESETS(EXTENDED ? 4 : 1), .QUICK(!EXTENDED), .SEED(7))
         u_16 (.clk(clk && done[2] !== 1'b1), .done(done[2]), .errs(e2));
-    switch_bench #(.ID(3), .RUNS(2), .RESETS(2), .SEED(9), .THEORY(1))
+    switch_bench #(.ID(3), .RUNS(EXTENDED ? 2 : 1), .RESETS(EXTENDED ? 2 : 1), .SEED(9), .THEORY(EXTENDED), .QUICK(!EXTENDED))
         u_def (.clk(clk && done[3] !== 1'b1), .done(done[3]), .errs(e3));
     initial begin
         fork
@@ -35,7 +39,7 @@ module tb_voq_switch;
 endmodule
 
 module switch_bench #(
-    parameter int ID = 0, RUNS = 1, RESETS = 1, SEED = 1, THEORY = 0,
+    parameter int ID = 0, RUNS = 1, RESETS = 1, SEED = 1, THEORY = 0, QUICK = 0,
     parameter int N = 32, W = 256, CELL_LOG = 4
 ) (input logic clk, output logic done, output logic [31:0] errs);
     localparam int CAP = 1 << CELL_LOG, L = W / 32, Q = 2 * N;
@@ -399,9 +403,17 @@ module switch_bench #(
         sync;
         if (!last_ctrl[1]) begin fail("never idle"); $display("FAIL design hangs"); $finish; end
     endtask
+    int part = 0;
+    task compare_some;                          // QUICK: a quarter of the ports, another one each time
+        part++;
+        compare_ports(QUICK ? part % 4 : 0, QUICK ? 4 : 1);
+    endtask
     task compare_stats;
+        compare_ports(0, 1);
+    endtask
+    task compare_ports(input int first, input int step);
         for (int t = 0; t < 4; t++) rdx(12'h010 + t, 1, s_match[t]);
-        for (int p = 0; p < N; p++) begin
+        for (int p = first; p < N; p += step) begin
             rdx('h400 + 16*p + 0, 1, s_off[p]);
             rdx('h400 + 16*p + 1, 1, s_drop[p]);
             for (int c = 0; c < 2; c++) begin
@@ -467,7 +479,7 @@ module switch_bench #(
         rdx(0, 2, 0);
         repeat (2*N + 6) @(posedge clk);
         wait_idle(200);
-        compare_stats;
+        compare_some;
         rdx(12'h00c, 1, 0); rdx(12'h3ff, 1, 0); rdx(12'hfff, 1, 0); rdx(12'h40b, 1, 0);
 
         // host cells through the empty switch: every input and every output once (N = 32: every fifth input)
@@ -477,10 +489,10 @@ module switch_bench #(
             wait_idle(400);
             read_mirror(-1);
         end
-        compare_stats;
+        compare_some;
 
         // inserted errors, one kind at a time
-        for (int k = 0; k < 3; k++) begin
+        for (int k = QUICK ? ID % 3 : 0; k < (QUICK ? ID % 3 + 1 : 3); k++) begin
             traffic(0, 30000, 0, 128);
             wrt(1, 12); wrt(4, 'h100 | rnd(0, N - 1));
             for (int p = k; p < N; p += 3) wrt(8, k << 8 | p);
@@ -593,7 +605,7 @@ module switch_bench #(
         end
 
         // a run started while the queues of the one before are being emptied
-        for (int k = 0; k < (N > 8 ? 4 : 12); k++) begin
+        for (int k = 0; k < (QUICK ? 1 : N > 8 ? 4 : 12); k++) begin
             traffic(0, 65536, 0, -1);
             wrt(3, 3); wrt(4, 0); wrt(1, 40); wrt(0, 1);
             repeat (8) @(posedge clk);
@@ -603,9 +615,10 @@ module switch_bench #(
             if (m_inside != 0) cov_over++;
             wrt(0, 1);
             wait_idle(8*CAP*Q*N);
-            compare_stats;
+            compare_some;
         end
 
+        if (!QUICK) begin
         // run length 0: nothing starts
         traffic(0, 65536, 0, 128);
         wrt(1, 0); wrt(0, 1);
@@ -648,6 +661,7 @@ module switch_bench #(
         if (cap_dropped != 65535) fail("bench: count of lost cells not at its end");
         read_mirror(-1);
         compare_stats;
+        end
 
         if (THEORY != 0) begin
             // All queues of one class full and one iteration: the pointers spread out and from then on every
@@ -742,7 +756,9 @@ module switch_bench #(
         end
         $display("[%0d] %0d reads compared, %0d errors; drops %0d, host cells %0d (retries %0d), mirror drops %0d, runs on old cells %0d, ignored injects %0d, longest latency %0d, matches per iteration %0d %0d %0d %0d",
                  ID, nread, nerr, cov_drop, cov_host, cov_retry, cov_mdrop, cov_late, cov_ign, cov_lat, cov_iter[0], cov_iter[1], cov_iter[2], cov_iter[3]);
-        if (!cov_over || !cov_drop || !cov_host || !cov_mdrop || (!cov_late && RUNS > 3) || !cov_iter[1]
+        if (QUICK) begin
+            if (!cov_over || !cov_host || !cov_iter[1] || (ID == 3 && !cov_iter[3])) fail("coverage hole");
+        end else if (!cov_over || !cov_drop || !cov_host || !cov_mdrop || (!cov_late && RUNS > 3) || !cov_iter[1]
             || (ID == 0 && (!cov_ign || !cov_retry || cov_lat < 32768)) || (ID == 3 && !cov_iter[3]))  fail("coverage hole");
         done = 1;
     end
