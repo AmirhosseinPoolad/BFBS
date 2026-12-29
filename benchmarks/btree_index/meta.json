@@ -1,8 +1,8 @@
 {
- "name": "btree_index",
- "domain": "Database indexing",
- "language": "SystemVerilog",
- "description": "Pipelined B+-tree index of a database: 32768 leaves of 16 key/value pairs (32 bits each) and five levels of inner nodes in block RAM, one command per clock (search, insert with node splits up to a new root, delete, ascending range scan), results in command order",
- "verified": true,
- "notes": "TB: every answer beat against a model without nodes or pointers (table over all keys, levels at which a node begins), entries and height included. 4x4, 16x16, 4x32, 8x64, 16x128 and 16x512 (entries of a node x leaves): filled in ascending, descending and random order until no leaf is free, emptied and filled again, random mixes with gaps and stalls, one-clock resets at every clock of a stream with splits (four of the sizes), clocks of SEARCH, updates of one leaf, splits and RANGE. Default size: filled in ascending order until no leaf is free, all levels in use, rates and a random mix. The simulation takes about 42 minutes: raise SIM_TIMEOUT (default 600 s)"
+  "name": "btree_index",
+  "domain": "Database",
+  "language": "SystemVerilog",
+  "description": "Pipelined B+-tree database index with 32,768 leaves of 16 pairs of 32-bit keys and values. Four inner levels use synchronous memory and the top level uses a register. Supports ordered responses, one search per clock, insertion with cascading splits, deletion and ascending range scans.",
+  "verified": true,
+  "notes": "Run scripts/sim.sh btree_index for the ordinary regression (37 s with Icarus). A pointer-free table model checks each response beat, entry count and settled height. The default RTL and 4x32 instance end insertion streams on cascading splits, then look up every key and scan every stored pair. The 16x16 instance exercises refusal, three fill/delete/refill orders, empty scans, stalled responses and a reset sweep. For the extended regression run from benchmarks/btree_index: iverilog -g2012 -s tb_btree_index -Ptb_btree_index.EXTENDED=1 -o /tmp/btree_extended.vvp tb_btree_index.sv btree_index.sv && vvp -n /tmp/btree_extended.vvp. The seven-size run passed 4,886,773 checks in 4,162 s. It fills the default to capacity, exercises all levels, checks rates and mixes operations. The 4x4, 4x32, 8x64, 16x16 and 16x128 cases test the three fill orders. The 16x512 case checks ascending split timing and mixed traffic. Four sizes sweep reset offsets, with two-clock pulses every eleventh offset and one-clock pulses otherwise."
 }
