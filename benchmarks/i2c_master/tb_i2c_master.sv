@@ -2,12 +2,19 @@
 // Two masters on unrelated clocks, a 7-bit and a 10-bit addressed memory slave (behavioural,
 // driven only by bus edges), a bit-banged third party, and a bus monitor that decodes the wires,
 // checks UM10204 timing and records every START, byte and STOP for comparison.
+// The random contention runs 60 rounds; -DEXTENDED raises that to 360. All else is the same.
 `timescale 1ns/1ps
 
 module tb_i2c_master;
     localparam OK=0, ANACK=1, DNACK=2, ARB=3, BERR=4, TMO=5;
     localparam [6:0] SADDR = 7'h50;
     localparam [9:0] SADDR10 = 10'h2A5;
+
+`ifdef EXTENDED
+    localparam ROUNDS = 60;     // per master and traffic setting
+`else
+    localparam ROUNDS = 10;
+`endif
 
     integer errors = 0, checks = 0;
     task fail(input [8*48-1:0] what, input integer got, input integer want);
@@ -19,6 +26,9 @@ module tb_i2c_master;
     task check(input [8*48-1:0] what, input integer got, input integer want);
         begin checks = checks + 1; if (got !== want) fail(what, got, want); end
     endtask
+
+    wire filter_test_done;
+    i2c_filter_test filter_test (.complete(filter_test_done));
 
     // ------------------------------------------------------------------ masters
     // Master 1 has the default parameters, master 0 a shorter stuck-line timeout. The clock of
@@ -510,6 +520,19 @@ module tb_i2c_master;
             end
         join
 
+        // 9b. The master is idle during a foreign transfer and gets its command only after the STOP,
+        //     within the bus-free time, which it has to complete (tBUF in the monitor).
+        for (k = 0; k < 4; k = k + 1) begin
+            rogue_start;
+            for (n = 0; n < 9; n = n + 1) rogue_bit(1);
+            rogue_stop;
+            expect_ev(T_S); expect_ev(12'h1FF); expect_ev(T_P);
+            wait (!busy[0]);
+            #(k * 250) check("bus free before the command", {busy[0], cmd_ready[0]}, 2'b01);
+            check("within the bus-free time", $realtime - t_stop < 1300 - 100, 1);
+            write_mem(8'h28, 1);
+        end
+
         // 10. START and STOP forced into a data bit of a read.
         write_mem(8'h60, 1); m[0].txbuf[m[0].txn & 255] = 8'h61; refresh0;
         s0.mem[8'h61] = 8'hFF; shadow[8'h61] = 8'hFF;
@@ -656,6 +679,27 @@ module tb_i2c_master;
             expect_ev(T_P); expect_end;
         end
 
+        // 14g. Both masters hold the bus after identical pointer writes and issue a repeated START in
+        //      the same slot. Master 1 has the longer set-up time: the START of master 0 reaches it
+        //      before its own, and it loses.
+        put(0, 0, 8'h02); put(1, 0, 8'h02); refresh0;
+        @(posedge clk[1]); #1 tx_valid[1] = 0; @(posedge clk[1]); #1;
+        duel(SADDR, 0, 1, 0, SADDR, 0, 1, 0);
+        check("held write 0", st0, OK); check("held write 1", st1, OK);
+        check("both hold SCL", scl_oe, 2'b11);
+        cfg_low[1] = 175;
+        fork
+            xfer(0, SADDR, 1, 1, 1, 0, st0);
+            xfer(1, SADDR, 1, 1, 1, 0, st1);
+        join
+        check("earlier repeated START wins", st0, OK); check("later repeated START loses", st1, ARB);
+        check("later repeated START left", left[1], 1);
+        check("repeated START data", m[0].rxbuf[rx_start[0] & 255], shadow[2]);
+        expect_ev(T_S); expect_ev(12'h1FF); expect_ev(T_P);
+        expect_ev(T_S); expect_ev({4'h0, SADDR, 1'b0}); expect_ev(12'h002);
+        expect_ev(T_S); expect_ev({4'h0, SADDR, 1'b1}); expect_ev({4'h1, shadow[2]}); expect_ev(T_P); expect_end;
+        fast(1);
+
         // 15. Clock synchronisation: identical reads by masters with very different SCL shapes.
         //     The bus follows the longest low time and the shortest high time.
         cfg_hold[1] = 400; cfg_high[1] = 440; min_period = 1e9; s0.ptr = 8'h02;
@@ -675,12 +719,12 @@ module tb_i2c_master;
         // 16. Random contention with retries, with and without stretching.
         for (n = 0; n < 3; n = n + 1) begin
             stretch = (n == 1) ? 3000 : 0; gap_tx = (n == 2) ? 200 : 0; gap_rx = gap_tx;
-            fork traffic(0, 60); traffic(1, 60); join
+            fork traffic(0, ROUNDS); traffic(1, ROUNDS); join
         end
-        check("traffic rounds", okn, 360);
+        check("traffic rounds", okn, 6 * ROUNDS);
         check("partial byte in random traffic", partial, 0);
         $display("contention: master 0 lost %0d, master 1 lost %0d", lost[0], lost[1]);
-        if (lost[0] < 20 || lost[1] < 20) fail("too little contention", lost[0] + lost[1], 40);
+        if (lost[0] < ROUNDS / 3 || lost[1] < ROUNDS / 3) fail("too little contention", lost[0] + lost[1], 2 * (ROUNDS / 3));
         #200000 check("bus idle at the end", {scl, sda, busy, scl_oe, sda_oe}, 8'b11000000);
 
         // 17. Stuck-line timeout at its default length of 2^22 clocks.
@@ -690,9 +734,80 @@ module tb_i2c_master;
         check("default timeout", st, TMO);
         check("default timeout length", ($realtime - t0 > 43_390_000) && ($realtime - t0 < 43_400_000), 1);
 
+        check("pin filter phase sweep completed", filter_test_done, 1);
         $display("%0d checks, %0d errors", checks, errors);
         if (errors == 0) $display("PASS"); else $display("FAIL: %0d errors", errors);
         $finish;
+    end
+endmodule
+
+// Exercise the default 100 MHz filter at the pins without adding time to the bus regression.
+module i2c_filter_test(output reg complete = 0);
+    reg clk = 0, rst = 1, scl = 1, sda = 1;
+    initial while (!complete) #5 clk = ~clk;
+    wire busy;
+    i2c_master dut (
+        .clk(clk), .rst(rst), .cfg_low(12'd140), .cfg_high(12'd70), .cfg_hold(12'd30),
+        .cmd_valid(1'b0), .cmd_addr(7'd0), .cmd_rnw(1'b0), .cmd_len(8'd0),
+        .cmd_stop(1'b1), .cmd_recover(1'b0), .tx_valid(1'b0), .tx_data(8'd0),
+        .rx_ready(1'b1), .scl_i(scl), .sda_i(sda), .bus_busy(busy)
+    );
+
+    integer scl_edges = 0, sda_edges = 0, busy_edges = 0, cases = 0;
+    always @(dut.scl) scl_edges = scl_edges + 1;
+    always @(dut.sda) sda_edges = sda_edges + 1;
+    always @(busy)    busy_edges = busy_edges + 1;
+
+    task automatic sweep(input bit data_pin, input bit baseline, input integer width_ns);
+        integer phase, first_scl, first_sda, first_busy, edges;
+        begin
+            scl = data_pin ? 1'b1 : baseline;
+            sda = data_pin ? baseline : 1'b1;
+            repeat (16) @(negedge clk);
+            // A qualified SDA pulse makes both a START and a STOP, in either order.
+            // An isolated SCL pulse on an idle bus makes neither.
+            edges = (width_ns == 60) ? 2 : 0;
+            for (phase = 0; phase < 10; phase = phase + 1) begin
+                first_scl = scl_edges;
+                first_sda = sda_edges;
+                first_busy = busy_edges;
+                #(phase + 0.5);
+                if (data_pin) sda = !baseline; else scl = !baseline;
+                #(width_ns);
+                if (data_pin) sda = baseline; else scl = baseline;
+                repeat (16) @(negedge clk);
+                if (scl_edges - first_scl != (data_pin ? 0 : edges) ||
+                    sda_edges - first_sda != (data_pin ? edges : 0) ||
+                    busy_edges - first_busy != (data_pin ? edges : 0) ||
+                    {dut.scl, dut.sda, busy} !== {scl, sda, !sda})
+                    $fatal(1, "pin filter SDA=%0d baseline=%b width=%0d ns phase=%0d+0.5 ns: SCL/SDA/busy edges %0d/%0d/%0d levels %b%b%b",
+                           data_pin, baseline, width_ns, phase, scl_edges - first_scl,
+                           sda_edges - first_sda, busy_edges - first_busy, dut.scl, dut.sda, busy);
+                cases = cases + 1;
+            end
+            // Release the selected pin before changing which line is exercised.
+            scl = 1;
+            sda = 1;
+            repeat (16) @(negedge clk);
+        end
+    endtask
+
+    integer pin_sel, level;
+    initial begin
+        repeat (4) @(negedge clk);
+        rst = 0;
+        repeat (8300) @(negedge clk);
+        for (pin_sel = 0; pin_sel < 2; pin_sel = pin_sel + 1)
+            for (level = 0; level < 2; level = level + 1) begin
+                sweep(pin_sel, level, 41);
+                sweep(pin_sel, level, 45);
+                sweep(pin_sel, level, 49);
+                sweep(pin_sel, level, 50);
+                sweep(pin_sel, level, 60);
+            end
+        if (cases != 200) $fatal(1, "pin filter cases %0d", cases);
+        $display("pin filter: %0d pulse cases checked", cases);
+        complete = 1;
     end
 endmodule
 

@@ -38,10 +38,11 @@
 //   cfg_low   SDA change to SCL release; also tBUF and the repeated-START set-up time
 //   cfg_high  SCL high time, START hold time and STOP set-up time
 //   The high time starts when the filtered SCL is seen high, so the SCL period is
-//   about cfg_hold + cfg_low + cfg_high + FILT + 6 clocks plus the SCL rise time.
-//   cfg_hold + cfg_low must exceed FILT + 4, and all three must be stable while a command runs.
+//   about cfg_hold + cfg_low + cfg_high + FILT + 7 clocks plus the SCL rise time.
+//   cfg_hold + cfg_low must exceed FILT + 5, and all three must be stable while a command runs.
 //   At 100 MHz: Fast-mode 30/140/70, Standard-mode 30/510/440.
-// Pulses shorter than FILT clocks on either line are ignored (50 ns at 100 MHz by default).
+// The digital filter rejects pulses shorter than FILT clock periods (50 ns at 100 MHz
+// by default). A pulse lasting FILT + 1 periods is recognised at any sampling phase.
 // The bus counts as busy from a START, and from reset, until a STOP or until both lines have
 // been high for 2^IDLE_W clocks, which must exceed the longest SCL high time on the bus.
 //
@@ -49,7 +50,7 @@
 
 module i2c_master #(
     parameter int CFG_W  = 12,   // width of the timing settings
-    parameter int FILT   = 5,    // spike filter length, clocks
+    parameter int FILT   = 5,    // spike rejection interval in clock periods, >= 1
     parameter int IDLE_W = 13,   // log2 of the quiet time that marks an idle bus
     parameter int TMO_W  = 22    // log2 of the stuck-line timeout; must exceed IDLE_W
 ) (
@@ -332,8 +333,8 @@ module i2c_master #(
 
 endmodule
 
-// Two-stage synchroniser and spike filter: q follows d once LEN consecutive samples differ
-// from it. Resets to the released (high) level.
+// Two-stage synchroniser and spike filter. LEN + 1 consecutive samples span LEN full
+// clock periods. Reset releases the line and discards any partial interval.
 module i2c_master_filter #(
     parameter int LEN = 5
 ) (
@@ -354,7 +355,7 @@ module i2c_master_filter #(
         end else begin
             sync <= {sync[0], d};
             if (sync[1] == q) cnt <= '0;
-            else if (cnt == CW'(LEN - 1)) begin
+            else if (cnt == CW'(LEN)) begin
                 cnt <= '0;
                 q   <= sync[1];
             end else cnt <= cnt + 1'b1;
