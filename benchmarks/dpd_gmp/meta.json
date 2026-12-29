@@ -1,6 +1,6 @@
 {
   "name": "dpd_gmp",
-  "domain": "RF front ends",
+  "domain": "Communications",
   "language": "SystemVerilog",
   "description": "Digital predistorter for a power amplifier, generalized memory polynomial in table form: four complex samples per clock, ten terms with a signal lag and an envelope lag of 0 to 15 samples each, complex gain tables of 256 knots with linear interpolation over the exact magnitude (pipelined square root), two pages of tables and settings exchanged between two beats",
   "verified": true,
