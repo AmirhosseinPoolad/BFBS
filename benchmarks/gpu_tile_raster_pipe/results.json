@@ -1,0 +1,23 @@
+{
+ "name": "gpu_tile_raster_pipe",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 849,
+ "atoms": 1094396,
+ "luts": 464740,
+ "ffs": 363035,
+ "adders": 245872,
+ "mults": 9558,
+ "ram_slices": 11054,
+ "ios": 137,
+ "atoms_no_io": 1094259,
+ "nets": 1355222,
+ "avg_fanout": 2.6,
+ "logic_depth": 11,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 2507,
+  "$not": 198,
+  "$scopeinfo": 68
+ }
+}

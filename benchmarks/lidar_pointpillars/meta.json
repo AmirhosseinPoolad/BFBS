@@ -1,0 +1,4 @@
+{"name": "lidar_pointpillars", "domain": "Robotics", "language": "Verilog",
+ "description": "PointPillars 3D LiDAR pillar voxelizer, 9-feature PointNet max-pool scatter, multi-scale 2D FPN conv backbone, and 3D anchor-box detection head in signed Q6.10",
+ "verified": true,
+ "notes": "self-checking 2-frame golden testbench at full 32x32 grid and 8 pts/pillar (C_FEAT=8 for fast sim, default C_FEAT=32 in RTL); covers 3 object clusters, ROI clipping, >8 point pillar capping, 1/1..1/8 centroid reciprocals, conv padding borders, and clean frame reset"}

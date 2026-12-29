@@ -1,0 +1,22 @@
+{
+ "name": "surface_code_uf",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 150,
+ "atoms": 68898,
+ "luts": 50086,
+ "ffs": 11525,
+ "adders": 7202,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 85,
+ "atoms_no_io": 68813,
+ "nets": 69967,
+ "avg_fanout": 4.1,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 41,
+  "$scopeinfo": 1517
+ }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "surface_code_uf",
+  "domain": "Error correction",
+  "language": "Verilog",
+  "description": "Distance-21 planar quantum surface-code Union-Find (Delfosse-Nickerson) syndrome decoder on a 2D nearest-neighbor mesh of 420 Syndrome Processing Units and 841 data-qubit edge units, featuring synchronous half-edge odd-cluster growth, 3-stage pipelined Kruskal spanning-forest edge admission with distributed BFS root/parity/boundary flooding, parallel leaf peeling, and hardware residual-syndrome and logical homology parity verification",
+  "verified": true,
+  "notes": "Verified at full default D=21 (420 detectors, 841 data qubits) against an independent software Union-Find + peeling decoder across zero-syndrome fast path, weight-1 interior/rough-boundary/corner errors, multi-qubit chains and cycle-candidate clusters, and 20 sub-threshold p=3% random Pauli Monte Carlo trials with 100% clean residual syndromes and zero logical errors"
+}
