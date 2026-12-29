@@ -11,6 +11,8 @@
 //    preset), random bytes, random patterns of digits and silence.
 //  - Clocks per sample, clocks of the clearing, events held back and unchanged under stalls.
 //  - One-clock resets at every clock of the last sample of a block, each followed by a checked digit.
+// The ordinary run holds every item above. Define GOERTZEL_DTMF_EXTENDED for more blocks near the limits, more patterns, longer dialled
+// strings and all 56 reset offsets at four channels too.
 `timescale 1ns/1ns
 
 module dtmf_harness #(parameter int NCH = 4, LEVEL = 1233, REL = 48, TW_HI = 64, TW_LO = 256, FRAC = 36) ();
@@ -419,7 +421,7 @@ module dtmf_harness #(parameter int NCH = 4, LEVEL = 1233, REL = 48, TW_HI = 64,
   endtask
 
   // Decision limits, extreme signals, patterns. Uses channel 0 for whole blocks.
-  task run_blocks(input integer nnear);
+  task run_blocks(input integer nnear, npat);
     integer k, a, b, x;
     begin
       for (int i = 0; i < 7; i++) for (int j = 0; j < nnear; j++) near(i, (j % 2) ? 0.01 : 0.002);
@@ -443,7 +445,7 @@ module dtmf_harness #(parameter int NCH = 4, LEVEL = 1233, REL = 48, TW_HI = 64,
       end
       // patterns of two digits and silence, all channels, with output stalls and input gaps
       a = 0; b = 5;
-      for (int j = 0; j < 500; j++) begin
+      for (int j = 0; j < npat; j++) begin
         stall = (j % 100 < 50) ? 0 : 95; gap = (j % 100 < 30) ? 2 : 0;
         if (j % 40 == 0) begin a = rnd(16); b = rnd(16); end
         x = rnd(10);
@@ -592,7 +594,8 @@ module tb_goertzel_dtmf;
   dtmf_harness #(.NCH(4))  u4 ();
   dtmf_harness #(.NCH(32)) u32 ();
   initial begin
-    u2.start; u2.run_blocks(150); u2.coverage(30); u2.run_stall; u2.run_stall_end(16); u2.run_stall_end(3); u2.run_resets(56);
+`ifdef GOERTZEL_DTMF_EXTENDED
+    u2.start; u2.run_blocks(150, 500); u2.coverage(30); u2.run_stall; u2.run_stall_end(16); u2.run_stall_end(3); u2.run_resets(56);
     u2.run_long(510, 3); u2.run_long(1015, 2); u2.run_long(1018, 2); u2.run_long(1019, 2); u2.run_long(1020, 2); u2.run_long(1018, 9);
     u2.summary;
     ua.start; ua.run_limits(300, 3300.0, 4015.0, 400.0); ua.summary;
@@ -600,6 +603,16 @@ module tb_goertzel_dtmf;
     uc.start; uc.run_fraction(400); uc.summary;
     u4.start; u4.dial(16); u4.stall = 60; u4.dial(16); u4.run_resets(56); u4.summary;
     u32.start; u32.dial(6); u32.reset; u32.dial(3); u32.summary;
+`else
+    u2.start; u2.run_blocks(40, 200); u2.coverage(10); u2.run_stall; u2.run_stall_end(16); u2.run_stall_end(3); u2.run_resets(56);
+    u2.run_long(510, 3); u2.run_long(1015, 2); u2.run_long(1018, 2); u2.run_long(1019, 2); u2.run_long(1020, 2); u2.run_long(1018, 9);
+    u2.summary;
+    ua.start; ua.run_limits(150, 3300.0, 4015.0, 400.0); ua.summary;
+    ub.start; ub.run_limits(150, 100.0, 4015.0, 20.0); ub.summary;
+    uc.start; uc.run_fraction(200); uc.summary;
+    u4.start; u4.dial(4); u4.stall = 60; u4.dial(3); u4.run_resets(8); u4.summary;
+    u32.start; u32.dial(2); u32.reset; u32.dial(1); u32.summary;
+`endif
     if (u2.errors + ua.errors + ub.errors + uc.errors + u4.errors + u32.errors == 0) $display("PASS");
     else $display("FAIL %0d errors", u2.errors + ua.errors + ub.errors + uc.errors + u4.errors + u32.errors);
     $finish;
