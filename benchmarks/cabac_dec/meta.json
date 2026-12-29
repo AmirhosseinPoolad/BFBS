@@ -1,6 +1,6 @@
 {
   "name": "cabac_dec",
-  "domain": "Entropy coding",
+  "domain": "Video coding",
   "language": "SystemVerilog",
   "description": "H.264 CABAC syntax element decoder (ITU-T H.264 clause 9.3): arithmetic decoding engine at one bin per clock with speculative lookup of both possible next contexts, 1024 adaptive contexts with table-driven initialisation, and the binarisation and context selection of every slice_data element, including residual blocks of all 14 categories, field maps, I_PCM and error detection",
   "verified": true,
