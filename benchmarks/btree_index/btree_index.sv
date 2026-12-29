@@ -17,8 +17,9 @@
 //   SEARCH, INSERT, DELETE: one beat; with status 1 lane 0 has the entry as it was before the command.
 //   RANGE: the entries in ascending order, up to four in a beat, all from one leaf; out_last marks the last beat. The last
 //          beat can be empty, and it is the only one that can. A range without entries gives one empty beat.
-// entries counts the pairs stored, height the levels in use; both change when a command is carried out, which can be a few
-// clocks before its answer is taken.
+// entries changes when a successful insertion or deletion is committed to the leaf, by the time its answer transfers.
+// height counts levels in use. A splitting INSERT can answer before its parent updates finish. With no further commands,
+// both counts have settled within 4 * LV + 4 clocks after the final response transfer, where LV is the number of levels, leaves included.
 //
 // Splits: an INSERT into a full leaf divides it into 9 + 8 entries (M/2+1 and M/2), and a full inner node on the way up in the
 // same way. Commands behind it have read the old nodes; they are thrown out of the pipeline and issued again from the command queue.

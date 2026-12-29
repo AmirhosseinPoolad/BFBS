@@ -14,6 +14,7 @@ module bt_test #(
   parameter bit SWEEP = 0,
   parameter bit FILL = 1,                       // until no leaf is free, in three orders
   parameter bit BIG = 0,                        // default size: filled once in ascending order, then a mix
+  parameter bit CASCADES_ONLY = 0,
   parameter string NAME = ""
 ) (
   input  logic clk,
@@ -154,6 +155,7 @@ module bt_test #(
 
   // ------------------------------------------------------------------------------------------------ monitor
   int   now = 0, n_in = 0, n_out = 0, last_in = 0, first_out = 0, last_out = 0, n_stall = 0, n_wait = 0;
+  logic checking_empty = 1'b0;
   int   accept_at = 0;
   logic [TW+7+4*EW-1:0] held_o;
   logic was = 1'b0;
@@ -169,6 +171,8 @@ module bt_test #(
       if (was && (!out_valid || {out_tag, out_status, out_last, out_mask, out_data} !== held_o)) bad("waiting beat changed");
       if (out_valid && out_ready) begin
         checks++;
+        if (checking_empty && {out_status, out_last, out_mask} !== {RANGE, 1'b1, 4'b0000})
+          bad("expected an empty final RANGE beat");
         if (exp.size() == 0) bad("beat without a command");
         else begin
           x = exp.pop_front();
@@ -208,7 +212,7 @@ module bt_test #(
       @(posedge ck);
       if (ok) begin accept_at = now; n_in++; end
       k++;
-      if (k > 20 * NI + 20000) begin bad("command blocked"); $display("FAIL: command blocked"); $finish; end
+      if (k > 20 * NI + 20000) begin bad("command blocked"); $fatal(1, "FAIL: command blocked"); end
       @(negedge ck);
     end
     tag++;
@@ -219,10 +223,12 @@ module bt_test #(
     k = 0;
     while (exp.size() != 0 && k < 20 * NI + 20000) begin @(negedge ck); k++; end
     if (exp.size() != 0) begin bad("answers missing"); exp.delete(); end
-    repeat (4) @(negedge ck);
-    checks += 2;
-    if (int'(entries) != m_entries) bad($sformatf("entries %0d, expected %0d", entries, m_entries));
-    if (int'(height) != m_height) bad($sformatf("height %0d, expected %0d", height, m_height));
+    checks++;
+    if (int'(entries) !== m_entries) bad($sformatf("entries %0d, expected %0d", entries, m_entries));
+    // A final splitting INSERT can return while its separator is still moving up the tree.
+    repeat (4 * LV + 4) @(negedge ck);
+    checks++;
+    if (int'(height) !== m_height) bad($sformatf("height %0d, expected %0d", height, m_height));
   endtask
   int n_rst = 0, n_full_rst = 0;                // resets of the sweep; resets with a second beat waiting
   task automatic reset(input int clocks);       // from a falling edge to a falling edge
@@ -344,6 +350,43 @@ module bt_test #(
     $display("%s: clocks of splits checked, up to %0d inner nodes divided at once, height %0d", NAME, most, m_height);
   endtask
 
+  // Stop immediately after the INSERT that splits the old root. No queued lookup can hide the height update.
+  task automatic final_cascade(input int count, input int target_height);
+    reset(1);
+    for (int i = 0; i < count - 1; i++) send(INSERT, key_of(i), VW'(i + 1));
+    if (m_height != target_height - 1) bad("wrong height before final INSERT in reference");
+    send(INSERT, key_of(count - 1), VW'(count));
+    drain();
+    if (m_entries != count || m_height != target_height) bad("final INSERT did not grow the reference root");
+    $display("%s final split: %0d inserts, entries %0d, settled height %0d", NAME, count, entries, height);
+    // One SEARCH per key goes through the separators that the inner splits handed up; the RANGE follows the leaf links.
+    for (int i = 0; i < count; i++) send(SEARCH, key_of(i), '0);
+    send(RANGE, '0, '1);
+    drain();
+  endtask
+
+  task automatic empty_tree(input int order);
+    int before_range, key_index;
+    for (int pass = 0; pass < 2; pass++) begin
+      for (int n = 0; n < NI; n++) begin
+        key_index = order == 1 ? n : NI - 1 - n;
+        if ((n % 3 == order) == (pass == 1)) send(DELETE, key_of(key_index), '0);
+      end
+      if (pass == 0) send(RANGE, '0, '1);
+    end
+    drain();
+    checks++;
+    if (m_entries != 0 || entries !== '0) bad("live entries after both deletion passes");
+    before_range = n_out;
+    checking_empty = 1'b1;
+    send(RANGE, '0, '1);
+    drain();
+    checking_empty = 1'b0;
+    checks++;
+    if (n_out - before_range != 1) bad("empty scan must return exactly one beat");
+    $display("%s emptied order %0d: entries %0d, range beats %0d", NAME, order, entries, n_out - before_range);
+  endtask
+
   // ------------------------------------------------------------------------------------------------ resets
   // A fixed stream, ascending keys mixed with the other commands, is cut off after d clocks and then has to run through again.
   int  ref_clocks = -1;
@@ -389,11 +432,7 @@ module bt_test #(
     $fflush;
   endtask
 
-  initial begin
-    done = 0; errs = 0; checks = 0;
-    clear();
-    repeat (2) @(negedge ck);
-    reset(1);
+  task automatic regression();
     if (SWEEP) begin sweep(); reset(1); end
     if (!BIG) speed_split();
     reset(1);
@@ -402,12 +441,7 @@ module bt_test #(
       if (FILL) begin
         fill(order, 40 * NI);
         if (order == 2) begin speed(); speed_range(); end
-        // everything out in another order, then in again: the leaves are still there
-        for (int n = 0; n < NI; n++) if (n % 3 != order) send(DELETE, key_of(order == 1 ? n : NI - 1 - n), '0);
-        send(RANGE, '0, '1);
-        for (int n = 0; n < NI; n++) if (n % 3 == order) send(DELETE, key_of(n), '0);
-        send(RANGE, '0, '1);
-        drain();
+        empty_tree(order);
         fill(2, NI);
         mix(1500, 40, 40, 10, 40);
         reset(1);
@@ -435,35 +469,56 @@ module bt_test #(
     $display("%s: %0d checks, %0d errors; %0d commands, %0d leaf splits, %0d inner splits, %0d refused, %0d ranges over 3 or more leaves, %0d empty last beats, %0d empty leaves met, at most %0d entries",
              NAME, checks, errs, n_in, n_split, n_inner, n_full, n_multi, n_empty, n_dead, n_max);
     $fflush;
+  endtask
+
+  initial begin
+    done = 0; errs = 0; checks = 0;
+    clear();
+    repeat (2) @(negedge ck);
+    reset(1);
+    if (LM == 2 && LN == 5) begin
+      final_cascade(14, 3);
+      final_cascade(41, 4);
+    end
+    if (BIG) final_cascade(152, 3);
+    reset(1);
+    if (!CASCADES_ONLY) regression();
     done = 1;
   end
 endmodule
 
-module tb_btree_index;
+module tb_btree_index #(parameter bit EXTENDED = 0);
   logic clk = 1'b0;
   always #5 clk = ~clk;
-  localparam int T = 7;
+  localparam int T = EXTENDED ? 7 : 3;
   logic [T-1:0] done;
   int errs [T];
   int checks [T];
-  bt_test #(.KW(8), .VW(8), .LM(2), .LN(5), .SWEEP(1), .NAME("4x32")) t0 (.clk(clk), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
-  bt_test #(.KW(10), .VW(12), .LM(3), .LN(6), .SWEEP(1), .NAME("8x64")) t1 (.clk(clk), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
-  bt_test #(.KW(12), .VW(12), .LM(4), .LN(7), .NAME("16x128")) t2 (.clk(clk), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
-  bt_test #(.KW(32), .VW(32), .LM(4), .LN(9), .NI(16000), .STEP(268435), .OFF(1000), .FILL(0), .NRAND(60000), .NAME("16x512, 32 bits")) t3
-    (.clk(clk), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
-  bt_test #(.KW(32), .VW(32), .LM(4), .LN(15), .NI(400000), .STEP(10737), .OFF(5), .FILL(0), .BIG(1), .NRAND(20000), .NAME("default size")) t4
-    (.clk(clk), .done(done[4]), .errs(errs[4]), .checks(checks[4]));
-  // the smallest numbers of leaves
-  bt_test #(.KW(6), .VW(6), .LM(2), .LN(2), .SWEEP(1), .NRAND(8000), .NAME("4x4")) t5 (.clk(clk), .done(done[5]), .errs(errs[5]), .checks(checks[5]));
-  bt_test #(.KW(9), .VW(9), .LM(4), .LN(4), .SWEEP(1), .NRAND(8000), .NAME("16x16")) t6 (.clk(clk), .done(done[6]), .errs(errs[6]), .checks(checks[6]));
+  bt_test #(.KW(8), .VW(8), .LM(2), .LN(5), .SWEEP(1), .CASCADES_ONLY(!EXTENDED), .NAME("4x32")) t0
+    (.clk(clk), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+  bt_test #(.KW(9), .VW(9), .LM(4), .LN(4), .SWEEP(1), .NRAND(EXTENDED ? 8000 : 512), .NAME("16x16")) t6
+    (.clk(clk), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+  bt_test #(.KW(32), .VW(32), .LM(4), .LN(15), .NI(EXTENDED ? 400000 : 256), .STEP(10737), .OFF(5),
+            .FILL(0), .BIG(1), .CASCADES_ONLY(!EXTENDED), .NRAND(20000), .NAME("default size")) t4
+    (.clk(clk), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+  if (EXTENDED) begin : extended_cases
+    bt_test #(.KW(10), .VW(12), .LM(3), .LN(6), .SWEEP(1), .NAME("8x64")) t1
+      (.clk(clk), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
+    bt_test #(.KW(12), .VW(12), .LM(4), .LN(7), .NAME("16x128")) t2
+      (.clk(clk), .done(done[4]), .errs(errs[4]), .checks(checks[4]));
+    bt_test #(.KW(32), .VW(32), .LM(4), .LN(9), .NI(16000), .STEP(268435), .OFF(1000), .FILL(0), .NRAND(60000), .NAME("16x512, 32 bits")) t3
+      (.clk(clk), .done(done[5]), .errs(errs[5]), .checks(checks[5]));
+    bt_test #(.KW(6), .VW(6), .LM(2), .LN(2), .SWEEP(1), .NRAND(8000), .NAME("4x4")) t5
+      (.clk(clk), .done(done[6]), .errs(errs[6]), .checks(checks[6]));
+  end
   initial begin
     int e, c;
     wait (&done);
     e = 0; c = 0;
     for (int i = 0; i < T; i++) begin e += errs[i]; c += checks[i]; end
     if (e == 0) $display("PASS: %0d checks", c);
-    else $display("FAIL: %0d errors", e);
+    else $fatal(1, "FAIL: %0d errors", e);
     $finish;
   end
-  initial begin #400000000; $display("FAIL: timeout"); $finish; end
+  initial begin #400000000; $fatal(1, "FAIL: timeout"); end
 endmodule
