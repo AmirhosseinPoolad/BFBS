@@ -5,8 +5,16 @@
 //     m_last, stalled output, gaps in the input, requests queued behind a running one.
 //  3. One-clock resets in every kind of state, each followed at once by a complete request.
 //  4. Resets while the input offers a word, which must be dropped, after every number of words.
+// A scalar multiplication takes 35065 clocks. The default run does 15 of the 64 accepted requests, all
+// 27 refused ones and 60 resets, most of them followed by a refused request, which is answered at once;
+// every kind of state is still followed by a complete one. -DEXTENDED runs all 91 requests and 76 resets.
 `timescale 1ns/1ps
 module tb_ecc_p256;
+`ifdef EXTENDED
+    localparam bit FULL = 1;
+`else
+    localparam bit FULL = 0;
+`endif
     localparam logic [255:0] P = 256'hffffffff_00000001_00000000_00000000_00000000_ffffffff_ffffffff_ffffffff;
     localparam int LAT = 35065, LAT_CURVE = 59, LAT_RANGE = 1;     // last input word to m_valid
 
@@ -247,6 +255,15 @@ module tb_ecc_p256;
 
     int g1, p1, c1, r1;                      // a base point, a plain, an off-curve and an out-of-range request
     int n0;
+    int list [1:256], nreq;                  // the requests of part 2, in this order
+    // Accepted requests of the default run: k = 2, 0, n - 1, 2^256 - 1, n and n + 1, alternating bits, a long run
+    // of ones, a published key exchange, points with x or y at either end of the range, random ones.
+    function automatic bit chosen(input int v);
+        case (v)
+            1, 5, 11, 16, 29, 31, 34, 41, 44, 46, 50, 52, 67, 71, 73: chosen = 1;
+            default: chosen = 0;
+        endcase
+    endfunction
     int after;
     int seed;
     initial begin
@@ -273,23 +290,26 @@ module tb_ecc_p256;
             if (vec[v][1283]) c1 = v;
             if (vec[v][1282]) r1 = v;
         end
-        for (int v = 1; v <= nvec; v++) begin
+        nreq = 0;
+        for (int v = 1; v <= nvec; v++)
+            if (FULL || vec[v][1282] || vec[v][1283] || chosen(v)) begin nreq++; list[nreq] = v; end
+        for (int v = 1; v <= nreq; v++) begin
             // every third request offers its first word while the one before is still being computed
-            if (v % 3 == 0 && v < nvec) begin
-                send(v, 0, 99);
-                s_valid = 1; s_data = vec[v + 1][1024 +: 32]; s_gen = vec[v + 1][1280];
-                receive(v, 0);               // the core is idle in this clock and takes the word at its end
-                send(v + 1, 0, 99);
-                receive(v + 1, 3);
+            if (v % 3 == 0 && v < nreq) begin
+                send(list[v], 0, 99);
+                s_valid = 1; s_data = vec[list[v + 1]][1024 +: 32]; s_gen = vec[list[v + 1]][1280];
+                receive(list[v], 0);         // the core is idle in this clock and takes the word at its end
+                send(list[v + 1], 0, 99);
+                receive(list[v + 1], 3);
                 v++;
             end else begin
-                send(v, v % 2, 99);
-                receive(v, v % 5);
+                send(list[v], v % 2, 99);
+                receive(list[v], v % 5);
             end
         end
         $display("core: %0d requests, %0d stalled clocks", results, n_stall);
-        if (results != nvec) fail("number of results");
-        if (n_stall < 300) fail("too few stalled clocks");
+        if (results != nreq || nreq != (FULL ? 91 : 42)) fail("number of results");
+        if (n_stall < (FULL ? 300 : 120)) fail("too few stalled clocks");
 
         // 3
         n0 = results;
@@ -301,25 +321,34 @@ module tb_ecc_p256;
             receive(i % 2 ? c1 : r1, 0);
         end
         send(p1, 0, 17); reset_now; resets++; send(g1, 0, 99); receive(g1, 0);
-        send(p1, 0, 5);  reset_now; resets++; send(p1, 0, 99); receive(p1, 0);
+        if (FULL) begin send(p1, 0, 5);  reset_now; resets++; send(p1, 0, 99); receive(p1, 0); end
         // the two clocks after the base point request, the first and last words and the wait of the
         // curve check
-        for (int i = 0; i < 4; i++) abort_at(g1, 63, i, 0, g1);
-        for (int i = 54; i < 60; i++) abort_at(p1, 63, i, 0, g1);
+        for (int i = 0; i < 4; i++) abort_at(g1, 63, i, 0, (FULL || i == 2) ? g1 : c1);
+        for (int i = 54; i < 60; i++) abort_at(p1, 63, i, 0, (FULL || i == 57) ? g1 : c1);
         // ladder: first step; the clocks around the change to the next scalar bit; the last step
-        abort_at(p1, 1, 0, 0, g1);
-        abort_at(g1, 1, 0, 121, g1);
-        abort_at(g1, 1, 1, 0, g1);
-        abort_at(g1, 1, 1, 1, p1);
-        abort_at(p1, 1, 100, 60, g1);
-        abort_at(g1, 1, 255, 121, g1);
-        // copy of the result, inversion (single operations and repeated squarings), last products
-        abort_at(g1, 2, 0, 3, g1);
-        abort_at(g1, 17, 12, 7, g1);
-        abort_at(g1, 26, 100, 0, g1);
-        for (int i = 25; i < 28; i++) abort_at(g1, 37, 0, i, g1);
-        // the wait before the output, and the output
-        for (int i = LAT; i < LAT + 5; i++) abort_at(g1, 63, i, 0, g1);
+        if (FULL) begin
+            abort_at(p1, 1, 0, 0, g1);
+            abort_at(g1, 1, 0, 121, g1);
+            abort_at(g1, 1, 1, 0, g1);
+            abort_at(g1, 1, 1, 1, p1);
+            abort_at(p1, 1, 100, 60, g1);
+            abort_at(g1, 1, 255, 121, g1);
+            // copy of the result, inversion (single operations and repeated squarings), last products
+            abort_at(g1, 2, 0, 3, g1);
+            abort_at(g1, 17, 12, 7, g1);
+            abort_at(g1, 26, 100, 0, g1);
+            for (int i = 25; i < 28; i++) abort_at(g1, 37, 0, i, g1);
+            // the wait before the output, and the output
+            for (int i = LAT; i < LAT + 5; i++) abort_at(g1, 63, i, 0, g1);
+        end else begin
+            abort_at(p1, 1, 0, 0, c1);
+            abort_at(g1, 1, 0, 121, g1);
+            abort_at(g1, 1, 1, 0, r1);
+            abort_at(p1, 1, 100, 60, p1);
+            abort_at(g1, 26, 100, 0, g1);                    // inversion
+            abort_at(g1, 63, LAT + 2, 0, c1);                // the wait before the output
+        end
         // Reset after a part of the output, then a good point, one off the curve and one out of
         // range: nothing of the dropped result may show in the zeros of a refused request.
         for (int i = 0; i < 3; i++) begin
@@ -336,14 +365,15 @@ module tb_ecc_p256;
         end
         // 4
         for (int i = 0; i < 24; i++) begin
-            after = i % 4 == 0 ? p1 : i % 4 == 1 ? c1 : i % 4 == 2 ? r1 : g1;
+            if (FULL) after = i % 4 == 0 ? p1 : i % 4 == 1 ? c1 : i % 4 == 2 ? r1 : g1;
+            else      after = i == 23 ? p1 : i % 2 ? c1 : r1;
             offer_in_reset(p1, i, 1, after);
         end
-        for (int i = 0; i < 8; i++) offer_in_reset(g1, i, 1, i % 2 ? g1 : c1);
-        for (int i = 0; i < 4; i++) offer_in_reset(p1, 5 + 6 * i, 3, i % 2 ? p1 : g1);
+        for (int i = 0; i < 8; i++) offer_in_reset(g1, i, 1, (FULL ? i % 2 : i == 7) ? g1 : c1);
+        for (int i = 0; i < 4; i++) offer_in_reset(p1, 5 + 6 * i, 3, FULL ? (i % 2 ? p1 : g1) : i % 2 ? r1 : c1);
         if (offered != 24 + 8 + 12) fail("words offered during a reset");
         $display("resets: %0d, words offered during them: %0d, requests completed after them: %0d", resets, offered, results - n0);
-        if (results - n0 != resets) fail("results after resets");
+        if (results - n0 != resets || resets != (FULL ? 76 : 64)) fail("results after resets");
         if (errors == 0) $display("PASS");
         else             $display("FAIL: %0d errors", errors);
         $finish;
