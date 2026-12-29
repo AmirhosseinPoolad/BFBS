@@ -1,4 +1,4 @@
-"""Writes vec_<TAPS>_<P>.hex for tb_nlms_aec.sv from the integer model in aec_model.py.
+"""Writes vec_<TAPS>_<P>.hex and vec_2048_16_short.hex for tb_nlms_aec.sv from the integer model in aec_model.py.
 
 One 92-bit word per sample: F, 000, tail, held, restart, dt[1:0], chan[7:0], mu[7:0], far, mic, expected err, expected echo (16 bits
 each). tail marks samples of an echo-only signal after the filter has settled; the bench measures the echo reduction there.
@@ -66,10 +66,10 @@ class Stream:
                     self.put(*parts[i][pos[i]])
                     pos[i] += 1
 
-    def save(self):
+    def save(self, tag=""):
         # a step was taken at every size of the power, from silence to a full-scale history
-        assert self.leads == set(range(17, 31 + self.taps.bit_length() - 1)), sorted(self.leads)
-        with open(f"vec_{self.taps}_{self.p}.hex", "w") as f:
+        assert tag or self.leads == set(range(17, 31 + self.taps.bit_length() - 1)), sorted(self.leads)
+        with open(f"vec_{self.taps}_{self.p}{tag}.hex", "w") as f:
             f.write("".join(f"{w:023x}\n" for w in self.lines + [0xE << 88 | len(self.lines)]))
         print(f"TAPS={self.taps} P={self.p}: {len(self.lines)} samples, {dict(sorted(M.STAT.items()))}")
 
@@ -185,6 +185,22 @@ def default(taps, p, channels, hang):
     s.save()
 
 
+def brief(taps, p, channels, hang):
+    """The default size for the ordinary run of the bench: every channel, convergence, detector and hold time, random settings and
+    restarts. The histories full of full-scale samples need several times TAPS samples and are left to default()."""
+    s = Stream(taps, p, channels, hang)
+    head(s)
+    for r in range(3):
+        for c in rng.permutation(channels):
+            s.put(int(c), rng.integers(-32768, 32768), rng.integers(-32768, 32768), 200)
+    n = 600
+    x, h = np.resize(s16(rng.normal(size=16) * 6000), n), room(taps // 8, 0.6)
+    d = s16(np.convolve(x, h)[:n])
+    hold = [(40, 1000, 5000, 128, 1, True)] + [(40, *rng.integers(-900, 900, 2), 128, 1) for _ in range(hang + 5)]
+    s.play([[(12, x[i], d[i], 128, 0, i == 0, i >= n - 128) for i in range(n)], wild(5, 60), wild(37, 60), hold])
+    s.save("_short")
+
+
 def against_float(taps, n, mu, level, gain, noise):
     """Integer model beside the textbook recursion in double precision: noise through an echo path, no detector. Step sizes up
     to 1 only: near 2 the filter hardly forgets, and rounding differences add up."""
@@ -212,3 +228,4 @@ if __name__ == "__main__":
     against_float(64, 6000, 64, 6000, 0.6, 30)
     against_float(64, 6000, 128, 300, 0.6, 0)
     against_float(2048, 30000, 128, 6000, 0.6, 3)
+    brief(2048, 16, 64, 240)
