@@ -1,0 +1,8 @@
+{
+  "name": "hdr_tonemap",
+  "domain": "Image processing",
+  "language": "SystemVerilog",
+  "description": "Streaming local tone mapper for 16-bit linear RGB. Two clipped box filters split log luminance into base and detail. Programmable gains control compression before conversion to 10-bit sRGB. The default uses a 33 by 33 window and supports lines up to 4096 pixels wide.",
+  "verified": true,
+  "notes": "The self-checking simulation passed 123,390 checks in 184 seconds. It exercised (radius, maximum width) pairs (1, 16), (2, 64) and (16, 4096), including six default frames, two at maximum width. Expected pixels come from a direct-window integer model cross-checked against a floating-point integral-image model. Four generated default frames use a signature per output line. Tests include border clipping, backpressure, invalid dimensions, frame statistics and 600 one-clock reset trials (491 in frame)."
+}

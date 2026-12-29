@@ -1,0 +1,22 @@
+{
+ "name": "hdr_tonemap",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 21,
+ "atoms": 18874,
+ "luts": 2662,
+ "ffs": 6168,
+ "adders": 1955,
+ "mults": 29,
+ "ram_slices": 7905,
+ "ios": 155,
+ "atoms_no_io": 18719,
+ "nets": 13020,
+ "avg_fanout": 2.1,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 17,
+  "$not": 15
+ }
+}
