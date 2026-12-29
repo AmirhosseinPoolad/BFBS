@@ -1,11 +1,12 @@
-// Self-checking bench for attention_npu. It replays the scripts written by gen_vectors.py, whose
-// expected results come from the Python reference model, on an 8-lane 4-head and a 16-lane 2-head
-// instance. Two larger geometries, selected by a macro, cover the datapath widths of the default size:
-//   NPU_C64  64 lanes, 4 heads (D = 256):   full 64x64 arrays, 64-term softmax
-//   NPU_D1K  16 lanes, 64 heads (D = 1024): full accumulator, layer-norm and weight-RAM depth
-// Simulated clocks of 16384 PEs are expensive, so there weights, X and LN parameters are loaded straight
-// into the RAM banks and the result is compared there; one token per layer is also read back through
-// the host port.
+// Self-checking bench for attention_npu. The Python matrix model (gen_vectors.py) supplies every expected output word.
+// The normal run has two players, one after the other:
+//   C=8, H=4   operands written through the host port: calibrated and corner-case runs, host accesses while busy,
+//              chained runs, aborts, each followed by a checked run
+//   C=32, H=4  the default size: a calibrated masked window and an associative recall. Weights and activations are
+//              put into the banks directly, then host writes go over both ends and random places of the address ranges;
+//              norm parameters and scales come from the host.
+// NPU_EXTENDED runs the long scripts at C=8, H=4 and C=16, H=2: an abort every 5 or 31 clocks and more random cases.
+// NPU_C64 and NPU_D1K exercise 64-token windows and 1024-feature tokens, with the norm parameters filled directly too.
 //
 // Script line {op[95:92], a[91:64], d[63:0]}:
 //   0 end                      1 host write {sel, addr} = a[25:0], data d
@@ -13,11 +14,13 @@
 //   4 run, causal = d[8], seq_len = d[7:0]        8 the same with host accesses and starts while busy
 //   9 two runs, the second (d[24:16]) started in the done clock of the first (d[8:0])
 //   5 read X word a, compare with d               6 start, then reset after d clocks
-//   7 read token a in one burst, compare its checksum with d
+//   7 read token a in one burst, compare its checksum with d (small configurations)
+//  10 read word a as part of an ordered token burst, compare directly with d
 `timescale 1ns/1ps
 module npu_player #(parameter int C = 8, parameter int H = 4, parameter int NL = 1, parameter int RUNS = 1,
-                    parameter int CHECKS = 1, parameter int EARLIES = 0, parameter bit BACKDOOR = 0, parameter VEC = "") (
-    output logic finished, output int errors);
+                    parameter int CHECKS = 1, parameter int EXPECT_CYCLES = 0, parameter int EARLIES = 0, parameter bit BACKDOOR = 0,
+                    parameter bit HOST_NORM = 0, parameter VEC = "") (
+    input logic go, output logic finished, output int errors);
     localparam int LC = $clog2(C), LH = $clog2(H), LD = LC + LH, D = C * H, HAW = LH + LD + 2 + LC - 3;
 
     logic clk = 0, rst = 1, wr_en = 0, rd_en = 0, start = 0, causal = 0;
@@ -28,7 +31,7 @@ module npu_player #(parameter int C = 8, parameter int H = 4, parameter int NL =
     logic [LC:0] seq_len = 0;
     wire rd_valid, busy, done;
     wire [63:0] rd_data;
-    always #5 clk = ~clk;
+    always #5 clk = ~clk && go && finished !== 1'b1;      // stands still before and after its own run
 
     attention_npu #(.C(C), .H(H)) dut (.*);
 
@@ -72,8 +75,7 @@ module npu_player #(parameter int C = 8, parameter int H = 4, parameter int NL =
     endfunction
 
     // weight and activation fill through the RAM banks
-    event fill, fillx, peek;
-    logic [C-1:0][63:0] sig;                // checksum of every token, straight from the X banks
+    event fill, fillx;
     logic [35:0] fill_g;
     if (BACKDOOR) begin : g_bd
         for (genvar h = 0; h < H; h++) begin : g_h
@@ -86,15 +88,6 @@ module npu_player #(parameter int C = 8, parameter int H = 4, parameter int NL =
             for (genvar b = 0; b < 8; b++) begin : g_b
                 always @(fillx) for (int g = 0; g < D / 8; g++)
                     dut.g_tok[n].u_lane.g_x[b].xmem[g] = activation(fill_g, n, 8 * g + b);
-            end
-            always @(peek) begin
-                sig[n] = 0;
-                for (int g = 0; g < D / 8; g++)
-                    sig[n] = {sig[n][62:0], sig[n][63]} ^
-                             {dut.g_tok[n].u_lane.g_x[7].xmem[g], dut.g_tok[n].u_lane.g_x[6].xmem[g],
-                              dut.g_tok[n].u_lane.g_x[5].xmem[g], dut.g_tok[n].u_lane.g_x[4].xmem[g],
-                              dut.g_tok[n].u_lane.g_x[3].xmem[g], dut.g_tok[n].u_lane.g_x[2].xmem[g],
-                              dut.g_tok[n].u_lane.g_x[1].xmem[g], dut.g_tok[n].u_lane.g_x[0].xmem[g]};
             end
         end
     end
@@ -135,6 +128,9 @@ module npu_player #(parameter int C = 8, parameter int H = 4, parameter int NL =
         // busy has just fallen; whatever the host drives now would be accepted, so take it back first
         wr_en = 0; rd_en = 0; start = 0;
         if (busy || !done) begin errors++; $display("FAIL C=%0d no done after %0d clocks", C, cycles); end
+        if (EXPECT_CYCLES && cycles != EXPECT_CYCLES) begin
+            errors++; $display("FAIL C=%0d compute clocks %0d expected %0d", C, cycles, EXPECT_CYCLES);
+        end
         if (first_cycles == 0) first_cycles = cycles;
         else if (cycles != first_cycles) begin errors++; $display("FAIL C=%0d run length %0d", C, cycles); end
         runs++;
@@ -162,15 +158,55 @@ module npu_player #(parameter int C = 8, parameter int H = 4, parameter int NL =
     logic [95:0] l;
     logic [63:0] w;
     int pc, bad;
+    // The first script word supplies the aligned token base. Successive entries describe
+    // successive host addresses. Compare on the response edge, including both drain clocks.
+    task automatic check_token(input int first);
+        int base, addr;
+        logic [95:0] expected;
+        base = script[first][91:64];
+        if (base % (D / 8) != 0 || base >= C * D / 8 || first + D / 8 > NL) begin
+            $fatal(1, "FAIL invalid token burst at script entry %0d", first);
+        end
+        for (int beat = 0; beat < D / 8 + 2; beat++) begin
+            rd_en <= beat < D / 8;
+            rd_addr <= (LC+LD-3)'(base + beat);
+            @(posedge clk); #1;
+            if (rd_valid !== (beat >= 2)) begin
+                errors++; $display("FAIL C=%0d burst valid at beat %0d", C, beat);
+            end
+            if (beat >= 2) begin
+                addr = base + beat - 2;
+                expected = script[first + beat - 2];
+                if (expected[95:92] !== 4'd10 || expected[91:64] !== 28'(addr))
+                    $fatal(1, "FAIL invalid expected address for word %0d", addr);
+                checks++;
+                if (rd_data !== expected[63:0]) begin
+                    errors++;
+                    if (errors < 20) $display("FAIL C=%0d run %0d address %0d got %h expected %h",
+                                              C, runs, addr, rd_data, expected[63:0]);
+                end
+                if (early_v && addr == (C - 1) * (D / 8) + LAST) begin
+                    early_v = 0; earlies++;
+                    if (early !== expected[63:0]) begin
+                        errors++; $display("FAIL C=%0d completion read got %h expected %h", C, early, expected[63:0]);
+                    end
+                end
+            end
+        end
+        @(posedge clk); #1;
+        if (rd_valid !== 1'b0) begin errors++; $display("FAIL C=%0d extra burst response", C); end
+    endtask
+
     initial begin
         finished = 0; errors = 0; abuse = 0;
+        wait (go);
         repeat (5) @(posedge clk); rst <= 0; @(posedge clk);
         l = script[0];
         for (pc = 0; l[95:92] != 0; pc++) begin
             l = script[pc];
             case (l[95:92])
                 4'd0: ;
-                4'd1: if (BACKDOOR && l[89:88] == 2'd2) dut.gbmem[l[64 +: LD]] = l[31:0];
+                4'd1: if (BACKDOOR && !HOST_NORM && l[89:88] == 2'd2) dut.gbmem[l[64 +: LD]] = l[31:0];
                       else host_wr(l[89:88], l[64 +: HAW], l[63:0]);
                 4'd2: if (BACKDOOR) begin fill_g = l[35:0]; ->fill; @(posedge clk); end
                       else for (int h = 0; h < H; h++) for (int a = 0; a < 4 * D; a++) for (int g = 0; g < C / 8; g++) begin
@@ -202,34 +238,31 @@ module npu_player #(parameter int C = 8, parameter int H = 4, parameter int NL =
                 end
                 4'd7: begin
                     checks++;
-                    if (BACKDOOR) begin
-                        ->peek; #1;
-                        if (sig[l[64 +: LC]] !== l[63:0]) begin errors++; $display("FAIL C=%0d token %0d checksum %h expected %h",
-                                                                C, l[64 +: LC], sig[l[64 +: LC]], l[63:0]); end
-                    end
-                    if (!BACKDOOR || l[64 +: LC] == LC'(C - 7)) begin
-                        // one read per clock; the data of read g is on the port after clock g + 2
-                        w = 0; bad = 0;
-                        for (int g = 0; g < D / 8 + 2; g++) begin
-                            rd_en <= (g < D / 8); rd_addr <= (LC+LD-3)'(l[64 +: LC] * (D / 8) + g);
-                            @(posedge clk); #1;
-                            if (rd_valid !== (g >= 2)) bad++;
-                            if (g >= 2) w = {w[62:0], w[63]} ^ rd_data;
-                            if (early_v && l[64 +: LC] == LC'(C - 1) && g == LAST + 2) begin
-                                early_v = 0; earlies++;
-                                if (rd_data !== early) begin errors++; $display("FAIL C=%0d run %0d read in the done clock %h, later %h",
-                                                                               C, runs, early, rd_data); end
-                            end
+                    // one read per clock; the data of read g is on the port after clock g + 2
+                    w = 0; bad = 0;
+                    for (int g = 0; g < D / 8 + 2; g++) begin
+                        rd_en <= (g < D / 8); rd_addr <= (LC+LD-3)'(l[64 +: LC] * (D / 8) + g);
+                        @(posedge clk); #1;
+                        if (rd_valid !== (g >= 2)) bad++;
+                        if (g >= 2) w = {w[62:0], w[63]} ^ rd_data;
+                        if (early_v && l[64 +: LC] == LC'(C - 1) && g == LAST + 2) begin
+                            early_v = 0; earlies++;
+                            if (rd_data !== early) begin errors++; $display("FAIL C=%0d run %0d read in the done clock %h, later %h",
+                                                                           C, runs, early, rd_data); end
                         end
-                        rd_en <= 0; @(posedge clk); #1; if (rd_valid) bad++;
-                        if (w !== l[63:0] || bad != 0) begin errors++; $display("FAIL C=%0d run %0d token %0d burst checksum %h expected %h, %0d valid errors",
-                                                                C, runs, l[64 +: LC], w, l[63:0], bad); end
                     end
+                    rd_en <= 0; @(posedge clk); #1; if (rd_valid) bad++;
+                    if (w !== l[63:0] || bad != 0) begin errors++; $display("FAIL C=%0d run %0d token %0d burst checksum %h expected %h, %0d valid errors",
+                                                            C, runs, l[64 +: LC], w, l[63:0], bad); end
+                end
+                4'd10: begin
+                    check_token(pc);
+                    pc += D / 8 - 1;
                 end
                 default: begin errors++; $display("FAIL bad script line"); end
             endcase
         end
-        if (runs != RUNS || checks != CHECKS || (!BACKDOOR && earlies != EARLIES)) begin
+        if (runs != RUNS || checks != CHECKS || earlies != EARLIES) begin
             errors++; $display("FAIL C=%0d %0d runs, %0d checks, %0d reads in the done clock", C, runs, checks, earlies);
         end
         $display("C=%0d H=%0d: %0d runs of %0d clocks, %0d aborts, %0d result checks, %0d reads in the done clock, %0d errors",
@@ -241,18 +274,25 @@ endmodule
 module tb_attention_npu;
 `ifdef NPU_C64
     wire f0; wire [31:0] e0;
-    npu_player #(.C(64), .H(4), .NL(661), .RUNS(2), .CHECKS(128), .BACKDOOR(1), .VEC("vec_c64h4.hex")) p0 (.finished(f0), .errors(e0));
+    npu_player #(.C(64), .H(4), .NL(4629), .RUNS(2), .CHECKS(4096), .EARLIES(2), .BACKDOOR(1), .VEC("vec_c64h4.hex")) p0 (.go(1'b1), .finished(f0), .errors(e0));
     wire fin = f0;
     wire [31:0] err = e0;
 `elsif NPU_D1K
     wire f0; wire [31:0] e0;
-    npu_player #(.C(16), .H(64), .NL(2101), .RUNS(2), .CHECKS(32), .BACKDOOR(1), .VEC("vec_c16h64.hex")) p0 (.finished(f0), .errors(e0));
+    npu_player #(.C(16), .H(64), .NL(6165), .RUNS(2), .CHECKS(4096), .EARLIES(2), .BACKDOOR(1), .VEC("vec_c16h64.hex")) p0 (.go(1'b1), .finished(f0), .errors(e0));
     wire fin = f0;
     wire [31:0] err = e0;
+`elsif NPU_EXTENDED
+    wire f0, f1; wire [31:0] e0, e1;
+    npu_player #(.C(8),  .H(4), .NL(3007), .RUNS(114), .CHECKS(1934), .EARLIES(111), .VEC("vec_c8h4.hex")) p0 (.go(1'b1), .finished(f0), .errors(e0));
+    npu_player #(.C(16), .H(2), .NL(2588), .RUNS(42), .CHECKS(2037), .EARLIES(39), .VEC("vec_c16h2.hex")) p1 (.go(f0 === 1'b1), .finished(f1), .errors(e1));
+    wire fin = f0 && f1;
+    wire [31:0] err = e0 + e1;
 `else
     wire f0, f1; wire [31:0] e0, e1;
-    npu_player #(.C(8),  .H(4), .NL(3007), .RUNS(114), .CHECKS(1934), .EARLIES(111), .VEC("vec_c8h4.hex"))  p0 (.finished(f0), .errors(e0));
-    npu_player #(.C(16), .H(2), .NL(2588), .RUNS(42), .CHECKS(2037), .EARLIES(39), .VEC("vec_c16h2.hex")) p1 (.finished(f1), .errors(e1));
+    npu_player #(.C(8),  .H(4), .NL(1397), .RUNS(35), .CHECKS(930), .EARLIES(32), .VEC("vec_c8h4s.hex")) p0 (.go(1'b1), .finished(f0), .errors(e0));
+    npu_player #(.C(32), .H(4), .NL(1367), .RUNS(2), .CHECKS(1024), .EXPECT_CYCLES(1284),
+                 .EARLIES(2), .BACKDOOR(1), .HOST_NORM(1), .VEC("vec_c32h4.hex")) p1 (.go(f0 === 1'b1), .finished(f1), .errors(e1));
     wire fin = f0 && f1;
     wire [31:0] err = e0 + e1;
 `endif
