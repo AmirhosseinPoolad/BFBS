@@ -7,8 +7,11 @@
 //   - with the outputs stalled exactly five samples are taken; outputs hold while stalled.
 // Passes: single samples; full load; random idle clocks and stalls; long stalls; one-clock resets at every offset of a
 // loaded pipeline, each followed at once by a stream that is checked completely, its clocks included.
+// FULL_SUITE = 0: all four sizes; the default size with the short file vec_2048_16_short.hex, the others with 800 samples in the pass of idle
+// clocks and stalls, and resets at every 13th offset (32/16: every 5th; default size: three offsets). FULL_SUITE = 1: all samples in
+// every pass, resets at every offset, and at the default size also the filter sums and powers of full-scale histories.
 `timescale 1ns/1ps
-module tb_core #(parameter int TAPS = 64, P = 4, CHANNELS = 5, HANG = 12, SWEEP = 0, STEP = 1, LIM = 100000, DB = 0) (
+module tb_core #(parameter int TAPS = 64, P = 4, CHANNELS = 5, HANG = 12, SWEEP = 0, STEP = 1, LIM = 100000, DB = 0, SHORT = 0) (
     input  logic go,
     output logic done,
     output int   errs, checks
@@ -146,7 +149,7 @@ module tb_core #(parameter int TAPS = 64, P = 4, CHANNELS = 5, HANG = 12, SWEEP 
         done = 0; errs = 0; checks = 0;
         for (int i = 0; i < MAXV; i++) mem[i] = '0;
         wait (go);
-        file = $sformatf("vec_%0d_%0d.hex", TAPS, P);
+        file = $sformatf("vec_%0d_%0d%s.hex", TAPS, P, SHORT ? "_short" : "");
         $readmemh(file, mem);
         while (n < MAXV && mem[n][91:88] === 4'hF) n++;
         if (n < 1000 || n == MAXV || mem[n] !== {4'hE, 88'(n)}) stuck("vector file damaged");      // ends with E and the count
@@ -222,16 +225,16 @@ module tb_core #(parameter int TAPS = 64, P = 4, CHANNELS = 5, HANG = 12, SWEEP 
     end
 endmodule
 
-module tb_nlms_aec;
+module tb_nlms_aec #(parameter bit FULL_SUITE = 0);
     localparam int K = 4;
     logic [K:0] go = 1;
     logic [K-1:0] done;
     int errs [K], checks [K];
     int e, c;
-    tb_core #(.TAPS(64), .P(4), .CHANNELS(5), .HANG(12), .SWEEP(300), .DB(40)) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
-    tb_core #(.TAPS(32), .P(16), .CHANNELS(2), .HANG(1), .SWEEP(100), .DB(40)) b (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
-    tb_core #(.TAPS(32), .P(2), .CHANNELS(3), .HANG(7), .SWEEP(300), .DB(40)) d (.go(go[2]), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
-    tb_core #(.TAPS(2048), .P(16), .CHANNELS(64), .HANG(240), .SWEEP(6), .STEP(331), .LIM(100), .DB(25)) f (.go(go[3]), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
+    tb_core #(.TAPS(64), .P(4), .CHANNELS(5), .HANG(12), .SWEEP(FULL_SUITE ? 300 : 24), .STEP(FULL_SUITE ? 1 : 13), .LIM(FULL_SUITE ? 100000 : 800), .DB(40)) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+    tb_core #(.TAPS(32), .P(16), .CHANNELS(2), .HANG(1), .SWEEP(FULL_SUITE ? 100 : 20), .STEP(FULL_SUITE ? 1 : 5), .LIM(FULL_SUITE ? 100000 : 800), .DB(40)) b (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+    tb_core #(.TAPS(32), .P(2), .CHANNELS(3), .HANG(7), .SWEEP(FULL_SUITE ? 300 : 24), .STEP(FULL_SUITE ? 1 : 13), .LIM(FULL_SUITE ? 100000 : 800), .DB(40)) d (.go(go[2]), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+    tb_core #(.TAPS(2048), .P(16), .CHANNELS(64), .HANG(240), .SWEEP(FULL_SUITE ? 6 : 3), .STEP(FULL_SUITE ? 331 : 751), .LIM(100), .DB(25), .SHORT(!FULL_SUITE)) f (.go(go[3]), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
     always @(done) for (int i = 0; i < K; i++) if (done[i]) go[i+1] = 1;
     initial begin
         wait (&done);
