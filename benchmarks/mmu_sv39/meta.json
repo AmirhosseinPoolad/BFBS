@@ -1,6 +1,6 @@
 {
   "name": "mmu_sv39",
-  "domain": "Memory management",
+  "domain": "Processor",
   "language": "SystemVerilog",
   "description": "RISC-V Sv39 MMU for a fetch and a data port: fully associative 32-entry L1 TLBs with 4 KB, 2 MB and 1 GB pages, ASIDs, global pages and tree pseudo-LRU, shared 4-way 1024-entry L2 TLB in block RAM, page-table walker with two page-walk caches, permission, SUM/MXR, reserved-bit and access faults (Svade), all four forms of SFENCE.VMA and satp writes ordered with the fetches",
   "verified": true,
