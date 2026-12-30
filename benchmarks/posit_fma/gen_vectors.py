@@ -68,7 +68,7 @@ def rounded(v, n):
 class Set:
     def __init__(self, n, seed):
         self.n, self.rng, self.lines = n, random.Random(seed), []
-        self.kinds, self.regimes, self.dist = Counter(), Counter(), Counter()
+        self.kinds, self.regimes, self.cases = Counter(), Counter(), Counter()
 
     def add(self, a, b, c, op=None):
         n = self.n
@@ -111,13 +111,145 @@ class Set:
         n = self.n
         with open("vec%d.hex" % n, "w") as f:
             f.write("\n".join(self.lines) + "\nf%0*x\n" % (4 * ((n + 3) // 4), len(self.lines)))
-        print(n, len(self.lines), dict(self.kinds))
+        print(n, len(self.lines), dict(self.kinds), dict(self.cases))
         for k in ("nar", "zero", "cancelled", "exact", "tie", "up", "down", "maxpos", "minpos"):
             assert self.kinds[k] >= 5, (n, k)
+        for k in ("product", "larger addend", "addend", "one lost bit", "one far bit", "lost bits", "past a border", "close below"):
+            assert self.cases[k] >= 40, (n, k, self.cases)
         for s in (0, 1):                                 # every regime of the result, with both signs
             for run in range(1, n - 1):
                 for one in (0, 1):
                     assert self.regimes[(s, run, one)], (n, s, run, one)
+
+
+def decisive(v, count):
+    """Operations whose rounding hangs on one place of the exact sum. v.cases counts those where the result without
+    that place is another posit."""
+    n, rng = v.n, v.rng
+    F = n - 5                                            # longest fraction
+    val = lambda x: value(x % (1 << n), n)
+    near = lambda x: rounded(x, n)[0]
+    sign = lambda: rng.choice((1, -1))
+
+    def factors(target, ta, tb):
+        """Positive a = 2^ta 1.f and b = 2^tb 1.f with a * b = target, modulo 2^D, in units of 2^(ta + tb - 2F)"""
+        D = F + rng.getrandbits(1)                       # places of the product below the last bit of the result
+        A = 1 << F | rng.getrandbits(F) | 1
+        B = target(D) * pow(A, -1, 1 << D) % (1 << D) | (1 << F if D == F else 0)
+        if not B >> F:
+            return None
+        return [v.pos(t >> 2, format(t & 3, "02b") + format(x - (1 << F), "0%db" % F)) for t, x in ((ta, A), (tb, B))]
+
+    def search(kind, want, make):
+        """make() gives a, b, c (all positive), the sign of c, and what the sum is without the place in question."""
+        found = 0
+        for _ in range(200 * want):
+            if found == want:
+                break
+            m = make()
+            if m is None:
+                continue
+            a, b, c, sub, other = m
+            if near(val(a) * val(b) + sub * val(c)) != near(other):
+                found += 1
+                sa, sb = sign(), sign()
+                v.add(sa * a, sb * b, sa * sb * sub * c, 0)
+        v.cases[kind] += found
+
+    exps = lambda: (rng.randint(-4, 3), rng.randint(-4, 3))    # with these the fraction has F bits
+
+    def product(i, larger):
+        """Place i of the product: a border +- 2^i, as it is or subtracted from a larger addend"""
+        ta, tb = exps()
+        d = sign() << i
+        ab = factors(lambda D: (1 << D - 1) + d, ta, tb)
+        if ab is None:
+            return None
+        unit = Fraction(2) ** (ta + tb - 2 * F)
+        c = v.power(ta + tb + rng.randint(1, 3), True) if larger else 0
+        x = val(ab[0]) * val(ab[1]) - val(c)
+        return ab[0], ab[1], c, -1, x - d * unit
+
+    def addend(lose):
+        """The addend and the product make a border. lose = 0: the lowest bit of the addend decides; 1, 2: the bits of
+        the addend below the last place of the product do, one bit or several, the first of them 0"""
+        ta, tb = exps() if lose != 1 else (3, rng.randint(1, 3))
+        t = ta + tb - rng.randint(3, 2 * F)
+        c = v.power(t, True)
+        if rng.getrandbits(1) or lose == 1:              # zeros in the middle, the last bit 1
+            z = rng.randint(1, F)
+            c = c >> z << z | 1
+        unit = Fraction(2) ** (ta + tb - 2 * F)
+        x = val(c) / unit
+        kept = x.numerator // x.denominator
+        if (x == kept) == (lose > 0) or x - kept >= Fraction(1, 2):
+            return None
+        sub = sign()
+        ab = factors(lambda D: (1 << D - 1) - sub * kept, ta, tb)
+        if ab is None:
+            return None
+        less = kept if lose else kept & (kept - 1)
+        return ab[0], ab[1], c, sub, val(ab[0]) * val(ab[1]) + sub * less * unit
+
+    for i in range(F - 1):
+        search("product", 6, lambda: product(i, False))
+        search("larger addend", 6, lambda: product(i, True))
+    search("addend", count, lambda: addend(0))
+    search("one lost bit", count, lambda: addend(1))
+    search("lost bits", count, lambda: addend(2))
+
+    def far(tb):
+        """One lost bit again, as far below the frame as it can be: b = 2^tb 1.f has z places less, the addend is
+        2^z and its last bit"""
+        z = F - max(n - 1 - (tb // 4 + 2) - 2, 0)
+        if z >= F:
+            return None
+        ta = rng.randint(0, 3)
+        unit = Fraction(2) ** (ta + tb - 2 * F)
+        c = v.power(ta + tb + z - 2 * F) + 1
+        x = val(c) / unit
+        kept = x.numerator // x.denominator
+        if x == kept or kept != 1 << z:
+            return None
+        sub, D = sign(), F + rng.getrandbits(1)
+        B = 1 << F - z | rng.getrandbits(F - z) | 1
+        A = ((1 << D - 1) - sub) * pow(B, -1, 1 << D) % (1 << D) | (1 << F if D == F else 0)
+        if not A >> F:
+            return None
+        a = v.pos(0, format(ta, "02b") + format(A - (1 << F), "0%db" % F))
+        b = v.pos(tb >> 2, format(tb & 3, "02b") + format(B - (1 << F - z), "0%db" % (F - z)))
+        return a, b, c, sub, val(a) * val(b) + sub * kept * unit
+
+    for tb in range(4 * F):
+        search("one far bit", 6 if n <= 32 else 2, lambda: far(tb))
+
+    def past(k, down):
+        """The product is a border next to a posit of regime k, the addend is 2^-down of it"""
+        border = value(2 * v.pos(k) + 1, n + 1)
+        t = border.numerator.bit_length() - border.denominator.bit_length()
+        t -= Fraction(2) ** t > border
+        tb = rng.randint(max(-4, t - 4 * (n - 2)), min(3, t + 4 * (n - 2)))
+        f = border / Fraction(2) ** t * (1 << F) - (1 << F)
+        if f.denominator > 1:
+            return None
+        b = v.pos(tb >> 2, format(tb & 3, "02b") + format(f.numerator, "0%db" % F))
+        c = v.power(max(t - down, -4 * (n - 2)))
+        return v.power(t - tb), b, c, sign(), border
+
+    for k in range(2 - n, n - 2):
+        for down in range(1, F + 5) if n <= 32 else rng.sample(range(1, F + 5), 8):
+            search("past a border", 1, lambda: past(k, down))
+    # a product just below the last place of the addend, of the other sign: the leading one moves down by a place if the
+    # addend is a power of two, and the product decides the last bit or only that the sum is not a border
+    for _ in range(count):
+        t = rng.randint(-3, 3)
+        c = v.pos(t >> 2, format(t & 3, "02b") + format(rng.choice((0, 0, 1, rng.getrandbits(F))), "0%db" % F))
+        s = t - F + rng.randint(-7, 0)
+        ta = rng.randint(max(-4 * (n - 2), s - 3), 3)
+        a, b = v.power(ta, True), v.power(s - ta, True)
+        sa, sb, sc = sign(), sign(), rng.choice((1, 1, 1, -1))
+        v.cases["close below"] += near(val(c) - val(a) * val(b)) != c
+        v.add(sa * a, sb * b, -sc * sa * sb * c, 0)
 
 
 def build(n, seed, count):
@@ -174,8 +306,10 @@ def build(n, seed, count):
         ta = rng.randint(max(-lim, t - lim), min(lim, t + lim))
         a, b = v.power(ta) + rng.randint(-1, 1), v.power(t - ta) + rng.randint(-1, 1)
         v.add(a * rng.choice((1, -1)), b, rng.choice((0, 1, -1, 2, -2, nar - 1, 1 - nar, v.any())))
+    decisive(v, count // 50)
     # random regimes, and random bits
-    while len(v.lines) < count:
+    end = max(count, len(v.lines) + count // 8)
+    while len(v.lines) < end:
         v.add(v.any(), v.any(), v.any())
         v.add(rng.getrandbits(n), rng.getrandbits(n), rng.getrandbits(n))
     rng.shuffle(v.lines)
@@ -183,7 +317,7 @@ def build(n, seed, count):
 
 
 if __name__ == "__main__":
-    build(32, 32, 24000)
+    build(32, 32, 28000)
     build(13, 13, 6000)
     build(16, 16, 6000)
-    build(64, 64, 8000)
+    build(64, 64, 10000)
