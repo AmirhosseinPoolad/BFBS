@@ -9,6 +9,7 @@ module qs_test #(
   parameter int N = 6,
   parameter int LP = 2,
   parameter int NCMD = 100,
+  parameter bit SHORT = 0,                      // fewer directed cases in modes 1 to 3
   parameter int MODE = 0                        // 0: full program, 1: wide data path, 2: default size, 3: many qubits
 ) (
   input  logic clk,
@@ -180,6 +181,11 @@ module qs_test #(
 
   task automatic read_all();
     for (int i = 0; i < S; i++) run(4, 0, '0, N'(i), '0, '0);
+  endtask
+
+  // Two of the four words of a 10 / 256 state, every lane twice; the exact sums of the probabilities cover the rest.
+  task automatic read_half();
+    for (int i = 0; i < S; i++) if ((((i >> LP) ^ i) & 1) == 0) run(4, 0, '0, N'(i), '0, '0);
   endtask
 
   // Check of the state after a random command.
@@ -383,11 +389,22 @@ module qs_test #(
       run(3, N - 1, '0, '0, '0, 24'($urandom));
       read_all();
     end
-    // probability just below and exactly 2: real and imaginary part 1
-    for (int k = 0; k < 2; k++) begin
+    // probability just below and exactly 2, of 0 and of 1: real and imaginary part 1
+    for (int k = 0; k < 4; k++) begin
       run(0, 0, '0, '0, '0, '0);
-      run(5, 0, '0, '0, {94'h0, 25'd8388608, 25'(8388607 + k)}, '0);
+      run(5, 0, '0, '0, '0, '0);
+      run(5, 0, '0, k[1] ? '1 : '0, {94'h0, 25'd8388608, 25'(8388607 + k % 2)}, '0);
       run(3, 1, '0, '0, '0, '0);
+      read_all();
+    end
+    // both probabilities 1.44, then both just below 2: a total of 2 to 4 is valid and decides the outcome
+    for (int k = 0; k < 4; k++) begin
+      run(0, 0, '0, '0, '0, '0);
+      for (int i = 0; i < 2; i++)
+        run(5, 0, '0, i ? '1 : '0, k[1] ? {94'h0, 25'd8388608, 25'd8388607} : {94'h0, 25'h0, 25'd10066330}, '0);
+      run(3, N - 1, '0, '0, '0, k[0] ? 24'hc00000 : 24'h400000);
+      checks++;
+      if (rsp_err || rsp_bit !== !k[0]) bad("outcome with a total above 2");
       read_all();
     end
   endtask
@@ -397,7 +414,7 @@ module qs_test #(
     logic [N-1:0] a;
     logic [17:0]  re, im;
     logic [24:0]  ar, ai;
-    for (int k = 0; k < 16; k++) begin
+    for (int k = 0; k < 16; k += SHORT ? 5 : 1) begin
       int t;
       t  = (k * 3 + 1) % N;
       a  = N'($urandom);
@@ -421,6 +438,17 @@ module qs_test #(
     for (int t = 0; t < N; t++) run(2, t, '0, '0, '0, '0);
     run(3, 0, '0, '0, '0, 24'h800000);
     run(4, 0, '0, N'(S - 1), '0, '0);
+  endtask
+
+  // A control on the highest lane qubit for every other target, with both polarities.
+  task automatic top_lane_control();
+    run(0, 0, '0, '0, '0, '0);
+    for (int q = 0; q < N; q++) run(1, q, '0, '0, umat(0.4 + 0.05 * q, 0.3 * q, 0.2), '0);
+    for (int t = 0; t < N; t++) if (t != LP - 1) begin
+      run(1, t, N'(1) << (LP - 1), N'(t % 2) << (LP - 1), umat(0.7, 0.5, 0.9), '0);
+      run(2, t, '0, '0, '0, '0);
+      repeat (4) run(4, 0, '0, N'($urandom), '0, '0);
+    end
   endtask
 
   // Reset for one clock while a command runs. PROB and READ: the next PROB follows at once and the state has to be intact.
@@ -478,23 +506,34 @@ module qs_test #(
     end
   endtask
 
-  // Targets 16 and up with controls on lane and address bits. Only the qubits in USED leave their basis state.
+  // The two highest qubits as targets and controls, with controls on lane and address bits. Only the qubits in USED leave
+  // their basis state; the others stay at 1.
   task automatic many();
     localparam logic [N-1:0] USED = (N'(3) << (N - 2)) | N'(15);
     logic [N-1:0] c;
     int t;
-    run(0, 0, '0, '0, '0, '0);
+    run(0, 0, '0, ~USED, '0, '0);
     for (int q = 0; q < N; q++) if (USED[q]) run(1, q, '0, '0, umat(0.4 + 0.05 * q, 0.3 * q, 0.2), '0);
-    for (int k = 0; k < 16; k++) begin
+    for (int k = 0; k < 16; k += SHORT ? 5 : 1) begin
       t = (k % 4 == 3) ? $urandom_range(3) : N - 1 - k % 2;
       c = (k < 8) ? N'(1) << ((k / 2) % 4) : N'($urandom) & USED;
+      if (k >= 8) c[N - 2 + k % 2] = 1'b1;
       c[t] = 1'b0;
       run(1, t, c, N'($urandom), umat(urand()*PI, urand()*2*PI, urand()*2*PI), '0);
       run(2, t, '0, '0, '0, '0);
-      repeat (8) run(4, 0, '0, N'($urandom) & USED, '0, '0);
+      repeat (8) run(4, 0, '0, N'($urandom) | ~USED, '0, '0);
     end
     for (int k = 0; k < 2; k++) run(3, N - 1 - k, '0, '0, '0, 24'($urandom));
-    repeat (16) run(4, 0, '0, N'($urandom) & USED, '0, '0);
+    repeat (16) run(4, 0, '0, N'($urandom) | ~USED, '0, '0);
+  endtask
+
+  // Default size without a pass over the state: amplitudes whose numbers differ in one bit, all written before the first is read.
+  // No INIT comes first: WRITE and READ touch one word each, and only words written here are read.
+  task automatic addresses();
+    for (int i = 0; i <= N; i++) run(5, 0, '0, (i == N) ? '0 : N'(1) << i, rnd144(), '0);
+    for (int i = 0; i < N; i++) run(5, 0, '0, ~(N'(1) << i), rnd144(), '0);
+    for (int i = 0; i <= N; i++) run(4, 0, '0, (i == N) ? '0 : N'(1) << i, '0, '0);
+    for (int i = 0; i < N; i++) run(4, 0, '0, ~(N'(1) << i), '0, '0);
   endtask
 
   // Default size: few passes, address bits at both ends, lanes at both ends.
@@ -544,17 +583,21 @@ module qs_test #(
       note("resets done");
       random_cmds(NCMD);
     end else if (MODE == 1) begin
-      qft($urandom_range(S - 1));
+      if (!SHORT) qft($urandom_range(S - 1));
       extremes();
       note("full-scale sums done");
+      top_lane_control();
       // both outcomes on every qubit: each lane permutation and each address bit collapses the state
-      for (int k = 0; k < 2 * N; k++) begin
+      for (int k = 0; k < 2 * N; k += SHORT ? 3 : 1) begin
         unlikely(k % N, 1.0 / real'(1 << (k % 7)), k >= N);
-        if (k % N == N / 2) read_all();
+        if (k % N == N / 2) begin
+          if (SHORT) read_half(); else read_all();
+        end
       end
       note("measurements done");
       random_cmds(NCMD);
-    end else if (MODE == 2) big();
+    end else if (MODE == 2 && SHORT) addresses();
+    else if (MODE == 2) big();
     else many();
     $display("N=%0d LP=%0d: %0d checks, %0d errors; ops %0d %0d %0d %0d %0d %0d other %0d; gates low %0d high %0d, pairs skipped %0d, saturations %0d",
              N, LP, checks, errs, n_op[0], n_op[1], n_op[2], n_op[3], n_op[4], n_op[5], n_op[6] + n_op[7], n_lo, n_hi, n_skip, n_sat);
@@ -566,34 +609,41 @@ module qs_test #(
   end
 endmodule
 
-module tb_qstate_sim;
+// Default run: 4 and 6 qubits with every reset offset, 256 banks at 10 and 17 qubits, 14 address bits as at the default size
+// with 4 banks (16 qubits), reads and writes at the default size.
+// EXTENDED = 1: long random programs on six sizes, and gates and a measurement at the default size.
+module tb_qstate_sim #(parameter bit EXTENDED = 0);
   logic clk = 1'b0;
   always #5 clk = ~clk;
-  localparam int T = 7;
+  localparam int T = EXTENDED ? 7 : 6;
   logic [T-1:0] done;
   int errs [T];
   int checks [T];
-  qs_test #(.N(6),  .LP(2), .NCMD(1500)) t0 (.clk(clk), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
-  qs_test #(.N(7),  .LP(3), .NCMD(500))  t1 (.clk(clk), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
-  qs_test #(.N(10), .LP(8), .NCMD(150), .MODE(1))   t2 (.clk(clk), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
-`ifndef NO_BIG
-  qs_test #(.N(22), .LP(8), .MODE(2))    t3 (.clk(clk), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
-`else
-  assign done[3] = 1'b1;
-  assign errs[3] = 0;
-  assign checks[3] = 0;
-`endif
-  // smallest address width: the pipeline is longer than a pass
-  qs_test #(.N(4),  .LP(3), .NCMD(1000)) t4 (.clk(clk), .done(done[4]), .errs(errs[4]), .checks(checks[4]));
-  // target numbers above 15 and targets at address bits 15 and 16, which no other instance has
-  qs_test #(.N(19), .LP(2), .MODE(3))    t5 (.clk(clk), .done(done[5]), .errs(errs[5]), .checks(checks[5]));
-  qs_test #(.N(6),  .LP(4), .NCMD(300))  t6 (.clk(clk), .done(done[6]), .errs(errs[6]), .checks(checks[6]));
+  if (EXTENDED) begin : g_ext
+    qs_test #(.N(6),  .LP(2), .NCMD(1500)) t0 (.clk(clk), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+    qs_test #(.N(7),  .LP(3), .NCMD(500))  t1 (.clk(clk), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+    qs_test #(.N(10), .LP(8), .NCMD(150), .MODE(1))   t2 (.clk(clk), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+    qs_test #(.N(22), .LP(8), .MODE(2))    t3 (.clk(clk), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
+    // smallest address width: the pipeline is longer than a pass
+    qs_test #(.N(4),  .LP(3), .NCMD(1000)) t4 (.clk(clk), .done(done[4]), .errs(errs[4]), .checks(checks[4]));
+    // target numbers above 15 and targets at address bits 15 and 16, which no other instance has
+    qs_test #(.N(19), .LP(2), .MODE(3))    t5 (.clk(clk), .done(done[5]), .errs(errs[5]), .checks(checks[5]));
+    qs_test #(.N(6),  .LP(4), .NCMD(300))  t6 (.clk(clk), .done(done[6]), .errs(errs[6]), .checks(checks[6]));
+  end else begin : g_short
+    qs_test #(.N(6),  .LP(2), .NCMD(100))  t0 (.clk(clk), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+    qs_test #(.N(4),  .LP(3), .NCMD(100))  t1 (.clk(clk), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+    qs_test #(.N(10), .LP(8), .NCMD(10), .MODE(1), .SHORT(1)) t2 (.clk(clk), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+    qs_test #(.N(17), .LP(8), .MODE(3), .SHORT(1)) t3 (.clk(clk), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
+    qs_test #(.N(22), .LP(8), .MODE(2), .SHORT(1)) t4 (.clk(clk), .done(done[4]), .errs(errs[4]), .checks(checks[4]));
+    qs_test #(.N(16), .LP(2), .MODE(3), .SHORT(1)) t5 (.clk(clk), .done(done[5]), .errs(errs[5]), .checks(checks[5]));
+  end
   initial begin
+    int e, c;
     wait (&done);
-    if (errs[0] + errs[1] + errs[2] + errs[3] + errs[4] + errs[5] + errs[6] == 0)
-      $display("PASS: %0d checks", checks[0] + checks[1] + checks[2] + checks[3] + checks[4] + checks[5] + checks[6]);
-    else
-      $display("FAIL: %0d errors", errs[0] + errs[1] + errs[2] + errs[3] + errs[4] + errs[5] + errs[6]);
+    e = 0; c = 0;
+    for (int i = 0; i < T; i++) begin e += errs[i]; c += checks[i]; end
+    if (e == 0) $display("PASS: %0d checks", c);
+    else $display("FAIL: %0d errors", e);
     $finish;
   end
 endmodule
