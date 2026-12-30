@@ -6,7 +6,13 @@
 // Passes: single blocks; full load; random idle clocks and stalls; long stalls that fill every buffer; one-clock resets at every
 // offset of a loaded pipeline, each followed at once by a full-speed stream that is checked completely, its clocks included.
 `timescale 1ns/1ps
-module tb_core #(parameter int N = 64, OSAMP = 4, VOICES = 3, SWEEP = 0, LIM = 1000, TOL = 2) (
+// FULL_SUITE = 0 (default): the default size and two small ones, the first BLK blocks of each file and resets at every STEP-th offset.
+// The default size goes on with the next SOLON blocks of voice SOLO alone (ratio 1, until its output is no longer zero), then with PAIRN
+// blocks from PAIR1 and from PAIR2 and TAILN blocks from TAIL. At each of the three both voices restart; from TAIL on come the largest
+// overlap-add sums and clipped outputs. For each of the 7 bits of the voice index two interleaved voices differ in this bit alone.
+// FULL_SUITE = 1: five sizes, all blocks, resets at every offset.
+module tb_core #(parameter int N = 64, OSAMP = 4, VOICES = 3, SWEEP = 0, LIM = 1000, TOL = 2, STEP = 1, BLK = 1000,
+    TAIL = 0, TAILN = 0, HOLDS = 4, SOLO = 0, SOLON = 0, PAIR1 = 0, PAIR2 = 0, PAIRN = 0, SINGLES = 10, REAL = 0) (
     input  logic go,
     output logic done,
     output int   errs, checks
@@ -59,7 +65,7 @@ module tb_core #(parameter int N = 64, OSAMP = 4, VOICES = 3, SWEEP = 0, LIM = 1
     // --- monitor ---
     int eb = 0, es = 0;                                 // expected block, sample
     int stop_eb = 0;                                    // blocks sent so far
-    int tfirst = 0, nclip = 0, nident = 0;
+    int tfirst = 0, nclip = 0, nident = 0, nreal = 0;
     int tout [0:1023];                                  // clock of the first sample of each output block
     logic held = 0;
     logic [16+VW+2:0] hv;
@@ -85,7 +91,7 @@ module tb_core #(parameter int N = 64, OSAMP = 4, VOICES = 3, SWEEP = 0, LIM = 1
             if (hdr[35:32] == 4'd1) begin               // the input N-HOP samples earlier
                 want = hist[int'(hdr[23:16])][es];
                 diff = int'(out_data) - want;
-                nident <= nident + 1; checks <= checks + 1;
+                nident <= nident + 1; nreal <= nreal + int'(want != 0); checks <= checks + 1;
                 if (diff > TOL || diff < -TOL) fail($sformatf("ratio 1: got %0d, input was %0d", out_data, want));
             end
             if (es == 0) begin tfirst <= cyc; tout[eb] = cyc; end
@@ -156,6 +162,13 @@ module tb_core #(parameter int N = 64, OSAMP = 4, VOICES = 3, SWEEP = 0, LIM = 1
         #1;
     endtask
 
+    // the selection of the default run: moves cnt blocks down to the end of the stream; the first two start their voices
+    task automatic append(input int from, cnt);
+        if (from < blocks || !mem[from * (HOP + 1)][28]) fail("no vectors");
+        for (int i = 0; i < cnt * (HOP + 1); i++) mem[blocks * (HOP + 1) + i] = mem[from * (HOP + 1) + i];
+        blocks += cnt;
+    endtask
+
     int t0, n, nper, off, nb, nfull;
     int trst, tclean;                                   // clock of the last reset; from a clean one to block RUN-1
     logic aborted;
@@ -168,9 +181,21 @@ module tb_core #(parameter int N = 64, OSAMP = 4, VOICES = 3, SWEEP = 0, LIM = 1
         blocks = 0;
         while (mem[blocks * (HOP + 1)][39:36] === 4'hF) blocks++;
         if (blocks < 50) fail("no vectors");
+        if (TAILN > 0) begin
+            if (blocks < TAIL + TAILN || TAIL < BLK || !mem[TAIL * (HOP + 1)][28]) fail("no vectors");
+            blocks = BLK;
+            for (int b = BLK; b < TAIL && blocks < BLK + SOLON; b++) if (mem[b * (HOP + 1)][23:16] == 8'(SOLO)) begin
+                for (int i = 0; i <= HOP; i++) mem[blocks * (HOP + 1) + i] = mem[b * (HOP + 1) + i];
+                blocks++;
+            end
+            if (blocks != BLK + SOLON) fail("no vectors");
+            append(PAIR1, PAIRN);
+            append(PAIR2, PAIRN);
+            append(TAIL, TAILN);
+        end else if (blocks > BLK) blocks = BLK;
         // single blocks: exact clock of the first output sample
         reset(1);
-        for (int b = 0; b < HEAD; b++) begin
+        for (int b = 0; b < SINGLES; b++) begin
             send(b); t0 = cyc;
             drain(b + 1);
             // blocks 0 and 1 start their voices, which adds the clearing of N/2 phases
@@ -208,7 +233,7 @@ module tb_core #(parameter int N = 64, OSAMP = 4, VOICES = 3, SWEEP = 0, LIM = 1
         pgap = 0; pstall = 0; nb = (LIM < 80) ? LIM : 80; nfull = 0;
         fork
             for (int b = 0; b < nb; b++) send(b);
-            repeat (4) begin
+            repeat (HOLDS) begin
                 hold_out = 1; repeat (16 * N + 1500) @(posedge clk);
                 #1;
                 if (stop_eb < nb) begin                     // blocks are still waiting to go in
@@ -221,7 +246,7 @@ module tb_core #(parameter int N = 64, OSAMP = 4, VOICES = 3, SWEEP = 0, LIM = 1
         drain(nb);
         if (nfull < 2) fail("buffers never seen full");
         // one-clock reset at every offset, then the head blocks at full speed
-        for (off = 0; off < SWEEP; off++) begin
+        for (off = 0; off < SWEEP; off += STEP) begin
             reset(1);
             aborted = 0;
             fork
@@ -240,26 +265,35 @@ module tb_core #(parameter int N = 64, OSAMP = 4, VOICES = 3, SWEEP = 0, LIM = 1
             if (tout[RUN-1] - trst != tclean)
                 fail($sformatf("reset at %0d: block %0d after %0d clocks, expected %0d", off, RUN - 1, tout[RUN-1] - trst, tclean));
         end
+        if (nreal < REAL) fail($sformatf("ratio 1 compared with %0d samples other than zero only", nreal));
         checks += nrst;                                     // four resets above and at least one per offset
-        if (nrst < 4 + SWEEP) fail($sformatf("busy time measured after %0d resets only", nrst));
-        $display("N=%0d OSAMP=%0d VOICES=%0d: %0d blocks, %0d checks, %0d errors, %0d clipped, %0d ratio-1 samples, %0d periods, clock %0d",
-                 N, OSAMP, VOICES, blocks, checks, errs, nclip, nident, nper, cyc);
+        if (nrst < 4 + (SWEEP + STEP - 1) / STEP) fail($sformatf("busy time measured after %0d resets only", nrst));
+        $display("N=%0d OSAMP=%0d VOICES=%0d: %0d blocks, %0d checks, %0d errors, %0d clipped, %0d ratio-1 samples (%0d not zero), %0d periods, clock %0d",
+                 N, OSAMP, VOICES, blocks, checks, errs, nclip, nident, nreal, nper, cyc);
         done = 1;
     end
 endmodule
 
-module tb_pitch_shift;
-    localparam int K = 5;
+module tb_pitch_shift #(parameter bit FULL_SUITE = 0);
+    localparam int K = FULL_SUITE ? 5 : 3;
     logic [K:0] go = 1;
     logic [K-1:0] done;
     int errs [K], checks [K];
     int e, c;
-    tb_core #(.N(64), .OSAMP(4), .VOICES(3), .SWEEP(640)) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
-    tb_core #(.N(64), .OSAMP(16), .VOICES(2), .SWEEP(40)) b (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
-    tb_core #(.N(256), .OSAMP(8), .VOICES(5), .SWEEP(3)) d (.go(go[2]), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
-    tb_core #(.N(1024), .OSAMP(16), .VOICES(128), .LIM(40)) f (.go(go[3]), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
-    // more voices than N/4: the clearing of the voice state decides the busy time
-    tb_core #(.N(64), .OSAMP(8), .VOICES(20), .SWEEP(80)) h (.go(go[4]), .done(done[4]), .errs(errs[4]), .checks(checks[4]));
+    if (FULL_SUITE) begin : extended
+        tb_core #(.N(64), .OSAMP(4), .VOICES(3), .SWEEP(640), .REAL(64)) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+        tb_core #(.N(64), .OSAMP(16), .VOICES(2), .SWEEP(40)) b (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+        tb_core #(.N(256), .OSAMP(8), .VOICES(5), .SWEEP(3)) d (.go(go[2]), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+        tb_core #(.N(1024), .OSAMP(16), .VOICES(128), .LIM(40), .REAL(500)) f (.go(go[3]), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
+        // more voices than N/4: the clearing of the voice state decides the busy time
+        tb_core #(.N(64), .OSAMP(8), .VOICES(20), .SWEEP(80)) h (.go(go[4]), .done(done[4]), .errs(errs[4]), .checks(checks[4]));
+    end else begin : quick
+        tb_core #(.N(64), .OSAMP(4), .VOICES(3), .SWEEP(640), .STEP(41), .LIM(100), .REAL(64)) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+        tb_core #(.N(1024), .OSAMP(16), .VOICES(128), .LIM(24), .BLK(36), .TAIL(256), .TAILN(56), .HOLDS(2),
+            .SOLO(111), .SOLON(15), .PAIR1(178), .PAIR2(224), .PAIRN(20), .SINGLES(4), .REAL(128)) f (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+        // more voices than N/4: the clearing of the voice state decides the busy time
+        tb_core #(.N(64), .OSAMP(8), .VOICES(20), .SWEEP(80), .STEP(53), .LIM(60), .BLK(150)) h (.go(go[2]), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+    end
     always @(done) for (int i = 0; i < K; i++) if (done[i]) go[i+1] = 1;
     initial begin
         wait (&done);
