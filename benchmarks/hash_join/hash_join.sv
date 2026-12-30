@@ -12,6 +12,8 @@
 // Row: out_key, out_build and out_probe are the key and the payloads. out_build is 0 in modes 2 and 3 and where out_match is 0. Rows
 // come in no particular order. Both relations may hold any number of equal keys.
 // End beat (out_end = 1): out_key = number of rows, out_build = build tuples dropped, out_probe = number of probe tuples, out_match = 0.
+// The three numbers are counted modulo 2^32 and nothing reports a wrap. The probe relation may be of any length, and at two tuples
+// per clock its number wraps after 2^31 clocks: for relations of that size the host must count the tuples and rows itself.
 //
 // Capacity: each of the 2^PB partitions holds 2^AB build tuples. Further ones are dropped and counted; a join with drops is
 // not complete and must be repeated on smaller pieces.
