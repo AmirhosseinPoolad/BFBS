@@ -534,6 +534,57 @@ module tb_rdma_roce_engine;
         end
     endtask
 
+    // Build an independent golden OP_ACK / NAK packet in rx_pkt[]
+    task build_rx_ack_pkt;
+        input [23:0] dst_qp;
+        input [23:0] psn;
+        input [7:0]  syndrome;
+        input [23:0] msn;
+        output integer out_len;
+        reg [15:0] udp_len, ip_len, ip_cs;
+        reg [31:0] icrc;
+        begin
+            udp_len = 16'd28; // 8 UDP + 12 BTH + 4 AETH + 4 ICRC
+            ip_len  = 16'd48; // 20 IP + 28 UDP
+            out_len = 62;     // 14 Eth + 48 IP
+
+            // Eth (14B)
+            rx_pkt[0]=8'h02; rx_pkt[1]=8'h00; rx_pkt[2]=8'h00; rx_pkt[3]=8'h00; rx_pkt[4]=8'h00; rx_pkt[5]=8'h01;
+            rx_pkt[6]=8'hAA; rx_pkt[7]=8'hBB; rx_pkt[8]=8'hCC; rx_pkt[9]=8'hDD; rx_pkt[10]=8'hEE; rx_pkt[11]=8'hFF;
+            rx_pkt[12]=8'h08; rx_pkt[13]=8'h00;
+            // IPv4 (20B)
+            rx_pkt[14]=8'h45; rx_pkt[15]=8'h00;
+            rx_pkt[16]=ip_len[15:8]; rx_pkt[17]=ip_len[7:0];
+            rx_pkt[18]=8'h12; rx_pkt[19]=8'h34;
+            rx_pkt[20]=8'h40; rx_pkt[21]=8'h00;
+            rx_pkt[22]=8'h40; rx_pkt[23]=8'h11;
+            rx_pkt[24]=8'h00; rx_pkt[25]=8'h00;
+            rx_pkt[26]=8'h0A; rx_pkt[27]=8'h00; rx_pkt[28]=8'h00; rx_pkt[29]=8'h02;
+            rx_pkt[30]=8'h0A; rx_pkt[31]=8'h00; rx_pkt[32]=8'h00; rx_pkt[33]=8'h01;
+            ip_cs = golden_ipv4_csum_rx(0);
+            rx_pkt[24]=ip_cs[15:8]; rx_pkt[25]=ip_cs[7:0];
+            // UDP (8B)
+            rx_pkt[34]=8'hC0; rx_pkt[35]=8'h02;
+            rx_pkt[36]=8'h12; rx_pkt[37]=8'hB7;
+            rx_pkt[38]=udp_len[15:8]; rx_pkt[39]=udp_len[7:0];
+            rx_pkt[40]=8'h00; rx_pkt[41]=8'h00;
+            // BTH (12B)
+            rx_pkt[42]=8'h11; // OP_ACK
+            rx_pkt[43]=8'h00;
+            rx_pkt[44]=8'hFF; rx_pkt[45]=8'hFF;
+            rx_pkt[46]=8'h00;
+            rx_pkt[47]=dst_qp[23:16]; rx_pkt[48]=dst_qp[15:8]; rx_pkt[49]=dst_qp[7:0];
+            rx_pkt[50]=8'h00;
+            rx_pkt[51]=psn[23:16]; rx_pkt[52]=psn[15:8]; rx_pkt[53]=psn[7:0];
+            // AETH (4B)
+            rx_pkt[54]=syndrome;
+            rx_pkt[55]=msn[23:16]; rx_pkt[56]=msn[15:8]; rx_pkt[57]=msn[7:0];
+            // Append RoCEv2 ICRC-32 LSB-first
+            icrc = golden_roce_icrc_rx(out_len);
+            rx_pkt[58]=icrc[7:0]; rx_pkt[59]=icrc[15:8]; rx_pkt[60]=icrc[23:16]; rx_pkt[61]=icrc[31:24];
+        end
+    endtask
+
     task pulse_ticks;
         input integer n;
         integer t;
@@ -1234,8 +1285,323 @@ module tb_rdma_roce_engine;
             end
         end
 
+        // ====================================================================
+        // TEST 11: Lost READ Response Retry & Plain ACK Rejection on READ
+        // ====================================================================
+        // Put earlier test QPs with unacked packets (QP 10, QP 20) into RESET so
+        // their stale retransmission timers do not emit packets during T11 ticks.
+        config_qp(10'd10, 3'd0, 4'd3, 8'd8, 16'h0042, 24'd11, 32'h0A00_0002, 48'hAABB_CCDD_EEFF,
+                  24'd0, 24'd0);
+        config_qp(10'd20, 3'd0, 4'd3, 8'd2, 16'h0042, 24'd21, 32'h0A00_0002, 48'hAABB_CCDD_EEFF,
+                  24'd0, 24'd0);
+        // Drain any remaining CQEs from earlier tests
+        while (cqe_avail) pop_cqe(c_qp, c_stat, c_op, c_syn, c_psn, c_wrid, c_len);
+
+        // Configure QP 30 (requester) <-> QP 31 (responder)
+        config_qp(10'd30, 3'd3, 4'd3, 8'd8, 16'h0042, 24'd31, 32'h0A00_0002, 48'hAABB_CCDD_EEFF,
+                  24'h000500, 24'h000500);
+        config_qp(10'd31, 3'd3, 4'd3, 8'd8, 16'h0042, 24'd30, 32'h0A00_0001, 48'h0200_0000_0001,
+                  24'h000500, 24'h000500);
+
+        // Populate Read-Only MR backing memory (dma_base 0x0200) and sentinel destination (0x0700)
+        dma_write64(16'h0200, 64'hA1A2_A3A4_A5A6_A7A8);
+        dma_write64(16'h0201, 64'hB1B2_B3B4_B5B6_B7B8);
+        dma_write64(16'h0202, 64'hC1C2_C3C4_C5C6_C7C8);
+        dma_write64(16'h0203, 64'hD1D2_D3D4_D5D6_D7D8);
+        dma_write64(16'h0700, 64'h0000_0000_DEAD_F00D);
+        dma_write64(16'h0701, 64'h0000_0000_DEAD_F00D);
+        dma_write64(16'h0702, 64'h0000_0000_DEAD_F00D);
+        dma_write64(16'h0703, 64'h0000_0000_DEAD_F00D);
+
+        // Issue RDMA_READ_REQ (PSN 0x000500, 32B) on QP 30 -> deliver to QP 31
+        push_wqe(10'd30, 8'h0C, 16'h0700, 48'h2000_0000_0000, 32'h1122_3344, 16'd32, 24'h0B0001);
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_len !== 74 || tx_pkt[42] !== 8'h0C) begin
+            $display("FAIL [T11]: expected 74B RDMA_READ_REQ, got=%0d len=%0d op=%02x", got, tx_len, tx_pkt[42]);
+            errors = errors + 1;
+        end
+        for (i = 0; i < tx_len; i = i + 1) rx_pkt[i] = tx_pkt[i];
+        inject_rx_packet(tx_len);
+
+        // Capture QP 31's initial RDMA_READ_RESP (94B) and SIMULATE NETWORK DROP!
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_len !== 94 || tx_pkt[42] !== 8'h10) begin
+            $display("FAIL [T11]: expected initial 94B RDMA_READ_RESP, got=%0d len=%0d op=%02x", got, tx_len, tx_pkt[42]);
+            errors = errors + 1;
+        end
+
+        // 11a: Inject a stray plain OP_ACK(PSN=0x000500) into QP 30 -> MUST NOT complete the READ!
+        build_rx_ack_pkt(24'd30, 24'h000500, 8'h1F, 24'd1, plen);
+        inject_rx_packet(plen);
+        repeat (20) @(posedge clk);
+        if (cqe_avail) begin
+            $display("FAIL [T11a]: plain ACK falsely completed an in-flight RDMA_READ_REQ!");
+            errors = errors + 1;
+        end
+        read_qp_state(10'd30, q_sq_psn, q_sq_una, q_rq_epsn, q_rq_msn, q_state, q_rcnt, q_tmr_act);
+        if (q_sq_una !== 24'h000500 || !q_tmr_act) begin
+            $display("FAIL [T11a]: plain ACK mutated QP30 state sq_una=%06x tmr_act=%0d", q_sq_una, q_tmr_act);
+            errors = errors + 1;
+        end
+        dma_read64(16'h0700, dma_q);
+        if (dma_q !== 64'h0000_0000_DEAD_F00D) begin
+            $display("FAIL [T11a]: destination DMA corrupted on plain ACK"); errors = errors + 1;
+        end
+
+        // 11b: Trigger timeout retry on QP 30 -> retransmits RDMA_READ_REQ(PSN 0x000500)
+        pulse_ticks(8);
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_len !== 74 || tx_pkt[42] !== 8'h0C || tx_pkt[52] !== 8'h05 || tx_pkt[53] !== 8'h00) begin
+            $display("FAIL [T11b]: expected retried 74B RDMA_READ_REQ(000500), got=%0d len=%0d op=%02x psn=%02x%02x",
+                     got, tx_len, tx_pkt[42], tx_pkt[52], tx_pkt[53]);
+            errors = errors + 1;
+        end else begin
+            verify_tx_checksums("T11b_RTX_READ_REQ");
+        end
+
+        // Deliver retried (duplicate) RDMA_READ_REQ to QP 31 -> responder MUST re-send RDMA_READ_RESP, NOT ACK!
+        for (i = 0; i < tx_len; i = i + 1) rx_pkt[i] = tx_pkt[i];
+        inject_rx_packet(tx_len);
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_len !== 94 || tx_pkt[42] !== 8'h10 || tx_pkt[52] !== 8'h05 || tx_pkt[53] !== 8'h00) begin
+            $display("FAIL [T11b]: duplicate READ_REQ must return 94B RDMA_READ_RESP(000500), got=%0d len=%0d op=%02x psn=%02x%02x",
+                     got, tx_len, tx_pkt[42], tx_pkt[52], tx_pkt[53]);
+            errors = errors + 1;
+        end else begin
+            verify_tx_checksums("T11b_RESENT_READ_RESP");
+        end
+
+        // Confirm QP 31 did not double-advance rq_epsn or rq_msn on duplicate READ_REQ
+        read_qp_state(10'd31, q_sq_psn, q_sq_una, q_rq_epsn, q_rq_msn, q_state, q_rcnt, q_tmr_act);
+        if (q_rq_epsn !== 24'h000501 || q_rq_msn !== 24'd1) begin
+            $display("FAIL [T11b]: QP31 rq_epsn=%06x rq_msn=%06x mutated on duplicate READ_REQ", q_rq_epsn, q_rq_msn);
+            errors = errors + 1;
+        end
+
+        // Deliver re-sent RDMA_READ_RESP to QP 30 -> destination DMA receives exact data & CQE is OK!
+        for (i = 0; i < tx_len; i = i + 1) rx_pkt[i] = tx_pkt[i];
+        inject_rx_packet(tx_len);
+        repeat (30) @(posedge clk);
+
+        dma_read64(16'h0700, dma_q);
+        if (dma_q !== 64'hA1A2_A3A4_A5A6_A7A8) begin $display("FAIL [T11b]: DMA[0x0700]=%016x", dma_q); errors = errors + 1; end
+        dma_read64(16'h0701, dma_q);
+        if (dma_q !== 64'hB1B2_B3B4_B5B6_B7B8) begin $display("FAIL [T11b]: DMA[0x0701]=%016x", dma_q); errors = errors + 1; end
+        dma_read64(16'h0702, dma_q);
+        if (dma_q !== 64'hC1C2_C3C4_C5C6_C7C8) begin $display("FAIL [T11b]: DMA[0x0702]=%016x", dma_q); errors = errors + 1; end
+        dma_read64(16'h0703, dma_q);
+        if (dma_q !== 64'hD1D2_D3D4_D5D6_D7D8) begin $display("FAIL [T11b]: DMA[0x0703]=%016x", dma_q); errors = errors + 1; end
+
+        if (!cqe_avail) begin
+            $display("FAIL [T11b]: expected CQE_OK after re-sent READ_RESP"); errors = errors + 1;
+        end else begin
+            pop_cqe(c_qp, c_stat, c_op, c_syn, c_psn, c_wrid, c_len);
+            if (c_qp !== 10'd30 || c_stat !== 6'd0 || c_op !== 8'h0C || c_psn !== 24'h000500 ||
+                c_wrid !== 24'h0B0001 || c_len !== 16'd32) begin
+                $display("FAIL [T11b]: CQE mismatch qp=%0d stat=%0d op=%02x psn=%06x wrid=%06x len=%0d",
+                         c_qp, c_stat, c_op, c_psn, c_wrid, c_len);
+                errors = errors + 1;
+            end
+        end
+
+        // ====================================================================
+        // TEST 12: Concurrent TX WRITE While RX READ Response Commits
+        //          (Must NOT Roll Back sq_psn or Cancel Armed Timer!)
+        // ====================================================================
+        // Populate 512B (64 words) at MR 0x11223344 offset 0x80 (DMA 0x0210..0x024F)
+        dma_write64(16'h0210, 64'h5120_0000_AAAA_BBBB);
+        dma_write64(16'h024F, 64'h5120_003F_CCCC_DDDD);
+        dma_write64(16'h0710, 64'd0);
+        dma_write64(16'h074F, 64'd0);
+        // Prepare two distinct 8B WRITE payloads & clear targets in MR 0x40970000 (dma_base 0x0600)
+        dma_write64(16'h0060, 64'h1111_2222_3333_4444);
+        dma_write64(16'h0061, 64'h5555_6666_7777_8888);
+        dma_write64(16'h0610, 64'd0);
+        dma_write64(16'h0611, 64'd0);
+
+        // Issue 512B RDMA_READ_REQ on QP 30 (PSN 0x000501) -> get 574B RDMA_READ_RESP from QP 31
+        push_wqe(10'd30, 8'h0C, 16'h0710, 48'h2000_0000_0080, 32'h1122_3344, 16'd512, 24'h0C0001);
+        capture_tx_packet(1'b0, 200, got);
+        for (i = 0; i < tx_len; i = i + 1) rx_pkt[i] = tx_pkt[i];
+        inject_rx_packet(tx_len);
+        capture_tx_packet(1'b0, 400, got);
+        if (!got || tx_len !== 574 || tx_pkt[42] !== 8'h10) begin
+            $display("FAIL [T12]: expected 574B RDMA_READ_RESP, got=%0d len=%0d op=%02x", got, tx_len, tx_pkt[42]);
+            errors = errors + 1;
+        end
+        for (i = 0; i < tx_len; i = i + 1) rx_pkt[i] = tx_pkt[i];
+
+        // Inject 574B READ_RESP into QP 30 RX (its RX_COMMIT_DMA takes ~65 cycles!)
+        inject_rx_packet(tx_len);
+
+        // IMMEDIATELY post WRITE #1 on QP 30 so TX_COMMIT_SQ commits sq_psn=0x000503 WHILE RX is committing DMA!
+        push_wqe(10'd30, 8'h0A, 16'h0060, 48'h5000_0000_0080, 32'h4097_0000, 16'd8, 24'h0C0002);
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_len !== 82 || tx_pkt[42] !== 8'h0A || tx_pkt[52] !== 8'h05 || tx_pkt[53] !== 8'h02) begin
+            $display("FAIL [T12]: WRITE #1 expected PSN 0x000502, got=%0d len=%0d psn=%02x%02x",
+                     got, tx_len, tx_pkt[52], tx_pkt[53]);
+            errors = errors + 1;
+        end
+        save_len = tx_len;
+        for (i = 0; i < tx_len; i = i + 1) save_pkt[i] = tx_pkt[i];
+
+        // Confirm RX is STILL in RX_COMMIT_DMA (state 5) after TX committed WRITE #1,
+        // guaranteeing RX commits AFTER TX's sq_psn update (exact RMW race window!)
+        if (dut.rx_state !== 4'd5) begin
+            $display("FAIL [T12]: expected RX still in RX_COMMIT_DMA during overlap test, got rx_state=%0d", dut.rx_state);
+            errors = errors + 1;
+        end
+
+        // Wait for RX's 512B READ_RESP DMA commit to complete AFTER TX_COMMIT_SQ!
+        repeat (90) @(posedge clk);
+
+        // Verify sq_psn did NOT roll back to 0x000502 and timer stayed ARMED for in-flight WRITE #1!
+        read_qp_state(10'd30, q_sq_psn, q_sq_una, q_rq_epsn, q_rq_msn, q_state, q_rcnt, q_tmr_act);
+        if (q_sq_psn !== 24'h000503 || q_sq_una !== 24'h000502 || !q_tmr_act) begin
+            $display("FAIL [T12]: QP30 RMW hazard! exp sq_psn=000503 sq_una=000502 tmr=1, got sq_psn=%06x sq_una=%06x tmr=%0d",
+                     q_sq_psn, q_sq_una, q_tmr_act);
+            errors = errors + 1;
+        end
+
+        // Post WRITE #2 on QP 30 -> MUST get distinct PSN 0x000503 (NOT duplicate 0x000502!)
+        push_wqe(10'd30, 8'h0A, 16'h0061, 48'h5000_0000_0088, 32'h4097_0000, 16'd8, 24'h0C0003);
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_len !== 82 || tx_pkt[42] !== 8'h0A || tx_pkt[52] !== 8'h05 || tx_pkt[53] !== 8'h03) begin
+            $display("FAIL [T12]: WRITE #2 expected distinct PSN 0x000503, got=%0d len=%0d psn=%02x%02x",
+                     got, tx_len, tx_pkt[52], tx_pkt[53]);
+            errors = errors + 1;
+        end
+        for (i = 0; i < tx_len; i = i + 1) exp_pkt[i] = tx_pkt[i]; // save WRITE #2
+
+        // Deliver WRITE #1 (0x000502) and WRITE #2 (0x000503) to QP 31 and feed ACKs back to QP 30
+        for (i = 0; i < save_len; i = i + 1) rx_pkt[i] = save_pkt[i];
+        inject_rx_packet(save_len);
+        capture_tx_packet(1'b0, 200, got); // ACK(0x000502)
+        if (!got || tx_pkt[54] !== 8'h1F || tx_pkt[53] !== 8'h02) begin
+            $display("FAIL [T12]: expected ACK(000502) for WRITE #1, got=%0d syn=%02x psn=%02x",
+                     got, tx_pkt[54], tx_pkt[53]);
+            errors = errors + 1;
+        end
+        for (i = 0; i < tx_len; i = i + 1) rx_pkt[i] = tx_pkt[i];
+        inject_rx_packet(tx_len);
+        repeat (15) @(posedge clk);
+
+        for (i = 0; i < save_len; i = i + 1) rx_pkt[i] = exp_pkt[i];
+        inject_rx_packet(save_len);
+        capture_tx_packet(1'b0, 200, got); // ACK(0x000503)
+        if (!got || tx_pkt[54] !== 8'h1F || tx_pkt[53] !== 8'h03) begin
+            $display("FAIL [T12]: expected ACK(000503) for WRITE #2, got=%0d syn=%02x psn=%02x",
+                     got, tx_pkt[54], tx_pkt[53]);
+            errors = errors + 1;
+        end
+        for (i = 0; i < tx_len; i = i + 1) rx_pkt[i] = tx_pkt[i];
+        inject_rx_packet(tx_len);
+        repeat (20) @(posedge clk);
+
+        // Verify BOTH WRITE #1, WRITE #2, AND 512B READ_RESP all landed cleanly in Host DMA!
+        dma_read64(16'h0610, dma_q);
+        if (dma_q !== 64'h1111_2222_3333_4444) begin $display("FAIL [T12]: WRITE #1 DMA[0x0610]=%016x", dma_q); errors = errors + 1; end
+        dma_read64(16'h0611, dma_q);
+        if (dma_q !== 64'h5555_6666_7777_8888) begin $display("FAIL [T12]: WRITE #2 DMA[0x0611]=%016x", dma_q); errors = errors + 1; end
+        dma_read64(16'h0710, dma_q);
+        if (dma_q !== 64'h5120_0000_AAAA_BBBB) begin $display("FAIL [T12]: READ512 word0 DMA[0x0710]=%016x", dma_q); errors = errors + 1; end
+        dma_read64(16'h074F, dma_q);
+        if (dma_q !== 64'h5120_003F_CCCC_DDDD) begin $display("FAIL [T12]: READ512 word63 DMA[0x074F]=%016x", dma_q); errors = errors + 1; end
+
+        read_qp_state(10'd30, q_sq_psn, q_sq_una, q_rq_epsn, q_rq_msn, q_state, q_rcnt, q_tmr_act);
+        if (q_sq_psn !== 24'h000504 || q_sq_una !== 24'h000504 || q_tmr_act !== 1'b0) begin
+            $display("FAIL [T12]: final QP30 sq_psn=%06x sq_una=%06x tmr=%0d", q_sq_psn, q_sq_una, q_tmr_act);
+            errors = errors + 1;
+        end
+
+        // ====================================================================
+        // TEST 13: DMALen vs Actual Payload Length Validation (NAK_INV 0x61)
+        // ====================================================================
+        // QP 31 rq_epsn is now 0x000504. Seed sentinel at DMA[0x0620] (va 0x5000_0000_0100).
+        dma_write64(16'h0620, 64'hF00D_FACE_1234_5678);
+
+        // 13a: RDMA_WRITE_ONLY with DMALen=64 and only 8 payload bytes -> MUST return NAK_INV (0x61)!
+        build_rx_write_pkt(24'd31, 24'h000504, 48'h5000_0000_0100, 32'h4097_0000, 16'd8, 8'hAA, plen);
+        rx_pkt[66] = 8'h00; rx_pkt[67] = 8'h00; rx_pkt[68] = 8'h00; rx_pkt[69] = 8'd64; // DMALen = 64
+        begin : patch_t13a
+            reg [31:0] new_icrc;
+            new_icrc = golden_roce_icrc_rx(plen);
+            rx_pkt[plen-4] = new_icrc[7:0];   rx_pkt[plen-3] = new_icrc[15:8];
+            rx_pkt[plen-2] = new_icrc[23:16]; rx_pkt[plen-1] = new_icrc[31:24];
+        end
+        inject_rx_packet(plen);
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_len !== 62 || tx_pkt[42] !== 8'h11 || tx_pkt[54] !== 8'h61) begin
+            $display("FAIL [T13a]: DMALen=64/pay=8 expected NAK_INV(0x61), got=%0d len=%0d op=%02x syn=%02x",
+                     got, tx_len, tx_pkt[42], tx_pkt[54]);
+            errors = errors + 1;
+        end else begin
+            verify_tx_checksums("T13a_NAK_INV");
+        end
+
+        // 13b: RDMA_WRITE_ONLY with DMALen=8 and 16 payload bytes -> MUST return NAK_INV (0x61)!
+        build_rx_write_pkt(24'd31, 24'h000504, 48'h5000_0000_0100, 32'h4097_0000, 16'd16, 8'hBB, plen);
+        rx_pkt[66] = 8'h00; rx_pkt[67] = 8'h00; rx_pkt[68] = 8'h00; rx_pkt[69] = 8'd8; // DMALen = 8
+        begin : patch_t13b
+            reg [31:0] new_icrc;
+            new_icrc = golden_roce_icrc_rx(plen);
+            rx_pkt[plen-4] = new_icrc[7:0];   rx_pkt[plen-3] = new_icrc[15:8];
+            rx_pkt[plen-2] = new_icrc[23:16]; rx_pkt[plen-1] = new_icrc[31:24];
+        end
+        inject_rx_packet(plen);
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_len !== 62 || tx_pkt[54] !== 8'h61) begin
+            $display("FAIL [T13b]: DMALen=8/pay=16 expected NAK_INV(0x61), got=%0d syn=%02x", got, tx_pkt[54]);
+            errors = errors + 1;
+        end
+
+        // 13c: RDMA_WRITE_ONLY with DMALen=8, 8 payload bytes, but invalid padcnt=2 -> NAK_INV (0x61)!
+        build_rx_write_pkt(24'd31, 24'h000504, 48'h5000_0000_0100, 32'h4097_0000, 16'd8, 8'hCC, plen);
+        rx_pkt[43] = 8'h20; // padcnt = 2 (implies 6B payload != DMALen 8)
+        begin : patch_t13c
+            reg [31:0] new_icrc;
+            new_icrc = golden_roce_icrc_rx(plen);
+            rx_pkt[plen-4] = new_icrc[7:0];   rx_pkt[plen-3] = new_icrc[15:8];
+            rx_pkt[plen-2] = new_icrc[23:16]; rx_pkt[plen-1] = new_icrc[31:24];
+        end
+        inject_rx_packet(plen);
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_len !== 62 || tx_pkt[54] !== 8'h61) begin
+            $display("FAIL [T13c]: bad padcnt expected NAK_INV(0x61), got=%0d syn=%02x", got, tx_pkt[54]);
+            errors = errors + 1;
+        end
+
+        // 13d: RDMA_READ_REQ carrying 8 unexpected payload bytes -> NAK_INV (0x61)!
+        build_rx_write_pkt(24'd31, 24'h000504, 48'h5000_0000_0100, 32'h4097_0000, 16'd8, 8'hDD, plen);
+        rx_pkt[42] = 8'h0C; // change opcode to OP_RDMA_READ_REQ while keeping 8 payload bytes!
+        begin : patch_t13d
+            reg [31:0] new_icrc;
+            new_icrc = golden_roce_icrc_rx(plen);
+            rx_pkt[plen-4] = new_icrc[7:0];   rx_pkt[plen-3] = new_icrc[15:8];
+            rx_pkt[plen-2] = new_icrc[23:16]; rx_pkt[plen-1] = new_icrc[31:24];
+        end
+        inject_rx_packet(plen);
+        capture_tx_packet(1'b0, 200, got);
+        if (!got || tx_len !== 62 || tx_pkt[54] !== 8'h61) begin
+            $display("FAIL [T13d]: READ_REQ with unexpected payload expected NAK_INV(0x61), got=%0d syn=%02x",
+                     got, tx_pkt[54]);
+            errors = errors + 1;
+        end
+
+        // Confirm sentinel DMA[0x0620] was NOT modified and QP 31 rq_epsn stayed 0x000504!
+        dma_read64(16'h0620, dma_q);
+        if (dma_q !== 64'hF00D_FACE_1234_5678) begin
+            $display("FAIL [T13]: invalid-length write corrupted DMA[0x0620]=%016x", dma_q);
+            errors = errors + 1;
+        end
+        read_qp_state(10'd31, q_sq_psn, q_sq_una, q_rq_epsn, q_rq_msn, q_state, q_rcnt, q_tmr_act);
+        if (q_rq_epsn !== 24'h000504) begin
+            $display("FAIL [T13]: invalid-length requests mutated QP31 rq_epsn=%06x", q_rq_epsn);
+            errors = errors + 1;
+        end
+
         if (errors == 0) begin
-            $display("PASS: rdma_roce_engine all 10 test suites passed (QP cache hits=%0d)", cnt_r);
+            $display("PASS: rdma_roce_engine all 13 test suites passed (QP cache hits=%0d)", cnt_r);
         end else begin
             $display("FAIL: rdma_roce_engine failed with %0d errors", errors);
         end

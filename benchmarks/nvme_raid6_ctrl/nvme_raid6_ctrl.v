@@ -1238,10 +1238,12 @@ module nvme_raid6_ctrl #(
                 if ((cmd_drive >= 5'd16) || (!stripe_valid[cmd_stripe])) cmd_invalid = 1'b1;
             end
             OP_RECOVER_1: begin
-                if (cmd_fail_x >= 5'd18) cmd_invalid = 1'b1;
+                if ((cmd_fail_x >= 5'd18) || (!stripe_valid[cmd_stripe]))
+                    cmd_invalid = 1'b1;
             end
             OP_RECOVER_2: begin
-                if ((cmd_fail_x >= 5'd18) || (cmd_fail_y >= 5'd18) || (cmd_fail_x == cmd_fail_y))
+                if ((cmd_fail_x >= 5'd18) || (cmd_fail_y >= 5'd18) ||
+                    (cmd_fail_x == cmd_fail_y) || (!stripe_valid[cmd_stripe]))
                     cmd_invalid = 1'b1;
             end
             OP_ENCODE_PQ,
@@ -1252,9 +1254,15 @@ module nvme_raid6_ctrl #(
         endcase
     end
 
-    wire [N_DRIVES-1:0] mask_bit_fx = (18'd1 << sorted_fx);
-    wire [N_DRIVES-1:0] mask_bit_fy = (18'd1 << sorted_fy);
-    wire [N_DRIVES-1:0] mask_bit_x1 = (18'd1 << cmd_fail_x);
+    wire [N_DRIVES-1:0] mask_bit_fx     = (18'd1 << sorted_fx);
+    wire [N_DRIVES-1:0] mask_bit_fy     = (18'd1 << sorted_fy);
+    wire [N_DRIVES-1:0] mask_bit_x1     = (18'd1 << cmd_fail_x);
+    wire [N_DRIVES-1:0] mask_bit_drv    = (18'd1 << cmd_drive);
+    wire [N_DRIVES-1:0] mask_bit_cur_fx = (18'd1 << cur_fx);
+
+    wire [N_DRIVES-1:0] surv_crc_err       = vfy_err_vec & cur_drive_mask;
+    wire                surv_crc_bad       = |surv_crc_err;
+    wire [N_DRIVES-1:0] other_rec1_crc_err = vfy_err_vec & (~mask_bit_cur_fx);
 
     assign cmd_ready = (state == S_IDLE);
 
@@ -1326,6 +1334,7 @@ module nvme_raid6_ctrl #(
                         if (cmd_invalid) begin
                             resp_valid   <= 1'b1;
                             crc_err_mask <= {N_DRIVES{1'b0}};
+                            loc_drive_id <= 5'h1F;
                             status       <= 8'b0100_0000; // op_err = 1, op_ok = 0
                         end else begin
                             cur_op     <= cmd_op;
@@ -1341,11 +1350,12 @@ module nvme_raid6_ctrl #(
                                 end
 
                                 OP_RMW_UPDATE: begin
-                                    w_beat       <= 3'd0;
-                                    w_crc        <= 32'hFFFFFFFF;
-                                    cur_rec_mode <= RMODE_RMW;
-                                    cur_gf_case  <= 3'd4;
-                                    state        <= S_WR_STREAM;
+                                    w_beat         <= 3'd0;
+                                    w_crc          <= 32'hFFFFFFFF;
+                                    cur_drive_mask <= 18'h30000 | mask_bit_drv;
+                                    cur_rec_mode   <= RMODE_RMW;
+                                    cur_gf_case    <= 3'd4;
+                                    state          <= S_WR_STREAM;
                                 end
 
                                 OP_ENCODE_PQ: begin
@@ -1524,8 +1534,26 @@ module nvme_raid6_ctrl #(
                 end
 
                 S_GCRC_1: begin
-                    // 2x CRC-512 generators Stage 1 capture at this edge
-                    state <= S_GCRC_2;
+                    // 2x CRC-512 generators Stage 1 capture at this edge.
+                    // 18x parallel CRC-512 verifiers have completed (>= 3 cycles since BRAM read):
+                    // abort recovery or RMW before writeback if any surviving input drive has a bad DIF/CRC.
+                    if (((cur_op == OP_RECOVER_1) || (cur_op == OP_RECOVER_2) ||
+                         (cur_op == OP_RMW_UPDATE)) && surv_crc_bad) begin
+                        crc_err_mask <= surv_crc_err;
+                        loc_drive_id <= 5'h1F;
+                        status       <= {
+                            1'b0,                     // [7] op_ok = 0
+                            1'b1,                     // [6] op_err = 1
+                            1'b0,                     // [5] pq_loc_valid
+                            stripe_dirty[cur_stripe], // [4] stripe_dirty
+                            1'b1,                     // [3] crc_any_err = 1
+                            3'b000
+                        };
+                        resp_valid <= 1'b1;
+                        state      <= S_IDLE;
+                    end else begin
+                        state <= S_GCRC_2;
+                    end
                 end
 
                 S_GCRC_2: begin
@@ -1540,13 +1568,28 @@ module nvme_raid6_ctrl #(
 
                 S_WRITEBACK: begin
                     // Targeted drive BRAMs write on this clock edge
-                    if ((cur_op == OP_ENCODE_PQ) || (cur_op == OP_RECOVER_2) ||
-                        (cur_op == OP_RECOVER_1) || (cur_op == OP_RMW_UPDATE)) begin
+                    if (cur_op == OP_ENCODE_PQ) begin
                         stripe_dirty[cur_stripe] <= 1'b0;
                         stripe_valid[cur_stripe] <= 1'b1;
+                        status                   <= 8'b1000_0000; // op_ok = 1, clean
+                    end else if (cur_op == OP_RECOVER_2) begin
+                        stripe_dirty[cur_stripe] <= 1'b0;
+                        status                   <= 8'b1000_0000; // op_ok = 1, clean
+                    end else if (cur_op == OP_RECOVER_1) begin
+                        if (other_rec1_crc_err == {N_DRIVES{1'b0}}) begin
+                            stripe_dirty[cur_stripe] <= 1'b0;
+                            status                   <= 8'b1000_0000; // op_ok = 1, clean
+                        end else begin
+                            status <= {1'b1, 1'b0, 1'b0, stripe_dirty[cur_stripe], 4'b0000};
+                        end
+                    end else if (cur_op == OP_RMW_UPDATE) begin
+                        // Incremental RMW only preserves parity consistency if stripe was already clean
+                        status <= {1'b1, 1'b0, 1'b0, stripe_dirty[cur_stripe], 4'b0000};
+                    end else begin
+                        status <= 8'b1000_0000;
                     end
                     crc_err_mask <= {N_DRIVES{1'b0}};
-                    status       <= 8'b1000_0000; // op_ok = 1, clean
+                    loc_drive_id <= 5'h1F;
                     resp_valid   <= 1'b1;
                     state        <= S_IDLE;
                 end

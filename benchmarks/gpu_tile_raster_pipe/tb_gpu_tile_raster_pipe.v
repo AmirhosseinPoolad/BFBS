@@ -1,7 +1,7 @@
 // =============================================================================
 // tb_gpu_tile_raster_pipe.v
 // Self-checking testbench for gpu_tile_raster_pipe at full 64x64 resolution
-// against an independent floating-point (real) software TBDR reference.
+// against an independent floating-point (real) software tile-based reference.
 // Pure Verilog-2005 (zero warnings under iverilog -g2005 -Wall).
 // =============================================================================
 module tb_gpu_tile_raster_pipe;
@@ -246,7 +246,7 @@ module tb_gpu_tile_raster_pipe;
     endtask
 
     // -------------------------------------------------------------------------
-    // Independent Floating-Point (real) Golden Software TBDR Renderer
+    // Independent Floating-Point (real) Golden Software Tile-Based Renderer
     // -------------------------------------------------------------------------
     function real clamp_r;
         input real x, lo, hi;
@@ -664,7 +664,7 @@ module tb_gpu_tile_raster_pipe;
         // 7. Run Independent Floating-Point Golden Software Renderer
         run_golden_renderer(4);
 
-        // 8. Launch Hardware TBDR Pipeline
+        // 8. Launch Hardware Tile-Based Pipeline
         @(negedge clk);
         tri_count   = 7'd4;
         frame_start = 1'b1;
@@ -740,7 +740,113 @@ module tb_gpu_tile_raster_pipe;
             $finish;
         end
 
-        $display("Verified 4096/4096 pixels against independent floating-point TBDR golden model (max_err=%0d LSBs)", max_err);
+        $display("Verified 4096/4096 pixels against independent floating-point golden model (max_err=%0d LSBs)", max_err);
+
+        // ---------------------------------------------------------------------
+        // Frame 2: Dedicated Top-Left Fill Rule Verification
+        // Two adjacent CCW triangles forming an exact [8.5, 24.5] x [8.5, 24.5]
+        // pixel-center square (z=0 => w=1, exact Q4.12 NDC -> Q12.2 screen).
+        //   TL=(8.5,8.5)   -> ndx=-94/128, ndy=+94/128 (sx=34, sy=34)
+        //   BL=(8.5,24.5)  -> ndx=-94/128, ndy=+30/128 (sx=34, sy=98)
+        //   BR=(24.5,24.5) -> ndx=-30/128, ndy=+30/128 (sx=98, sy=98)
+        //   TR=(24.5,8.5)  -> ndx=-30/128, ndy=+94/128 (sx=98, sy=34)
+        // Tri 0 (BR,TL,BL): e0=left (a>0,tl0=1), e1=bottom (a=0,b<0,tl1=0), e2=diag (a<0,tl2=0)
+        // Tri 1 (TL,BR,TR): e0=right (a<0,tl0=0), e1=top (a=0,b>0,tl1=1), e2=diag (a>0,tl2=1)
+        // Exercises BOTH polarities of tl0, tl1, tl2 on exact pixel centers!
+        // With additive blend + depth ALWAYS + z_write=0, any crack or overlap
+        // along the shared diagonal or outer edges fails pixels_shaded & color.
+        // ---------------------------------------------------------------------
+        // Disable fog and lights except ambient=1.0 for exact flat color check
+        ref_amb_r = 1.0; ref_amb_g = 1.0; ref_amb_b = 1.0;
+        write_cfg(3'd0, 12'h021, {16'd0, to_q412(ref_amb_r)});
+        write_cfg(3'd0, 12'h022, {16'd0, to_q412(ref_amb_g)});
+        write_cfg(3'd0, 12'h023, {16'd0, to_q412(ref_amb_b)});
+        ref_fog_en = 0;
+        write_cfg(3'd0, 12'h027, {14'd0, 1'b0, 1'b0, to_q412(ref_fog_b)});
+        set_light(0, 0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        set_light(1, 0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        set_light(2, 0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        set_light(3, 0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        ref_clr_r = 0; ref_clr_g = 0; ref_clr_b = 0;
+        write_cfg(3'd0, 12'h020, 32'h0000_0000);
+
+        // Tri 0: BR -> TL -> BL (flat red = 0.5, additive blend_mode=2, depth ALWAYS=7, z_write=0)
+        set_vertex(0, 0, -30.0/128.0, 30.0/128.0, 0.0,  0.0, 0.0, 1.0,  0.0, 0.0,  0.5, 0.0, 0.0);
+        set_vertex(0, 1, -94.0/128.0, 94.0/128.0, 0.0,  0.0, 0.0, 1.0,  0.0, 0.0,  0.5, 0.0, 0.0);
+        set_vertex(0, 2, -94.0/128.0, 30.0/128.0, 0.0,  0.0, 0.0, 1.0,  0.0, 0.0,  0.5, 0.0, 0.0);
+        set_tri_flags(0, 2'd2, 1'b0, 8'd255, 3'd7, 8'd0, 1'b0, 2'd0, 2'd0, 1'b0, 1'b1);
+
+        // Tri 1: TL -> BR -> TR (flat green = 0.5, additive blend_mode=2, depth ALWAYS=7, z_write=0)
+        set_vertex(1, 0, -94.0/128.0, 94.0/128.0, 0.0,  0.0, 0.0, 1.0,  0.0, 0.0,  0.0, 0.5, 0.0);
+        set_vertex(1, 1, -30.0/128.0, 30.0/128.0, 0.0,  0.0, 0.0, 1.0,  0.0, 0.0,  0.0, 0.5, 0.0);
+        set_vertex(1, 2, -30.0/128.0, 94.0/128.0, 0.0,  0.0, 0.0, 1.0,  0.0, 0.0,  0.0, 0.5, 0.0);
+        set_tri_flags(1, 2'd2, 1'b0, 8'd255, 3'd7, 8'd0, 1'b0, 2'd0, 2'd0, 1'b0, 1'b1);
+
+        // Tri 2: Partially off-screen triangle (ndc_x = -1.25 < -1, ndc_y = +1.25 > +1)
+        // Verifies signed arithmetic right shift in viewport transform (sx < 0, sy < 0).
+        // Covers exact 28 pixels (px + py <= 6) in top-left corner, disjoint from [8..23].
+        set_vertex(2, 0, -1.25,  1.25, 0.0,  0.0, 0.0, 1.0,  0.0, 0.0,  0.0, 0.0, 0.5);
+        set_vertex(2, 1, -1.25,  0.50, 0.0,  0.0, 0.0, 1.0,  0.0, 0.0,  0.0, 0.0, 0.5);
+        set_vertex(2, 2, -0.50,  1.25, 0.0,  0.0, 0.0, 1.0,  0.0, 0.0,  0.0, 0.0, 0.5);
+        set_tri_flags(2, 2'd2, 1'b0, 8'd255, 3'd7, 8'd0, 1'b0, 2'd0, 2'd0, 1'b0, 1'b1);
+
+        run_golden_renderer(3);
+
+        @(negedge clk);
+        tri_count   = 7'd3;
+        frame_start = 1'b1;
+        @(posedge clk);
+        @(negedge clk);
+        frame_start = 1'b0;
+
+        cycles = 0;
+        while (!frame_done && cycles < 50000) begin
+            @(posedge clk);
+            cycles = cycles + 1;
+        end
+        if (!frame_done) begin
+            $display("FAIL: Frame 2 timeout waiting for frame_done");
+            $finish;
+        end
+
+        if (pixels_shaded !== 16'd284 || ref_shaded !== 284) begin
+            $display("FAIL: Top-left + off-screen pixels_shaded=%0d ref=%0d expected=284",
+                     pixels_shaded, ref_shaded);
+            $finish;
+        end
+
+        mismatches = 0;
+        for (y = 0; y < 64; y = y + 1) begin
+            for (x = 0; x < 64; x = x + 1) begin
+                @(negedge clk);
+                rd_en = 1'b1;
+                rd_x  = x[5:0];
+                rd_y  = y[5:0];
+                @(posedge clk);
+                #1;
+                pidx = y * 64 + x;
+                err_r = (rd_r > ref_fb_r[pidx]) ? (rd_r - ref_fb_r[pidx]) : (ref_fb_r[pidx] - rd_r);
+                err_g = (rd_g > ref_fb_g[pidx]) ? (rd_g - ref_fb_g[pidx]) : (ref_fb_g[pidx] - rd_g);
+                err_b = (rd_b > ref_fb_b[pidx]) ? (rd_b - ref_fb_b[pidx]) : (ref_fb_b[pidx] - rd_b);
+                if (err_r > 1 || err_g > 1 || err_b > 1) begin
+                    if (mismatches < 10) begin
+                        $display("TOP-LEFT MISMATCH at (%0d,%0d): dut=(%0d,%0d,%0d) ref=(%0d,%0d,%0d)",
+                                 x, y, rd_r, rd_g, rd_b,
+                                 ref_fb_r[pidx], ref_fb_g[pidx], ref_fb_b[pidx]);
+                    end
+                    mismatches = mismatches + 1;
+                end
+            end
+        end
+        @(negedge clk);
+        rd_en = 1'b0;
+
+        if (mismatches > 0) begin
+            $display("FAIL: Top-left fill rule had %0d pixel mismatches", mismatches);
+            $finish;
+        end
+
+        $display("Verified top-left fill rule (exact 256/256 quad pixels, 0 cracks, 0 overlaps)");
         $display("PASS");
         $finish;
     end

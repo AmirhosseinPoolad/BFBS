@@ -3,10 +3,17 @@
 // Multi-Core 64-bit eBPF / XDP Programmable Packet-Processing Cluster
 //
 // Architecture:
-//   - N_CORES (16) pipelined 64-bit eBPF execution cores implementing real
-//     Linux eBPF 64-bit instructions: ALU64, ALU32, BSWAP, JMP64, LDX/STX/ST
-//     (B/H/W/DW with arbitrary byte-offset unaligned access), hardware helper
-//     CALLs (MAP_LOOKUP, MAP_UPDATE, MAP_ATOMIC_ADD, CSUM_FOLD), and EXIT.
+//   - N_CORES (16) pipelined 64-bit eBPF execution cores implementing a clean
+//     little-endian Linux eBPF 64-bit ISA subset:
+//       * ALU64 & ALU32: ADD, SUB, MUL, OR, AND, LSH, RSH, NEG, XOR, MOV, ARSH
+//       * BPF_END (0xD4 TO_LE, 0xDC TO_BE) for 16/32/64-bit widths
+//       * JMP64: JA, JEQ, JGT, JGE, JSET, JNE, JSGT, JSGE, JLT, JLE, JSLT, JSLE,
+//                CALL (helpers 1=MAP_LOOKUP, 2=MAP_UPDATE, 3=MAP_ATOMIC_ADD,
+//                4=CSUM_FOLD), EXIT
+//       * LDX/ST/STX (BPF_MEM mode, B/H/W/DW with arbitrary unaligned byte offsets)
+//     Unsupported opcodes (DIV, MOD, JMP32, BPF_LD/LD_IMM64, BPF_ATOMIC,
+//     unknown helpers, invalid BPF_END widths, reserved encodings) fault
+//     cleanly without side effects and return XDP_ABORTED (0).
 //   - Shared 4-bank, 4-way set-associative hardware BPF Hash Map (256 sets/bank,
 //     32-bit key, 64-bit value, 3-bit tree-pLRU) built from synchronous 1R1W
 //     BRAMs with atomic read-modify-write and 16-to-4 round-robin arbitration.
@@ -846,16 +853,50 @@ module ebpf_core #(
     wire signed [31:0] s_arsh32 = s_a32 >>> sh32;
     wire [31:0]        arsh32   = s_arsh32;
 
-    // Byte-swap helper for BPF_END (imm = 16, 32, or 64)
-    reg [63:0] bswap_res;
+    // --- Instruction Legality Check (unsupported opcodes fault to XDP_ABORTED) ---
+    wire ex_mem_mode_ok   = (ex_opcode[7:5] == 3'b011);
+    wire ex_end_imm_ok    = (ex_imm == 32'd16) || (ex_imm == 32'd32) || (ex_imm == 32'd64);
+    wire ex_alu_op_common = (ex_op == ALU_ADD) || (ex_op == ALU_SUB) || (ex_op == ALU_MUL) ||
+                            (ex_op == ALU_OR)  || (ex_op == ALU_AND) || (ex_op == ALU_LSH) ||
+                            (ex_op == ALU_RSH) || (ex_op == ALU_XOR) || (ex_op == ALU_MOV) ||
+                            (ex_op == ALU_ARSH)|| ((ex_op == ALU_NEG) && !ex_src_x);
+    wire ex_alu32_ok      = ex_is_alu32 && (ex_alu_op_common || ((ex_op == ALU_END) && ex_end_imm_ok));
+    wire ex_alu64_ok      = ex_is_alu64 && ex_alu_op_common;
+    wire ex_jmp_cond_op   = (ex_op == JMP_JEQ)  || (ex_op == JMP_JGT)  || (ex_op == JMP_JGE)  ||
+                            (ex_op == JMP_JSET) || (ex_op == JMP_JNE)  || (ex_op == JMP_JSGT) ||
+                            (ex_op == JMP_JSGE) || (ex_op == JMP_JLT)  || (ex_op == JMP_JLE)  ||
+                            (ex_op == JMP_JSLT) || (ex_op == JMP_JSLE);
+    wire ex_call_ok       = (ex_op == JMP_CALL) && !ex_src_x &&
+                            ((ex_imm == 32'd1) || (ex_imm == 32'd2) || (ex_imm == 32'd3) || (ex_imm == 32'd4));
+    wire ex_jmp_ok        = ex_is_jmp && (
+                                ((ex_op == JMP_JA) && !ex_src_x) ||
+                                ex_jmp_cond_op ||
+                                ex_call_ok ||
+                                ((ex_op == JMP_EXIT) && !ex_src_x)
+                            );
+    wire ex_mem_ok        = (ex_is_ldx || ex_is_st || ex_is_stx) && ex_mem_mode_ok;
+    wire ex_legal         = ex_alu32_ok || ex_alu64_ok || ex_jmp_ok || ex_mem_ok;
+    wire ex_illegal       = ex_valid && (ex_sub == EX_READY) && !ex_legal;
+
+    // Endianness conversion for BPF_END (ex_src_x=0: TO_LE, ex_src_x=1: TO_BE; imm = 16/32/64)
+    reg [63:0] end_res;
     always @* begin
-        case (ex_imm)
-            32'd16: bswap_res = {48'd0, ex_a[7:0], ex_a[15:8]};
-            32'd32: bswap_res = {32'd0, ex_a[7:0], ex_a[15:8], ex_a[23:16], ex_a[31:24]};
-            32'd64: bswap_res = {ex_a[7:0],   ex_a[15:8],  ex_a[23:16], ex_a[31:24],
-                                 ex_a[39:32], ex_a[47:40], ex_a[55:48], ex_a[63:56]};
-            default: bswap_res = ex_a;
-        endcase
+        if (ex_src_x) begin
+            case (ex_imm)
+                32'd16:  end_res = {48'd0, ex_a[7:0], ex_a[15:8]};
+                32'd32:  end_res = {32'd0, ex_a[7:0], ex_a[15:8], ex_a[23:16], ex_a[31:24]};
+                32'd64:  end_res = {ex_a[7:0],   ex_a[15:8],  ex_a[23:16], ex_a[31:24],
+                                    ex_a[39:32], ex_a[47:40], ex_a[55:48], ex_a[63:56]};
+                default: end_res = ex_a;
+            endcase
+        end else begin
+            case (ex_imm)
+                32'd16:  end_res = {48'd0, ex_a[15:0]};
+                32'd32:  end_res = {32'd0, ex_a[31:0]};
+                32'd64:  end_res = ex_a;
+                default: end_res = ex_a;
+            endcase
+        end
     end
 
     reg [63:0] alu64_res;
@@ -871,7 +912,6 @@ module ebpf_core #(
             ALU_XOR:  alu64_res = ex_a ^ ex_b;
             ALU_MOV:  alu64_res = ex_b;
             ALU_ARSH: alu64_res = arsh64;
-            ALU_END:  alu64_res = bswap_res;
             default:  alu64_res = ex_a;
         endcase
     end
@@ -893,7 +933,7 @@ module ebpf_core #(
         endcase
     end
 
-    wire [63:0] alu_final = (ex_is_alu32 && (ex_op != ALU_END)) ? {32'd0, alu32_res} : alu64_res;
+    wire [63:0] alu_final = ex_is_alu32 ? ((ex_op == ALU_END) ? end_res : {32'd0, alu32_res}) : alu64_res;
 
     // --- Pipelined 64x64 Multiplier (3 x 32x32 DSP multiplies + stage-2 add) ---
     reg [63:0] mul_ll;
@@ -934,7 +974,7 @@ module ebpf_core #(
     end
 
     wire branch_taken  = (c_state == C_EXEC) && ex_valid && (ex_sub == EX_READY) &&
-                         (ex_is_ja || ex_is_jcond) && jmp_cond;
+                         ex_legal && (ex_is_ja || ex_is_jcond) && jmp_cond;
     wire [7:0] branch_target = ex_pc + 8'd1 + ex_off[7:0];
 
     // --- Local Helper: HELPER_CSUM_FOLD (imm == 4) ---
@@ -992,7 +1032,7 @@ module ebpf_core #(
     end
 
     // Drive PKT and STACK BRAM read/write ports during C_EXEC
-    wire st_phase0 = (c_state == C_EXEC) && ex_valid && (ex_sub == EX_READY) && ex_is_store;
+    wire st_phase0 = (c_state == C_EXEC) && ex_valid && (ex_sub == EX_READY) && ex_is_store && ex_mem_mode_ok;
     wire st_phase1 = (c_state == C_EXEC) && ex_valid && (ex_sub == EX_ST_W1);
 
     assign core_pkt_we    = (st_phase0 && ea_is_pkt) || (st_phase1 && w1_in_pkt);
@@ -1008,7 +1048,7 @@ module ebpf_core #(
     assign core_stk_raddr = (ex_sub == EX_LD_W1) ? ea_waddr_p1 : ea_waddr;
 
     // --- Pipeline Stall & IMEM Read Address Control ---
-    wire ex_starts_multi = ex_valid && (ex_sub == EX_READY) && (
+    wire ex_starts_multi = ex_valid && (ex_sub == EX_READY) && ex_legal && (
                                ex_is_mul ||
                                ex_is_ldx ||
                                (ex_is_store && mem_crosses) ||
@@ -1041,11 +1081,11 @@ module ebpf_core #(
 
         if (c_state == C_EXEC && ex_valid) begin
             if (ex_sub == EX_READY) begin
-                if (ex_is_alu && !ex_is_mul) begin
+                if (ex_legal && ex_is_alu && !ex_is_mul) begin
                     wb_en   = 1'b1;
                     wb_dst  = ex_dst;
                     wb_data = alu_final;
-                end else if (ex_is_call && (ex_imm == 32'd4)) begin
+                end else if (ex_legal && ex_is_call && (ex_imm == 32'd4)) begin
                     wb_en   = 1'b1;
                     wb_dst  = 4'd0;
                     wb_data = csum_fold;
@@ -1160,15 +1200,15 @@ module ebpf_core #(
                     if (wb_r1_en)
                         r1 <= wb_r1_data;
 
-                    // Watchdog abort or EXIT instruction
-                    if (step_cnt == 12'hFFF) begin
+                    // Watchdog / illegal-opcode abort or EXIT instruction
+                    if ((step_cnt == 12'hFFF) || ex_illegal) begin
                         tx_action     <= 3'd0; // XDP_ABORTED
                         c_state       <= C_TX_WAIT;
                         ex_sub        <= EX_READY;
                         if_valid      <= 1'b0;
                         ex_valid      <= 1'b0;
                         map_req_valid <= 1'b0;
-                    end else if (ex_valid && (ex_sub == EX_READY) && ex_is_exit) begin
+                    end else if (ex_valid && (ex_sub == EX_READY) && ex_legal && ex_is_exit) begin
                         tx_action     <= ex_a[2:0];
                         c_state       <= C_TX_WAIT;
                         ex_sub        <= EX_READY;

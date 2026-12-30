@@ -4,5 +4,5 @@
   "language": "Verilog",
   "description": "10-stage P4 RMT programmable switch pipeline: 64-bit AXI-Stream Eth/802.1Q VLAN/IPv4/TCP/UDP/VXLAN parser, 8 cascaded match-action stages (4x16:1 key-extract crossbar, 512x2-way Cuckoo hash BRAM, 64x128b ternary TCAM with 2-stage priority encoder, 16-slot 32-bit VLIW action ALU + action BRAM, stateful RFC 2698 trTCM meter and per-flow counters), RFC 1071 IPv4 checksum recalculator, cut-through payload FIFO, and fixed-protocol header reassembly deparser",
   "verified": true,
-  "notes": "Self-checking 8-stage datacenter P4 program verified at full default parameters across 24 Eth/VLAN/IPv4/UDP/TCP/VXLAN/ARP/ICMP packets with back-to-back bursts, AXI-Stream backpressure, independent RFC 1071 checksum checks, trTCM Green/Yellow/Red/refill transitions, and telemetry counter readback"
+  "notes": "Self-checking 8-stage datacenter P4 program verified at full default parameters across Eth/VLAN/IPv4 (including IHL>5 options up to 60B and 2nd-carry checksum fold)/UDP/TCP/VXLAN/ARP/ICMP packets with back-to-back meter forwarding, TCAM inter/intra-group priority, low-rate >64-tick trTCM refill, AXI-Stream backpressure, independent RFC 1071 checksum checks, and telemetry counter readback"
 }

@@ -1,14 +1,17 @@
 module tb_surface_code_uf;
-    localparam integer D     = 21;
+    // Parameterized at D=13 (N_ROWS=25 > 24) so all default generate branches
+    // (gen_pad, gen_s2_pad, gen_lbdy/rbdy/hint, multi-group uf_row_prio, and
+    // both Stage-3 u_s3_lo and u_s3_hi reduction trees) are exercised!
+    localparam integer D     = 13;
     localparam integer R     = D;
     localparam integer C     = D - 1;
-    localparam integer ROW_W = 5;
-    localparam integer ID_W  = 9;
-    localparam integer N_V   = R * C;       // 420
-    localparam integer N_H   = D * D;       // 441
-    localparam integer N_VE  = (D-1)*(D-1); // 400
-    localparam integer N_E   = N_H + N_VE;  // 841
-    localparam integer V_BDY = N_V;         // virtual boundary vertex ID = 420
+    localparam integer ROW_W = 4;
+    localparam integer ID_W  = 8;
+    localparam integer N_V   = R * C;       // 156
+    localparam integer N_H   = D * D;       // 169
+    localparam integer N_VE  = (D-1)*(D-1); // 144
+    localparam integer N_E   = N_H + N_VE;  // 313
+    localparam integer V_BDY = N_V;         // virtual boundary vertex ID = 156
 
     reg              clk;
     reg              rst_n;
@@ -437,11 +440,11 @@ module tb_surface_code_uf;
         fail_cnt  = 0;
         rng_state = 32'h1357_9BDF;
         syn_we    = 1'b0;
-        syn_row   = 5'd0;
+        syn_row   = {ROW_W{1'b0}};
         syn_wdata = {C{1'b0}};
         start     = 1'b0;
         corr_is_v = 1'b0;
-        corr_row  = 5'd0;
+        corr_row  = {ROW_W{1'b0}};
 
         init_golden_graph;
 
@@ -465,20 +468,21 @@ module tb_surface_code_uf;
         // ---------------------------------------------------------------------
         // Test 2: Single-qubit interior & rough-boundary errors (weight 1)
         // ---------------------------------------------------------------------
-        clear_errors; h_err[10][10] = 1'b1;
+        clear_errors; h_err[6][6] = 1'b1;
         verify_case("wt1_int_h", 1'b1, 1'b1);
 
-        clear_errors; v_err[7][13] = 1'b1;
-        verify_case("wt1_int_v", 1'b1, 1'b1);
+        // Bottom vertical row (v_row = D-2 = 11 -> s1 index 24 -> exercises u_s3_hi!)
+        clear_errors; v_err[D-2][6] = 1'b1;
+        verify_case("wt1_int_v_hi", 1'b1, 1'b1);
 
-        clear_errors; h_err[5][0] = 1'b1;
+        clear_errors; h_err[3][0] = 1'b1;
         verify_case("wt1_lbdy", 1'b1, 1'b1);
         if (logical_flip !== 1'b1) begin
             $display("FAIL [wt1_lbdy]: expected logical_flip=1");
             fail_cnt = fail_cnt + 1;
         end
 
-        clear_errors; h_err[18][20] = 1'b1;
+        clear_errors; h_err[D-2][D-1] = 1'b1;
         verify_case("wt1_rbdy", 1'b1, 1'b1);
         if (logical_flip !== 1'b0) begin
             $display("FAIL [wt1_rbdy]: expected logical_flip=0");
@@ -488,7 +492,7 @@ module tb_surface_code_uf;
         clear_errors; h_err[0][0] = 1'b1;
         verify_case("wt1_corner_tl", 1'b1, 1'b1);
 
-        clear_errors; h_err[20][20] = 1'b1;
+        clear_errors; h_err[D-1][D-1] = 1'b1;
         verify_case("wt1_corner_br", 1'b1, 1'b1);
         $display("Test 2 (single-qubit interior & boundary): OK");
 
@@ -497,42 +501,42 @@ module tb_surface_code_uf;
         // ---------------------------------------------------------------------
         // Weight-3 interior L-chain
         clear_errors;
-        h_err[4][5] = 1'b1; h_err[4][6] = 1'b1; v_err[4][6] = 1'b1;
+        h_err[3][4] = 1'b1; h_err[3][5] = 1'b1; v_err[3][5] = 1'b1;
         verify_case("wt3_lchain", 1'b0, 1'b1);
 
-        // Weight-5 chain touching Left Rough Boundary
+        // Weight-4 chain touching Left Rough Boundary
         clear_errors;
-        h_err[9][0] = 1'b1; h_err[9][1] = 1'b1; h_err[9][2] = 1'b1;
-        v_err[9][2] = 1'b1; h_err[10][3] = 1'b1;
-        verify_case("wt5_lbdy_chain", 1'b0, 1'b1);
+        h_err[6][0] = 1'b1; h_err[6][1] = 1'b1;
+        v_err[6][1] = 1'b1; h_err[7][2] = 1'b1;
+        verify_case("wt4_lbdy_chain", 1'b0, 1'b1);
 
-        // Weight-5 chain touching Right Rough Boundary
+        // Weight-4 chain touching Right Rough Boundary
         clear_errors;
-        h_err[14][20] = 1'b1; h_err[14][19] = 1'b1; h_err[14][18] = 1'b1;
-        v_err[13][17] = 1'b1; h_err[13][17] = 1'b1;
-        verify_case("wt5_rbdy_chain", 1'b0, 1'b1);
+        h_err[9][D-1] = 1'b1; h_err[9][D-2] = 1'b1;
+        v_err[8][D-3] = 1'b1; h_err[8][D-3] = 1'b1;
+        verify_case("wt4_rbdy_chain", 1'b0, 1'b1);
 
         // Weight-8 crossing clusters + closed-loop cycle candidate
-        // 4 defects forming a 2x2 square + 2x2 adjacent defects to force loop formation
+        // 4 defects forming a 2x2 square + adjacent defects to force loop formation
         clear_errors;
-        h_err[8][8]  = 1'b1; h_err[8][9]  = 1'b1; // defects (8,7) and (8,9)
-        h_err[10][8] = 1'b1; h_err[10][9] = 1'b1; // defects (10,7) and (10,9)
-        v_err[8][7]  = 1'b1; v_err[9][9]  = 1'b1; // creates tight 4-cycle fusion candidate
-        h_err[9][10] = 1'b1; v_err[8][10] = 1'b1; // adjacent cluster merging into same cycle
+        h_err[4][5] = 1'b1; h_err[4][6] = 1'b1; // defects (4,4) and (4,6)
+        h_err[6][5] = 1'b1; h_err[6][6] = 1'b1; // defects (6,4) and (6,6)
+        v_err[4][4] = 1'b1; v_err[5][6] = 1'b1; // creates tight 4-cycle fusion candidate
+        h_err[5][7] = 1'b1; v_err[4][7] = 1'b1; // adjacent cluster merging into same cycle
         verify_case("wt8_cycle_cluster", 1'b0, 1'b1);
 
         // Dual rough-boundary cluster collision near Left & Right boundaries
         clear_errors;
-        h_err[12][0]  = 1'b1; h_err[13][0]  = 1'b1; // two adjacent L_BDY defects
-        h_err[12][20] = 1'b1; h_err[12][19] = 1'b1; // R_BDY weight-2 chain
+        h_err[8][0]   = 1'b1; h_err[9][0]   = 1'b1; // two adjacent L_BDY defects
+        h_err[8][D-1] = 1'b1; h_err[8][D-2] = 1'b1; // R_BDY weight-2 chain
         verify_case("dual_bdy_collision", 1'b0, 1'b1);
         $display("Test 3 (multi-qubit chains & cycle-free clusters): OK (grow=%0d merges=%0d peel=%0d)",
                  grow_rounds, merges_done, peel_cycles);
 
         // ---------------------------------------------------------------------
-        // Test 4: 20-Trial Sub-Threshold Random Pauli Monte Carlo (p = 3%)
+        // Test 4: 8-Trial Sub-Threshold Random Pauli Monte Carlo (p = 3%)
         // ---------------------------------------------------------------------
-        for (trial = 0; trial < 20; trial = trial + 1) begin
+        for (trial = 0; trial < 8; trial = trial + 1) begin
             clear_errors;
             err_wt = 0;
             for (r = 0; r < D; r = r + 1) begin

@@ -4,5 +4,5 @@
   "language": "Verilog",
   "description": "Kamrad-Ritchken/Boyle trinomial lattice American option pricer and Greeks engine with 32-step temporal-blocking systolic wavefront pipeline and 64 parallel spatial lanes in Q8.16 fixed-point",
   "verified": true,
-  "notes": "Verified at full default UNROLL_T=32, PAR_J=64 against double-precision golden Kamrad-Ritchken pricer: American Put (N=64, S0=100, K=105), European Put-Call Parity, non-multiple-of-32 N=45 and N=100 stage bypass/multi-pass ping-pong, and deep ITM American Put (price=K-S0, Delta=-1.0)"
+  "notes": "Verified at full default UNROLL_T=32, PAR_J=64 against double-precision golden Kamrad-Ritchken pricer: American vs European Put and Put-Call/Delta Parity (N=32, S0=40, K=42), non-multiple-of-32 N=68 (3-pass ping-pong), N=33 (2-pass cross-pass root capture), and N=2 (init t=2 boundary), and deep ITM American Put (N=16, price=K-S0, Delta=-1.0)"
 }

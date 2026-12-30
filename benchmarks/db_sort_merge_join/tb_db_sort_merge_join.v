@@ -23,6 +23,7 @@ module tb_db_sort_merge_join;
     reg              start;
     wire             busy;
     wire             done;
+    wire             replay_overflow;
     wire [19:0]      join_emit_cnt;
     wire             out_valid;
     reg              out_ready;
@@ -50,9 +51,10 @@ module tb_db_sort_merge_join;
         .cfg_left_outer (cfg_left_outer),
         .cfg_win_size   (cfg_win_size),
         .start          (start),
-        .busy           (busy),
-        .done           (done),
-        .join_emit_cnt  (join_emit_cnt),
+        .busy            (busy),
+        .done            (done),
+        .replay_overflow (replay_overflow),
+        .join_emit_cnt   (join_emit_cnt),
         .out_valid      (out_valid),
         .out_ready      (out_ready),
         .out_beat       (out_beat),
@@ -400,8 +402,70 @@ module tb_db_sort_merge_join;
                 $display("FAIL: join_emit_cnt=%0d != exp=%0d", join_emit_cnt, exp_total);
                 $finish;
             end
+            if (replay_overflow !== 1'b0) begin
+                $display("FAIL: unexpected replay_overflow=1 (got=%0d exp=%0d)", got_cnt, exp_total);
+                $finish;
+            end
             $display("  OK: left_outer=%0d W=%0d bp=%0d verified %0d tuples in %0d cycles",
                      left_outer, win_w, use_backpressure, got_cnt, cycles);
+        end
+    endtask
+
+    task clear_dataset;
+        integer ri;
+        begin
+            r_total = 0;
+            s_total = 0;
+            for (ri = 0; ri < N_RUNS; ri = ri + 1) begin
+                r_run_len[ri]      = 0;
+                s_run_len[ri]      = 0;
+                r_run_last_key[ri] = 32'd0;
+                s_run_last_key[ri] = 32'd0;
+            end
+        end
+    endtask
+
+    // Run a query expected to trigger replay_overflow (m >= 2 R rows, n > REPLAY_DEPTH S rows)
+    task run_and_expect_overflow;
+        input [4:0]   win_w;
+        input integer exp_trunc_tuples;
+        integer       got_cnt;
+        integer       cycles;
+        begin
+            @(negedge clk);
+            cfg_left_outer = 1'b0;
+            cfg_win_size   = win_w;
+            out_ready      = 1'b1;
+            start          = 1'b1;
+            @(posedge clk);
+            @(negedge clk);
+            start          = 1'b0;
+
+            got_cnt = 0;
+            cycles  = 0;
+            while (!done) begin
+                @(posedge clk);
+                cycles = cycles + 1;
+                if (cycles > 200000) begin
+                    $display("FAIL: timeout in overflow test (got=%0d)", got_cnt);
+                    $finish;
+                end
+                if (out_valid && out_ready && (out_beat == 2'd3))
+                    got_cnt = got_cnt + 1;
+                @(negedge clk);
+            end
+
+            if (replay_overflow !== 1'b1) begin
+                $display("FAIL: expected replay_overflow=1 for >REPLAY_DEPTH replay, got 0");
+                $finish;
+            end
+            if (got_cnt !== exp_trunc_tuples || join_emit_cnt !== exp_trunc_tuples[19:0]) begin
+                $display("FAIL: overflow tuple count got=%0d emit_cnt=%0d exp=%0d",
+                         got_cnt, join_emit_cnt, exp_trunc_tuples);
+                $finish;
+            end
+            $display("  OK: replay_overflow=1 asserted cleanly (%0d truncated tuples in %0d cycles)",
+                     got_cnt, cycles);
         end
     endtask
 
@@ -512,6 +576,33 @@ module tb_db_sort_merge_join;
 
         // Test 4: LEFT OUTER join, W=16 (boundary max window) with backpressure
         run_and_check(1'b1, 5'd16, 1'b1, 32'h1357_9BDF);
+
+        // Test 5: 1 R x 1030 S (> REPLAY_DEPTH) — no replay needed, all 1030 tuples exact, replay_overflow == 0
+        // Load 1030 S tuples in ascending run order (256 each in runs 0..3, 6 in run 4) for fast O(N) golden sort
+        clear_dataset();
+        push_tuple(1'b0, 6'd0, 32'd7777, 32'd100);
+        for (k_idx = 0; k_idx < 1030; k_idx = k_idx + 1) begin
+            r = k_idx / 256;
+            push_tuple(1'b1, r[5:0], 32'd7777, 32'd1000 + k_idx);
+        end
+        commit_run_lengths();
+        run_and_check(1'b0, 5'd4, 1'b0, 32'h0000_0001);
+
+        // Test 6: 3 R x 1030 S (> REPLAY_DEPTH with replay) — reuses loaded S BRAMs, adds 2 R rows;
+        //         must assert replay_overflow == 1 and emit 1030 + 1024 + 1024 = 3078 tuples cleanly
+        push_tuple(1'b0, 6'd1, 32'd7777, 32'd200);
+        push_tuple(1'b0, 6'd2, 32'd7777, 32'd300);
+        commit_run_lengths();
+        run_and_expect_overflow(5'd4, 1030 + REPLAY_DEPTH + REPLAY_DEPTH);
+
+        // Test 7: Exact boundary 2 R x 1024 S (== REPLAY_DEPTH) — trims S run 4 (6 rows) and R run 2 (1 row);
+        //         verifies replay_overflow clears to 0 and all 2048 tuples match golden bit-exact
+        s_run_len[4] = 0;
+        s_total      = REPLAY_DEPTH;
+        r_run_len[2] = 0;
+        r_total      = 2;
+        commit_run_lengths();
+        run_and_check(1'b0, 5'd4, 1'b0, 32'h0000_0002);
 
         $display("PASS");
         $finish;

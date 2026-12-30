@@ -860,6 +860,79 @@ module tb_qspi_xip_cache;
             errors = errors + 1;
         end
 
+        // =====================================================================
+        // Test 7: 256-Byte Page Wrap Program Invalidation (0x55FC -> 0x5500)
+        // =====================================================================
+        // Erase Sector 5 (0x005000..0x005FFF) so all bytes in page 0x55xx start at 0xFF
+        reg_write(REG_PROG_ADDR, 32'h00005000);
+        reg_write(REG_CMD,       {28'd0, CMD_SECTOR_ERASE});
+        golden_erase_sector(24'h005000);
+
+        // Cache start-of-page line (0x5500), end-of-page line (0x55F0), and next-page line (0x5600)
+        xip_read_check(24'h005500, 1'b0, 1'b1); // Miss -> caches 0x5500..0x550F
+        xip_read_check(24'h005504, 1'b1, 1'b1); // Hit
+        xip_read_check(24'h0055FC, 1'b0, 1'b1); // Miss -> caches 0x55F0..0x55FF
+        xip_read_check(24'h0055F0, 1'b1, 1'b1); // Hit
+        xip_read_check(24'h005600, 1'b0, 1'b1); // Miss -> caches 0x5600..0x560F (untouched page)
+
+        // Issue 8-byte Page Program at 0x0055FC: writes 0x55FC..0x55FF and wraps to 0x5500..0x5503
+        reg_write(REG_PROG_ADDR,  32'h000055FC);
+        reg_write(REG_PROG_LEN,   32'd8);
+        reg_write(REG_PROG_DATA0, 32'h1357_2468);
+        reg_write(REG_PROG_DATA1, 32'h9BDF_ACE0);
+        reg_write(REG_CMD,        {28'd0, CMD_PAGE_PROG});
+        golden_prog_bytes(24'h0055FC, 5'd8, {64'd0, 32'h9BDF_ACE0, 32'h1357_2468});
+
+        // Both 0x5500 (wrapped start of page) and 0x55FC (end of page) MUST miss and return new data!
+        xip_read_check(24'h005500, 1'b0, 1'b1);
+        xip_read_check(24'h0055FC, 1'b0, 1'b1);
+        // Line 0x5600 in the adjacent page MUST remain cached (HIT)!
+        xip_read_check(24'h005600, 1'b1, 1'b1);
+
+        // =====================================================================
+        // Test 8: Busy-Poll Timeout Must Still Invalidate Cache Lines / Sectors
+        // =====================================================================
+        // Pre-cache line 0x005510 (currently 0xFFFFFFFF)
+        xip_read_check(24'h005510, 1'b0, 1'b1);
+        xip_read_check(24'h005514, 1'b1, 1'b1);
+
+        // Force immediate WIP poll timeout (timeout = 0, flash PROG_BUSY_CYCS = 60)
+        reg_write(REG_POLL_TIMEOUT, 32'd0);
+        reg_write(REG_PROG_ADDR,    32'h00005510);
+        reg_write(REG_PROG_LEN,     32'd4);
+        reg_write(REG_PROG_DATA0,   32'hBEEF_4321);
+        bus_txn(1'b1, {16'd0, REG_CMD}, {28'd0, CMD_PAGE_PROG}, got_data, got_err);
+        if (!got_err || !got_data[0]) begin
+            $display("FAIL: Page Program timeout did not report resp_err=1 & WIP=1 (err=%0d data=0x%08x)",
+                     got_err, got_data);
+            errors = errors + 1;
+        end
+        golden_prog_bytes(24'h005510, 5'd4, {96'd0, 32'hBEEF_4321});
+
+        // Wait for flash internal program busy timer to finish, then read 0x005510:
+        // line MUST have been invalidated despite timeout -> MISS and return NEW data!
+        repeat (100) @(posedge clk);
+        xip_read_check(24'h005510, 1'b0, 1'b1);
+        xip_read_check(24'h005510, 1'b1, 1'b1); // now cached with 0xBEEF_4321
+
+        // Also verify Sector Erase busy-poll timeout invalidates the entire sector!
+        reg_write(REG_PROG_ADDR, 32'h00005000);
+        bus_txn(1'b1, {16'd0, REG_CMD}, {28'd0, CMD_SECTOR_ERASE}, got_data, got_err);
+        if (!got_err || !got_data[0]) begin
+            $display("FAIL: Sector Erase timeout did not report resp_err=1 & WIP=1 (err=%0d data=0x%08x)",
+                     got_err, got_data);
+            errors = errors + 1;
+        end
+        golden_erase_sector(24'h005000);
+
+        // Wait for flash internal erase timer to finish, then read 0x005510:
+        // sector MUST have been invalidated despite timeout -> MISS and return 0xFFFFFFFF!
+        repeat (200) @(posedge clk);
+        xip_read_check(24'h005510, 1'b0, 1'b1);
+
+        // Restore normal poll timeout
+        reg_write(REG_POLL_TIMEOUT, 32'd1024);
+
         // Final hit/miss counter check
         if (hit_count != exp_hits || miss_count != exp_misses) begin
             $display("FAIL: counter mismatch hits=%0d (exp %0d), misses=%0d (exp %0d)",

@@ -1,9 +1,13 @@
-// RFC 6330-style RaptorQ / LT Fountain Code GF(2^8) (0x11D)
+// Sparse GF(2^8) (0x11D) LT Fountain Code
 // Systematic/Repair Encoder + Hybrid Peeling & Dense Inactivation Decoder
 //
+// Note: Implements a sparse GF(2^8) Luby Transform (LT) fountain code with a
+// fixed LUT degree distribution and xorshift32 PRNG (no RFC 6330 LDPC/HDPC
+// precode, RFC 6330 tuple generator, or robust soliton distribution).
+//
 // Three heterogeneous subsystems:
-//   1. Systematic & Repair LT/RaptorQ Encoder (64 x 256b source BRAM,
-//      RFC 6330-style Robust-Soliton degree/tuple PRNG, 32-byte GF(2^8) MAC)
+//   1. Systematic & Repair GF(2^8) LT Encoder (64 x 256b source BRAM,
+//      LUT degree/xorshift32 neighbor generator, 32-byte GF(2^8) MAC)
 //   2. Phase 1 Sparse Belief-Propagation Peeling Engine (96 x 512b coef BRAM,
 //      96 x 256b symbol BRAM, degree tracker, hardware Ripple Queue,
 //      32-byte parallel GF(2^8) scaling & elimination)
@@ -360,7 +364,7 @@ module fountain_raptorq #(
     end
 
     // -------------------------------------------------------------------------
-    // Subsystem 1: Systematic & Repair LT/RaptorQ Encoder
+    // Subsystem 1: Systematic & Repair GF(2^8) LT Encoder
     // -------------------------------------------------------------------------
     reg [SYM_BITS-1:0]  enc_sym_r;
     reg [COEF_BITS-1:0] enc_coef_r;

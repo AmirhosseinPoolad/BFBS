@@ -351,6 +351,8 @@ module tb_nvme_raid6_ctrl;
     integer s, d;
     reg [STRIPE_ADDR_W-1:0] stripe_ids [0:2];
     reg [STRIPE_BITS-1:0]   corrupt_blk;
+    reg [STRIPE_BITS-1:0]   corrupt_blk2;
+    reg [STRIPE_BITS-1:0]   corrupt_blk3;
     reg [STRIPE_BITS-1:0]   rmw_blk;
     reg [31:0]              crc_check;
 
@@ -642,6 +644,154 @@ module tb_nvme_raid6_ctrl;
         send_simple_op(OP_RMW_UPDATE, 8'd42, 5'd3, 5'd0, 5'd0);
         if (last_status[6] !== 1'b1 || last_status[7] !== 1'b0) begin
             $display("FAIL: RMW on unencoded stripe 42 not rejected: status=%02x", last_status);
+            err_cnt = err_cnt + 1;
+        end
+
+        // -------------------------------------------------------------------
+        // Test 7: Plain write to drive A + RMW to drive B must keep stripe dirty
+        // -------------------------------------------------------------------
+        gen_rand_block(corrupt_blk);
+        corrupt_blk = corrupt_blk ^ gold_data[2][2] ^ 512'h55AA_AA55;
+        send_write_op(OP_WRITE_DRIVE, stripe_ids[2], 5'd2, corrupt_blk);
+        if (last_status[7] !== 1'b1 || last_status[4] !== 1'b1) begin
+            $display("FAIL: Test 7 plain write drive 2 failed: status=%02x", last_status);
+            err_cnt = err_cnt + 1;
+        end
+
+        gen_rand_block(rmw_blk);
+        send_write_op(OP_RMW_UPDATE, stripe_ids[2], 5'd7, rmw_blk);
+        if (last_status[7] !== 1'b1 || last_status[6] !== 1'b0 || last_status[4] !== 1'b1) begin
+            $display("FAIL: Test 7 RMW after plain write cleared dirty flag: status=%02x", last_status);
+            err_cnt = err_cnt + 1;
+        end
+
+        // Verify must report BOTH parity error AND stripe_dirty == 1
+        send_simple_op(OP_VERIFY_STRIPE, stripe_ids[2], 5'd0, 5'd0, 5'd0);
+        if (last_status[4] !== 1'b1 || last_status[2] !== 1'b1 || last_status[7] !== 1'b0) begin
+            $display("FAIL: Test 7 verify after plain-write+RMW wrong dirty/pq: status=%02x", last_status);
+            err_cnt = err_cnt + 1;
+        end
+
+        // Full parity re-encode restores consistency and clears stripe_dirty
+        gold_data[2][2] = corrupt_blk;
+        gold_data[2][7] = rmw_blk;
+        compute_golden_pq(2);
+        send_simple_op(OP_ENCODE_PQ, stripe_ids[2], 5'd0, 5'd0, 5'd0);
+        if (last_status !== 8'b1000_0000) begin
+            $display("FAIL: Test 7 OP_ENCODE_PQ failed: status=%02x", last_status);
+            err_cnt = err_cnt + 1;
+        end
+        send_simple_op(OP_VERIFY_STRIPE, stripe_ids[2], 5'd0, 5'd0, 5'd0);
+        if (last_crc_mask !== 18'd0 || last_status !== 8'b1000_0000) begin
+            $display("FAIL: Test 7 post-encode verify failed: mask=%05x status=%02x",
+                     last_crc_mask, last_status);
+            err_cnt = err_cnt + 1;
+        end
+
+        // -------------------------------------------------------------------
+        // Test 8: OP_RECOVER_2 / OP_RECOVER_1 / OP_RMW_UPDATE must abort when a
+        //         surviving input drive has a bad CRC guard (no fake CRC overwrite)
+        // -------------------------------------------------------------------
+        gen_rand_block(corrupt_blk);
+        gen_rand_block(corrupt_blk2);
+        gen_rand_block(corrupt_blk3);
+        corrupt_blk  = corrupt_blk  ^ gold_data[0][1] ^ 512'h1111_2222;
+        corrupt_blk2 = corrupt_blk2 ^ gold_data[0][2] ^ 512'h3333_4444;
+        corrupt_blk3 = corrupt_blk3 ^ gold_data[0][5] ^ 512'h5555_6666;
+
+        send_write_op(OP_WRITE_BAD_CRC, stripe_ids[0], 5'd1, corrupt_blk);
+        send_write_op(OP_WRITE_BAD_CRC, stripe_ids[0], 5'd2, corrupt_blk2);
+        send_write_op(OP_WRITE_BAD_CRC, stripe_ids[0], 5'd5, corrupt_blk3);
+
+        // OP_RECOVER_2 on (1, 2) must fail because surviving drive 5 has bad CRC
+        send_simple_op(OP_RECOVER_2, stripe_ids[0], 5'd0, 5'd1, 5'd2);
+        if (last_status[7] !== 1'b0 || last_status[6] !== 1'b1 || last_status[3] !== 1'b1 ||
+            last_crc_mask !== (18'd1 << 5)) begin
+            $display("FAIL: Test 8 RECOVER_2 with bad surviving CRC did not abort: status=%02x mask=%05x",
+                     last_status, last_crc_mask);
+            err_cnt = err_cnt + 1;
+        end
+
+        // Drives 1 and 2 must NOT have been overwritten with newly minted valid CRCs
+        send_read_op(stripe_ids[0], 5'd1);
+        if (rd_buf !== corrupt_blk || last_status[3] !== 1'b1 || last_crc_mask !== (18'd1 << 1)) begin
+            $display("FAIL: Test 8 drive 1 was overwritten on aborted RECOVER_2: status=%02x mask=%05x",
+                     last_status, last_crc_mask);
+            err_cnt = err_cnt + 1;
+        end
+        send_read_op(stripe_ids[0], 5'd2);
+        if (rd_buf !== corrupt_blk2 || last_status[3] !== 1'b1 || last_crc_mask !== (18'd1 << 2)) begin
+            $display("FAIL: Test 8 drive 2 was overwritten on aborted RECOVER_2: status=%02x mask=%05x",
+                     last_status, last_crc_mask);
+            err_cnt = err_cnt + 1;
+        end
+
+        // OP_RECOVER_1 on drive 1 must also fail because surviving drives 2 and 5 have bad CRCs
+        send_simple_op(OP_RECOVER_1, stripe_ids[0], 5'd0, 5'd1, 5'd0);
+        if (last_status[7] !== 1'b0 || last_status[6] !== 1'b1 || last_status[3] !== 1'b1 ||
+            last_crc_mask !== ((18'd1 << 2) | (18'd1 << 5))) begin
+            $display("FAIL: Test 8 RECOVER_1 with bad surviving CRCs did not abort: status=%02x mask=%05x",
+                     last_status, last_crc_mask);
+            err_cnt = err_cnt + 1;
+        end
+        send_read_op(stripe_ids[0], 5'd1);
+        if (rd_buf !== corrupt_blk || last_status[3] !== 1'b1 || last_crc_mask !== (18'd1 << 1)) begin
+            $display("FAIL: Test 8 drive 1 was overwritten on aborted RECOVER_1: status=%02x mask=%05x",
+                     last_status, last_crc_mask);
+            err_cnt = err_cnt + 1;
+        end
+
+        // OP_RMW_UPDATE on drive 1 (currently bad CRC) must also abort without writing
+        gen_rand_block(rmw_blk);
+        send_write_op(OP_RMW_UPDATE, stripe_ids[0], 5'd1, rmw_blk);
+        if (last_status[7] !== 1'b0 || last_status[6] !== 1'b1 || last_status[3] !== 1'b1 ||
+            last_crc_mask !== (18'd1 << 1)) begin
+            $display("FAIL: Test 8 RMW on bad-CRC drive did not abort: status=%02x mask=%05x",
+                     last_status, last_crc_mask);
+            err_cnt = err_cnt + 1;
+        end
+
+        // Once surviving drive 5 is restored, OP_RECOVER_2 on (1, 2) must succeed cleanly
+        send_write_op(OP_WRITE_DRIVE, stripe_ids[0], 5'd5, gold_data[0][5]);
+        send_simple_op(OP_RECOVER_2, stripe_ids[0], 5'd0, 5'd1, 5'd2);
+        if (last_status !== 8'b1000_0000 || last_crc_mask !== 18'd0) begin
+            $display("FAIL: Test 8 RECOVER_2 after fixing drive 5 failed: status=%02x mask=%05x",
+                     last_status, last_crc_mask);
+            err_cnt = err_cnt + 1;
+        end
+        send_simple_op(OP_VERIFY_STRIPE, stripe_ids[0], 5'd0, 5'd0, 5'd0);
+        if (last_crc_mask !== 18'd0 || last_status !== 8'b1000_0000) begin
+            $display("FAIL: Test 8 post-recovery verify failed: status=%02x mask=%05x",
+                     last_status, last_crc_mask);
+            err_cnt = err_cnt + 1;
+        end
+
+        // -------------------------------------------------------------------
+        // Test 9: OP_RECOVER_1 and OP_RECOVER_2 on unwritten/unencoded stripes
+        // -------------------------------------------------------------------
+        send_simple_op(OP_RECOVER_1, 8'd99, 5'd0, 5'd3, 5'd0);
+        if (last_status[6] !== 1'b1 || last_status[7] !== 1'b0) begin
+            $display("FAIL: Test 9 RECOVER_1 on unwritten stripe 99 not rejected: status=%02x", last_status);
+            err_cnt = err_cnt + 1;
+        end
+
+        send_simple_op(OP_RECOVER_2, 8'd99, 5'd0, 5'd3, 5'd7);
+        if (last_status[6] !== 1'b1 || last_status[7] !== 1'b0) begin
+            $display("FAIL: Test 9 RECOVER_2 on unwritten stripe 99 not rejected: status=%02x", last_status);
+            err_cnt = err_cnt + 1;
+        end
+
+        // Partially written (never OP_ENCODE_PQ'd) stripe 100 must also be rejected
+        gen_rand_block(corrupt_blk);
+        send_write_op(OP_WRITE_DRIVE, 8'd100, 5'd0, corrupt_blk);
+        send_simple_op(OP_RECOVER_1, 8'd100, 5'd0, 5'd3, 5'd0);
+        if (last_status[6] !== 1'b1 || last_status[7] !== 1'b0) begin
+            $display("FAIL: Test 9 RECOVER_1 on unencoded stripe 100 not rejected: status=%02x", last_status);
+            err_cnt = err_cnt + 1;
+        end
+        send_simple_op(OP_RECOVER_2, 8'd100, 5'd0, 5'd3, 5'd7);
+        if (last_status[6] !== 1'b1 || last_status[7] !== 1'b0) begin
+            $display("FAIL: Test 9 RECOVER_2 on unencoded stripe 100 not rejected: status=%02x", last_status);
             err_cnt = err_cnt + 1;
         end
 

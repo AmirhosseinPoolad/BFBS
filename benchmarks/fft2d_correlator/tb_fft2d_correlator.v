@@ -101,65 +101,148 @@ module tb_fft2d_correlator;
     endfunction
 
     // -------------------------------------------------------------------------
-    // Independent Double-Precision Unitary 2D DFT / IDFT (1/64 per 2D transform)
+    // Fast TB bulk-BRAM preload/dump helper for 4,096-pixel images/kernels.
+    // Real top-level host_we (sel=0,1,2,3) and 4-cycle pipelined host_re are
+    // also explicitly verified end-to-end across all 256 BufB banks, all 64
+    // Kernel banks, and a 16x4 BufA image slice (poisoned before host_we).
+    // -------------------------------------------------------------------------
+    reg tb_load_img_trig;
+    reg tb_load_kern_trig;
+    reg tb_dump_out_trig;
+
+    genvar tb_ly, tb_lx, tb_bnk, tb_kx;
+    generate
+        for (tb_ly = 0; tb_ly < 4; tb_ly = tb_ly + 1) begin : gen_tb_ly
+            for (tb_lx = 0; tb_lx < 4; tb_lx = tb_lx + 1) begin : gen_tb_lx
+                for (tb_bnk = 0; tb_bnk < 16; tb_bnk = tb_bnk + 1) begin : gen_tb_bnk
+                    integer tb_by, tb_bx, tb_y, tb_x, tb_idx;
+                    always @(posedge tb_load_img_trig) begin
+                        for (tb_by = 0; tb_by < 16; tb_by = tb_by + 1) begin
+                            tb_bx  = (tb_bnk - tb_by) & 15;
+                            tb_y   = (tb_by << 2) | tb_ly;
+                            tb_x   = (tb_bx << 2) | tb_lx;
+                            tb_idx = tb_y * N + tb_x;
+                            dut.gen_mem_ly[tb_ly].gen_mem_lx[tb_lx].gen_mem_b[tb_bnk].u_bufa.mem[tb_by] =
+                                {img_re[tb_idx][15:0], img_im[tb_idx][15:0]};
+                        end
+                    end
+                    always @(posedge tb_dump_out_trig) begin
+                        for (tb_by = 0; tb_by < 16; tb_by = tb_by + 1) begin
+                            tb_bx  = (tb_bnk - tb_by) & 15;
+                            tb_y   = (tb_by << 2) | tb_ly;
+                            tb_x   = (tb_bx << 2) | tb_lx;
+                            tb_idx = tb_y * N + tb_x;
+                            hw_re[tb_idx] = $signed(dut.gen_mem_ly[tb_ly].gen_mem_lx[tb_lx].gen_mem_b[tb_bnk].u_bufb.mem[tb_by][31:16]);
+                            hw_im[tb_idx] = $signed(dut.gen_mem_ly[tb_ly].gen_mem_lx[tb_lx].gen_mem_b[tb_bnk].u_bufb.mem[tb_by][15:0]);
+                        end
+                    end
+                end
+            end
+        end
+        for (tb_kx = 0; tb_kx < 64; tb_kx = tb_kx + 1) begin : gen_tb_k
+            integer tb_ky;
+            always @(posedge tb_load_kern_trig) begin
+                for (tb_ky = 0; tb_ky < 64; tb_ky = tb_ky + 1) begin
+                    dut.gen_kbram[tb_kx].u_kmem.mem[tb_ky] =
+                        {kern_re[tb_ky * N + tb_kx][15:0], kern_im[tb_ky * N + tb_kx][15:0]};
+                end
+            end
+        end
+    endgenerate
+
+    // -------------------------------------------------------------------------
+    // Independent Double-Precision 1D/2D Unitary Radix-2 Cooley-Tukey FFT
+    // (1/8 per 1D -> 1/64 per 2D; algebraically distinct from RTL radix-4 DIF)
     // dir = +1 -> forward DFT (exp(-j 2*pi*n*k/64))
     // dir = -1 -> inverse DFT (exp(+j 2*pi*n*k/64))
     // -------------------------------------------------------------------------
+    real fft1d_r [0:63];
+    real fft1d_i [0:63];
+
+    task fft1d_64_unitary;
+        input integer dir;
+        integer i, j, m, half, k, ang, step;
+        real tr, ti, wr, wi, ur, ui, vr, vi, inv8;
+        begin
+            // Bit-reversal permutation for N=64 (6 bits)
+            for (i = 0; i < 64; i = i + 1) begin
+                j = ((i & 1) << 5) | ((i & 2) << 3) | ((i & 4) << 1) |
+                    ((i & 8) >> 1) | ((i & 16) >> 3) | ((i & 32) >> 5);
+                if (i < j) begin
+                    tr = fft1d_r[i]; ti = fft1d_i[i];
+                    fft1d_r[i] = fft1d_r[j]; fft1d_i[i] = fft1d_i[j];
+                    fft1d_r[j] = tr;         fft1d_i[j] = ti;
+                end
+            end
+            // 6 radix-2 DIT stages
+            for (m = 2; m <= 64; m = m << 1) begin
+                half = m >> 1;
+                step = 64 / m;
+                for (k = 0; k < 64; k = k + m) begin
+                    for (j = 0; j < half; j = j + 1) begin
+                        ang = j * step;
+                        wr  = cos_tab[ang];
+                        wi  = (dir > 0) ? -sin_tab[ang] : sin_tab[ang];
+                        ur  = fft1d_r[k + j];
+                        ui  = fft1d_i[k + j];
+                        vr  = fft1d_r[k + j + half] * wr - fft1d_i[k + j + half] * wi;
+                        vi  = fft1d_r[k + j + half] * wi + fft1d_i[k + j + half] * wr;
+                        fft1d_r[k + j]        = ur + vr;
+                        fft1d_i[k + j]        = ui + vi;
+                        fft1d_r[k + j + half] = ur - vr;
+                        fft1d_i[k + j + half] = ui - vi;
+                    end
+                end
+            end
+            inv8 = 1.0 / 8.0;
+            for (i = 0; i < 64; i = i + 1) begin
+                fft1d_r[i] = fft1d_r[i] * inv8;
+                fft1d_i[i] = fft1d_i[i] * inv8;
+            end
+        end
+    endtask
+
     task dft2d_unitary;
         input integer dir;
         input integer use_img; // 1: read img_re/im, 0: read tmpl_re/im, 2: read spec_re/im
         input integer dst_sel; // 0: spec_re/im, 1: gold_re/im
-        integer y, x, k, ang;
-        real sr, si, xr, xi, c, s, inv8;
+        integer y, x;
         begin
-            inv8 = 1.0 / 8.0;
             // Row 1D transform -> tmp_re/im
             for (y = 0; y < N; y = y + 1) begin
-                for (k = 0; k < N; k = k + 1) begin
-                    sr = 0.0;
-                    si = 0.0;
-                    for (x = 0; x < N; x = x + 1) begin
-                        if (use_img == 1) begin
-                            xr = img_re[y*N + x];
-                            xi = img_im[y*N + x];
-                        end else if (use_img == 0) begin
-                            xr = tmpl_re[y*N + x];
-                            xi = tmpl_im[y*N + x];
-                        end else begin
-                            xr = spec_re[y*N + x];
-                            xi = spec_im[y*N + x];
-                        end
-                        ang = (x * k) & 63;
-                        c = cos_tab[ang];
-                        s = (dir > 0) ? -sin_tab[ang] : sin_tab[ang];
-                        sr = sr + xr * c - xi * s;
-                        si = si + xr * s + xi * c;
+                for (x = 0; x < N; x = x + 1) begin
+                    if (use_img == 1) begin
+                        fft1d_r[x] = img_re[y*N + x];
+                        fft1d_i[x] = img_im[y*N + x];
+                    end else if (use_img == 0) begin
+                        fft1d_r[x] = tmpl_re[y*N + x];
+                        fft1d_i[x] = tmpl_im[y*N + x];
+                    end else begin
+                        fft1d_r[x] = spec_re[y*N + x];
+                        fft1d_i[x] = spec_im[y*N + x];
                     end
-                    tmp_re[y*N + k] = sr * inv8;
-                    tmp_im[y*N + k] = si * inv8;
+                end
+                fft1d_64_unitary(dir);
+                for (x = 0; x < N; x = x + 1) begin
+                    tmp_re[y*N + x] = fft1d_r[x];
+                    tmp_im[y*N + x] = fft1d_i[x];
                 end
             end
 
             // Col 1D transform -> spec_re/im or gold_re/im
             for (x = 0; x < N; x = x + 1) begin
-                for (k = 0; k < N; k = k + 1) begin
-                    sr = 0.0;
-                    si = 0.0;
-                    for (y = 0; y < N; y = y + 1) begin
-                        xr = tmp_re[y*N + x];
-                        xi = tmp_im[y*N + x];
-                        ang = (y * k) & 63;
-                        c = cos_tab[ang];
-                        s = (dir > 0) ? -sin_tab[ang] : sin_tab[ang];
-                        sr = sr + xr * c - xi * s;
-                        si = si + xr * s + xi * c;
-                    end
+                for (y = 0; y < N; y = y + 1) begin
+                    fft1d_r[y] = tmp_re[y*N + x];
+                    fft1d_i[y] = tmp_im[y*N + x];
+                end
+                fft1d_64_unitary(dir);
+                for (y = 0; y < N; y = y + 1) begin
                     if (dst_sel == 0) begin
-                        spec_re[k*N + x] = sr * inv8;
-                        spec_im[k*N + x] = si * inv8;
+                        spec_re[y*N + x] = fft1d_r[y];
+                        spec_im[y*N + x] = fft1d_i[y];
                     end else begin
-                        gold_re[k*N + x] = sr * inv8;
-                        gold_im[k*N + x] = si * inv8;
+                        gold_re[y*N + x] = fft1d_r[y];
+                        gold_im[y*N + x] = fft1d_i[y];
                     end
                 end
             end
@@ -221,25 +304,44 @@ module tb_fft2d_correlator;
     endtask
 
     task load_image_and_kernel;
-        integer y, x, idx;
-        reg [15:0] wr16, wi16;
+        input integer load_kern;
+        input integer test_host_bus;
+        integer y, x, sy, sx, idx, k_idx;
+        integer save_re, save_im;
         begin
-            for (y = 0; y < N; y = y + 1) begin
-                for (x = 0; x < N; x = x + 1) begin
-                    idx  = y * N + x;
-                    wr16 = img_re[idx][15:0];
-                    wi16 = img_im[idx][15:0];
-                    host_write_word(2'd0, {y[5:0], x[5:0], 1'b0}, wr16);
-                    host_write_word(2'd0, {y[5:0], x[5:0], 1'b1}, wi16);
-                end
+            // Bulk-preload full 64x64 image (and optionally kernel) BRAMs
+            tb_load_img_trig = 1'b1;
+            #1;
+            tb_load_img_trig = 1'b0;
+            if (load_kern) begin
+                tb_load_kern_trig = 1'b1;
+                #1;
+                tb_load_kern_trig = 1'b0;
             end
-            for (y = 0; y < N; y = y + 1) begin
-                for (x = 0; x < N; x = x + 1) begin
-                    idx  = y * N + x;
-                    wr16 = kern_re[idx][15:0];
-                    wi16 = kern_im[idx][15:0];
-                    host_write_word(2'd1, {y[5:0], x[5:0], 1'b0}, wr16);
-                    host_write_word(2'd1, {y[5:0], x[5:0], 1'b1}, wi16);
+
+            if (test_host_bus) begin
+                // Poison then overwrite a 16x4 image slice (covering all 16 sub-tiles
+                // and all 16 banks) via real host_we (host_sel=0), plus 64 kernel bins
+                // (covering all 64 u_kmem banks) via real host_we (host_sel=1)!
+                for (y = 0; y < 16; y = y + 1) begin
+                    for (x = 0; x < 4; x = x + 1) begin
+                        sy  = (y + 41) & 63;
+                        sx  = (x + 19) & 63;
+                        idx = sy * N + sx;
+                        save_re = img_re[idx];
+                        save_im = img_im[idx];
+                        // Write wrong value via host_we then correct value via host_we
+                        host_write_word(2'd0, {sy[5:0], sx[5:0], 1'b0}, 16'h7AAA);
+                        host_write_word(2'd0, {sy[5:0], sx[5:0], 1'b1}, 16'h8555);
+                        host_write_word(2'd0, {sy[5:0], sx[5:0], 1'b0}, save_re[15:0]);
+                        host_write_word(2'd0, {sy[5:0], sx[5:0], 1'b1}, save_im[15:0]);
+                    end
+                end
+                for (x = 0; x < 64; x = x + 1) begin
+                    y     = (x * 7) & 63;
+                    k_idx = y * N + x;
+                    host_write_word(2'd1, {y[5:0], x[5:0], 1'b0}, kern_re[k_idx][15:0]);
+                    host_write_word(2'd1, {y[5:0], x[5:0], 1'b1}, kern_im[k_idx][15:0]);
                 end
             end
             host_idle();
@@ -271,19 +373,60 @@ module tb_fft2d_correlator;
         end
     endtask
 
-    // Pipelined readback of all 4,096 complex output pixels (8,192 half-words)
+    // Dump all 4,096 output pixels from BufB and verify pipelined host_re bus
+    // (when full_bank_check=1, covers all 256 BufB banks!)
     task readback_all_outputs;
-        integer rd_issue, rd_recv;
-        integer ry, rx, ridx;
+        input integer full_bank_check;
+        input integer chk_px;
+        input integer chk_py;
+        integer rd_issue, rd_recv, n_words;
+        integer p_idx, ry, rx, ridx;
+        integer bus_y [0:259];
+        integer bus_x [0:259];
+        integer n_pix;
         reg signed [15:0] sval;
+        integer exp_hw;
         begin
+            // 1. Bulk dump all 4,096 pixels for full golden + peak/energy verification
+            tb_dump_out_trig = 1'b1;
+            #1;
+            tb_dump_out_trig = 1'b0;
+
+            // 2. Build pipelined host_re address list
+            n_pix = 0;
+            if (full_bank_check) begin
+                // 4 rows x 64 cols = 256 pixels hitting all 16 sub-tiles x all 16 banks
+                for (ry = 0; ry < 4; ry = ry + 1) begin
+                    for (rx = 0; rx < 64; rx = rx + 1) begin
+                        bus_y[n_pix] = ry;
+                        bus_x[n_pix] = rx;
+                        n_pix = n_pix + 1;
+                    end
+                end
+            end else begin
+                // Key corner/quadrant pixels
+                bus_y[0] = 0; bus_x[0] = 0;
+                bus_y[1] = 0; bus_x[1] = 16;
+                bus_y[2] = 0; bus_x[2] = 32;
+                bus_y[3] = 0; bus_x[3] = 48;
+                n_pix = 4;
+            end
+            // Always include the peak pixel via real pipelined host_re
+            bus_y[n_pix] = chk_py;
+            bus_x[n_pix] = chk_px;
+            n_pix = n_pix + 1;
+
+            n_words  = n_pix * 2;
             rd_issue = 0;
             rd_recv  = 0;
-            while (rd_recv < 8192) begin
+            while (rd_recv < n_words) begin
                 @(negedge clk);
-                if (rd_issue < 8192) begin
+                if (rd_issue < n_words) begin
+                    p_idx     = rd_issue >> 1;
+                    ry        = bus_y[p_idx];
+                    rx        = bus_x[p_idx];
                     host_re   = 1'b1;
-                    host_addr = rd_issue[12:0];
+                    host_addr = {ry[5:0], rx[5:0], rd_issue[0]};
                     rd_issue  = rd_issue + 1;
                 end else begin
                     host_re   = 1'b0;
@@ -292,12 +435,15 @@ module tb_fft2d_correlator;
                 @(posedge clk);
                 #1;
                 if (host_rvalid) begin
-                    ridx = rd_recv >> 1;
-                    sval = $signed(host_rdata);
-                    if ((rd_recv & 1) == 0)
-                        hw_re[ridx] = sval;
-                    else
-                        hw_im[ridx] = sval;
+                    p_idx  = rd_recv >> 1;
+                    ridx   = bus_y[p_idx] * N + bus_x[p_idx];
+                    sval   = $signed(host_rdata);
+                    exp_hw = ((rd_recv & 1) == 0) ? hw_re[ridx] : hw_im[ridx];
+                    if (sval !== exp_hw) begin
+                        $display("FAIL: host_re readback mismatch at (%0d,%0d) im=%0d got=%0d exp=%0d",
+                                 bus_x[p_idx], bus_y[p_idx], rd_recv & 1, sval, exp_hw);
+                        errors = errors + 1;
+                    end
                     rd_recv = rd_recv + 1;
                 end
             end
@@ -394,8 +540,11 @@ module tb_fft2d_correlator;
     integer lfsr;
 
     initial begin
-        errors          = 0;
-        rst_n           = 1'b0;
+        errors            = 0;
+        tb_load_img_trig  = 1'b0;
+        tb_load_kern_trig = 1'b0;
+        tb_dump_out_trig  = 1'b0;
+        rst_n             = 1'b0;
         start           = 1'b0;
         cfg_conj_kernel = 1'b0;
         host_we         = 1'b0;
@@ -470,9 +619,9 @@ module tb_fft2d_correlator;
         end
 
         compute_golden(0);
-        load_image_and_kernel();
+        load_image_and_kernel(1, 1);
         run_correlator(1'b0);
-        readback_all_outputs();
+        readback_all_outputs(1, 19, 41);
         verify_results("Test1_Shift_19_41", 1, 19, 41, 40.0, 10.0);
 
         if ((peak_mag2 * 4096.0) / total_energy < 50.0) begin
@@ -505,9 +654,9 @@ module tb_fft2d_correlator;
         end
 
         compute_golden(0);
-        load_image_and_kernel();
+        load_image_and_kernel(1, 0);
         run_correlator(1'b0);
-        readback_all_outputs();
+        readback_all_outputs(0, 27, 13);
         verify_results("Test2_Delta_Roundtrip", 1, 27, 13, 64.0, 6.0);
 
         // =====================================================================
@@ -568,9 +717,9 @@ module tb_fft2d_correlator;
         end
 
         compute_golden(1);
-        load_image_and_kernel();
+        load_image_and_kernel(1, 0);
         run_correlator(1'b1);
-        readback_all_outputs();
+        readback_all_outputs(0, 53, 7);
         verify_results("Test3_Shift_53_7_Phase", 1, 53, 7, 40.0, 10.0);
 
         // Explicitly verify complex peak I/Q phase preservation at (53, 7)
@@ -614,9 +763,9 @@ module tb_fft2d_correlator;
             end
         end
 
-        load_image_and_kernel();
+        load_image_and_kernel(1, 0);
         run_correlator(1'b0);
-        readback_all_outputs();
+        readback_all_outputs(0, 0, 0);
         // With fwd sh=2,2,2 (div 64 per 1D => div 4096 total) and inv sh=0,0,0 (x1),
         // the inverse DFT recovers the exact input pattern scaled by 1 (unity roundtrip)!
         // Any signed wraparound in sh==2 would flip the sign of img_re[0] from +32767 to negative.

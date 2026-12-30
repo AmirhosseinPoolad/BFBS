@@ -1,23 +1,33 @@
 // =============================================================================
 // av1_cdef_wiener.v
-// AV1 (AOMedia Video 1) In-Loop CDEF + 7x7 Separable Symmetric Wiener
-// Loop-Restoration Pipeline for 10-bit Luma 64x64 Superblocks.
+// AV1 (AOMedia Video 1) In-Loop CDEF (Section 7.15) + 7x7 Separable Symmetric
+// Wiener Loop-Restoration Pipeline (Section 7.17.4) for 10-bit Luma Frames
+// up to 128x128 (2x2 grid of 64x64 superblocks).
 //
 // Architecture:
 //   - 16-bank column-interleaved synchronous Frame BRAMs (Input, Intermediate,
-//     Output) enabling 12-pixel/cycle 12x12 halo fetch for CDEF, 8-pixel/cycle
-//     CDEF writeback, and 16-pixel/cycle streaming for Wiener restoration.
-//   - Stage 1 (av1_cdef_find_dir): Exact AV1 8-direction orientation detector
-//     on a full 8x8 block (64 pixels in parallel) with exact AV1 partial sums,
-//     div_table weighting, argmax, directional variance, and strength scaling.
+//     Output; 16 x 1024 x 10-bit each) enabling 12-pixel/cycle 12x12 halo fetch
+//     for CDEF (crossing internal 64x64 superblock borders seamlessly),
+//     8-pixel/cycle CDEF writeback & host I/O, and 16-pixel/cycle streaming for
+//     Wiener restoration.
+//   - Per-64x64-superblock CDEF strength table (4 superblocks in 2x2 grid) with
+//     runtime frame dimensions (width in 16-pixel units 16..128, height in
+//     8-pixel units 8..128).
+//   - Stage 1 (av1_cdef_find_dir): Exact AV1 Section 7.15.2/7.15.3 8-direction
+//     orientation detector on an 8x8 block (64 pixels in parallel) with exact
+//     partial sums, div_table weighting, argmax, directional variance, forced
+//     dir=0/var=0 when nominal pri_strength==0, and exact variance-based
+//     strength scaling (only zeroed when var==0, preserving 1 <= var <= 63).
 //   - Stage 2 (av1_cdef_filter_8x8): Parallel 64-pixel (768-constrain-unit)
-//     non-linear AV1 CDEF filter with exact primary/secondary directional taps,
-//     constrain function, symmetric rounding, and 13-pixel ringing-suppression
-//     min/max clamping.
+//     non-linear AV1 CDEF filter with exact primary tap selection using
+//     (pri_strength >> (PIX_W-8)) & 1, constrain function, symmetric rounding,
+//     and AV1 CDEF_VERY_LARGE unavailable-pixel skipping outside the true frame
+//     boundary (excluded from both weighted sum and min/max clamping bounds).
 //   - Stage 3 (av1_wiener_7x7): 16-wide 7x7 separable symmetric Wiener filter
-//     with replicate-edge horizontal/vertical borders, 6-row synchronous line
-//     buffers, AV1 10-bit rounding shifts (round_bits_h=3, round_bits_v=11),
-//     and 10-bit saturation.
+//     across the full frame with true-frame replicate-edge clamping (and full
+//     cross-superblock continuity across internal 64x64 borders), 6-row
+//     synchronous line buffers with single-chunk forwarding, AV1 10-bit
+//     rounding shifts (round_bits_h=3, round_bits_v=11), and 10-bit saturation.
 //
 // Pure Verilog-2005, portable synchronous BRAMs and DSP multipliers.
 // =============================================================================
@@ -25,12 +35,12 @@
 `timescale 1ns/1ps
 
 // -----------------------------------------------------------------------------
-// Simple Dual-Port Synchronous BRAM (256 x W)
+// Simple Dual-Port Synchronous BRAM
 // -----------------------------------------------------------------------------
 module av1_sdp_ram #(
-    parameter WIDTH = 10,
-    parameter DEPTH = 256,
-    parameter ADDR_W = 8
+    parameter WIDTH  = 10,
+    parameter DEPTH  = 1024,
+    parameter ADDR_W = 10
 ) (
     input  wire              clk,
     input  wire              wr_en,
@@ -66,15 +76,17 @@ module av1_cdef_find_dir #(
     output reg  [19:0]             dir_var,
     output reg  [5:0]              eff_pri_strength
 );
-    // Exact AV1 10-bit centering: x = (p >> 2) - 128 (signed 8-bit)
+    localparam COEFF_SHIFT = (PIX_W > 8) ? (PIX_W - 8) : 0;
+
+    // Exact AV1 centering: x = (p >> coeffShift) - 128 (signed 8-bit)
     wire signed [7:0] x [0:7][0:7];
     genvar gr, gc;
     generate
         for (gr = 0; gr < 8; gr = gr + 1) begin : gen_center_r
             for (gc = 0; gc < 8; gc = gc + 1) begin : gen_center_c
                 wire [PIX_W-1:0] px = blk_pix[(gr*8 + gc)*PIX_W +: PIX_W];
-                // (px[9:2] - 128) in 8-bit two's complement is {~px[9], px[8:2]}
-                assign x[gr][gc] = {~px[9], px[8:2]};
+                // (px[PIX_W-1:COEFF_SHIFT] - 128) in 8-bit two's complement
+                assign x[gr][gc] = {~px[PIX_W-1], px[PIX_W-2:COEFF_SHIFT]};
             end
         end
     endgenerate
@@ -88,7 +100,7 @@ module av1_cdef_find_dir #(
     endfunction
 
     // -------------------------------------------------------------------------
-    // Pipeline valid & pri_strength shift chain (9 stages total)
+    // Pipeline valid & nominal pri_strength shift chain (9 stages total)
     // -------------------------------------------------------------------------
     reg [8:0] v_pipe;
     reg [5:0] str_pipe [0:8];
@@ -444,7 +456,7 @@ module av1_cdef_find_dir #(
     end
 
     // -------------------------------------------------------------------------
-    // Stage 8: 8-way Argmax (strict > so lower index wins ties, matching libaom)
+    // Stage 8: 8-way Argmax (strict > so lower index wins ties, matching AV1)
     //          + orthogonal cost lookup and exact AV1 variance shift (>> 10)
     // -------------------------------------------------------------------------
     reg [31:0] m01_c, m23_c, m45_c, m67_c;
@@ -466,29 +478,37 @@ module av1_cdef_find_dir #(
     integer di;
     always @(posedge clk) begin
         // Stage 8: 8 -> 4
-        m01_c <= (cost_r[1] > cost_r[0]) ? cost_r[1] : cost_r[0];
-        m01_d <= (cost_r[1] > cost_r[0]) ? 3'd1      : 3'd0;
-        m23_c <= (cost_r[3] > cost_r[2]) ? cost_r[3] : cost_r[2];
-        m23_d <= (cost_r[3] > cost_r[2]) ? 3'd3      : 3'd2;
-        m45_c <= (cost_r[5] > cost_r[4]) ? cost_r[5] : cost_r[4];
-        m45_d <= (cost_r[5] > cost_r[4]) ? 3'd5      : 3'd4;
-        m67_c <= (cost_r[7] > cost_r[6]) ? cost_r[7] : cost_r[6];
-        m67_d <= (cost_r[7] > cost_r[6]) ? 3'd7      : 3'd6;
-        for (di = 0; di < 8; di = di + 1) cost_d1[di] <= cost_r[di];
+        if (v_pipe[6]) begin
+            m01_c <= (cost_r[1] > cost_r[0]) ? cost_r[1] : cost_r[0];
+            m01_d <= (cost_r[1] > cost_r[0]) ? 3'd1      : 3'd0;
+            m23_c <= (cost_r[3] > cost_r[2]) ? cost_r[3] : cost_r[2];
+            m23_d <= (cost_r[3] > cost_r[2]) ? 3'd3      : 3'd2;
+            m45_c <= (cost_r[5] > cost_r[4]) ? cost_r[5] : cost_r[4];
+            m45_d <= (cost_r[5] > cost_r[4]) ? 3'd5      : 3'd4;
+            m67_c <= (cost_r[7] > cost_r[6]) ? cost_r[7] : cost_r[6];
+            m67_d <= (cost_r[7] > cost_r[6]) ? 3'd7      : 3'd6;
+            for (di = 0; di < 8; di = di + 1) cost_d1[di] <= cost_r[di];
+        end
 
         // Stage 9: 4 -> 1 + ortho lookup
-        best_c_s9  <= win_c;
-        best_d_s9  <= win_d;
-        ortho_c_s9 <= cost_d1[win_d ^ 3'd4];
+        if (v_pipe[7]) begin
+            best_c_s9  <= win_c;
+            best_d_s9  <= win_d;
+            ortho_c_s9 <= cost_d1[win_d ^ 3'd4];
+        end
     end
 
     // -------------------------------------------------------------------------
-    // Stage 10 (Output): Exact AV1 var = (best_cost - ortho_cost) >> 10
-    //                    and AV1 adjust_strength(pri_strength, var)
+    // Stage 10 (Output): Exact AV1 Section 7.15.3
+    //   dir = (priStr == 0) ? 0 : yDir
+    //   var = (priStr == 0) ? 0 : ((best_cost - ortho_cost) >> 10)
+    //   varStr = (var >> 6) ? Min(FloorLog2(var >> 6), 12) : 0
+    //   adjPriStr = (var != 0) ? ((priStr * (4 + varStr) + 8) >> 4) : 0
     // -------------------------------------------------------------------------
-    wire [31:0] cost_diff = (best_c_s9 >= ortho_c_s9) ? (best_c_s9 - ortho_c_s9) : 32'd0;
-    wire [19:0] var_comb  = cost_diff[29:10];
-    wire [13:0] var_shr6  = var_comb[19:6];
+    wire        pri_is_zero = (str_pipe[8] == 6'd0);
+    wire [31:0] cost_diff   = (best_c_s9 >= ortho_c_s9) ? (best_c_s9 - ortho_c_s9) : 32'd0;
+    wire [19:0] var_comb    = cost_diff[29:10];
+    wire [13:0] var_shr6    = var_comb[19:6];
 
     function [3:0] msb14_cap12;
         input [13:0] v;
@@ -511,7 +531,9 @@ module av1_cdef_find_dir #(
 
     wire [4:0]  var_scale = {1'b0, msb14_cap12(var_shr6)} + 5'd4; // 4..16
     wire [10:0] str_prod  = str_pipe[8] * var_scale + 11'd8;
-    wire [5:0]  adj_str   = (var_shr6 == 14'd0) ? 6'd0 : str_prod[9:4];
+    // Per AV1 spec: force 0 ONLY when nominal pri_strength==0 or var==0
+    // (when 1 <= var <= 63, var_shr6==0 gives var_scale=4 -> (priStr*4+8)>>4).
+    wire [5:0]  adj_str   = (pri_is_zero || (var_comb == 20'd0)) ? 6'd0 : str_prod[9:4];
 
     always @(posedge clk) begin
         if (!rst_n) begin
@@ -521,8 +543,8 @@ module av1_cdef_find_dir #(
             eff_pri_strength <= 6'd0;
         end else begin
             out_valid        <= v_pipe[8];
-            best_dir         <= best_d_s9;
-            dir_var          <= var_comb;
+            best_dir         <= pri_is_zero ? 3'd0  : best_d_s9;
+            dir_var          <= pri_is_zero ? 20'd0 : var_comb;
             eff_pri_strength <= adj_str;
         end
     end
@@ -551,25 +573,28 @@ endmodule
 // -----------------------------------------------------------------------------
 // Single-Pixel Pipelined AV1 CDEF Filter Engine (instantiated 64x in parallel)
 // Processes 1 center pixel + 12 directional neighbors in 5 pipeline stages.
+// Unavailable neighbors (nb_valid[i]==0, AV1 CDEF_VERY_LARGE) are skipped:
+// they contribute 0 to the weighted sum and are excluded from min/max bounds.
 // -----------------------------------------------------------------------------
 module av1_cdef_pixel_pe #(
     parameter PIX_W = 10
 ) (
-    input  wire             clk,
-    input  wire             rst_n,
-    input  wire [4:0]       stage_en,
-    input  wire [PIX_W-1:0] center_pix,
+    input  wire                clk,
+    input  wire                rst_n,
+    input  wire [4:0]          stage_en,
+    input  wire [PIX_W-1:0]    center_pix,
     // 12 tapped neighbors: [0..3] primary (p0p, p0n, p1p, p1n),
     // [4..7] secondary dir+2 (s10p, s10n, s11p, s11n),
     // [8..11] secondary dir+6 (s20p, s20n, s21p, s21n)
     input  wire [12*PIX_W-1:0] nb_pix_flat,
-    input  wire [5:0]       pri_str,
-    input  wire [3:0]       pri_shift,
-    input  wire             pri_odd,
-    input  wire [4:0]       sec_str,
-    input  wire [3:0]       sec_shift,
-    input  wire             cdef_bypass,
-    output reg  [PIX_W-1:0] out_pix
+    input  wire [11:0]         nb_valid,
+    input  wire [5:0]          pri_str,
+    input  wire [3:0]          pri_shift,
+    input  wire                pri_odd,
+    input  wire [4:0]          sec_str,
+    input  wire [3:0]          sec_shift,
+    input  wire                cdef_bypass,
+    output reg  [PIX_W-1:0]    out_pix
 );
     // Unpack 12 neighbor pixels
     wire [PIX_W-1:0] nb_in [0:11];
@@ -595,9 +620,10 @@ module av1_cdef_pixel_pe #(
     endfunction
 
     // -------------------------------------------------------------------------
-    // Stage 1: Register tapped neighbors & center pixel (isolates 8:1 tap mux)
+    // Stage 1: Register tapped neighbors, availability flags & center pixel
     // -------------------------------------------------------------------------
     reg [PIX_W-1:0] nb_s1 [0:11];
+    reg [11:0]      nb_val_s1;
     reg [PIX_W-1:0] c_s1;
     reg [5:0]       pstr_s1;
     reg [3:0]       pshf_s1;
@@ -609,19 +635,29 @@ module av1_cdef_pixel_pe #(
     integer i;
     always @(posedge clk) begin
         if (stage_en[0]) begin
-            c_s1    <= center_pix;
-            pstr_s1 <= pri_str;
-            pshf_s1 <= pri_shift;
-            podd_s1 <= pri_odd;
-            sstr_s1 <= sec_str;
-            sshf_s1 <= sec_shift;
-            byp_s1  <= cdef_bypass;
+            c_s1      <= center_pix;
+            nb_val_s1 <= nb_valid;
+            pstr_s1   <= pri_str;
+            pshf_s1   <= pri_shift;
+            podd_s1   <= pri_odd;
+            sstr_s1   <= sec_str;
+            sshf_s1   <= sec_shift;
+            byp_s1    <= cdef_bypass;
             for (i = 0; i < 12; i = i + 1) nb_s1[i] <= nb_in[i];
         end
     end
 
+    // Replace unavailable neighbors with c_s1 for min/max reduction (exact identity
+    // since c_s1 is always included in min/max bounds).
+    wire [PIX_W-1:0] nb_mm [0:11];
+    generate
+        for (gi = 0; gi < 12; gi = gi + 1) begin : gen_mm_val
+            assign nb_mm[gi] = nb_val_s1[gi] ? nb_s1[gi] : c_s1;
+        end
+    endgenerate
+
     // -------------------------------------------------------------------------
-    // Stage 2: Diff sign/abs for all 12 taps + Min/Max reduction level 1 (13 -> 4)
+    // Stage 2: Diff sign/abs for all 12 taps (0 if unavailable) + Min/Max L1
     // -------------------------------------------------------------------------
     reg [11:0]      dsign_s2;
     reg [9:0]       absd_s2 [0:11];
@@ -646,7 +682,11 @@ module av1_cdef_pixel_pe #(
             byp_s2  <= byp_s1;
 
             for (i = 0; i < 12; i = i + 1) begin
-                if (nb_s1[i] >= c_s1) begin
+                if (!nb_val_s1[i]) begin
+                    // Unavailable pixel (AV1 CDEF_VERY_LARGE): constrain -> 0
+                    dsign_s2[i] <= 1'b0;
+                    absd_s2[i]  <= 10'd0;
+                end else if (nb_s1[i] >= c_s1) begin
                     dsign_s2[i] <= 1'b0;
                     absd_s2[i]  <= nb_s1[i] - c_s1;
                 end else begin
@@ -655,14 +695,14 @@ module av1_cdef_pixel_pe #(
                 end
             end
 
-            min4_s2[0] <= min2(min2(nb_s1[0], nb_s1[1]), min2(nb_s1[2], nb_s1[3]));
-            min4_s2[1] <= min2(min2(nb_s1[4], nb_s1[5]), min2(nb_s1[6], nb_s1[7]));
-            min4_s2[2] <= min2(min2(nb_s1[8], nb_s1[9]), min2(nb_s1[10], nb_s1[11]));
+            min4_s2[0] <= min2(min2(nb_mm[0], nb_mm[1]), min2(nb_mm[2], nb_mm[3]));
+            min4_s2[1] <= min2(min2(nb_mm[4], nb_mm[5]), min2(nb_mm[6], nb_mm[7]));
+            min4_s2[2] <= min2(min2(nb_mm[8], nb_mm[9]), min2(nb_mm[10], nb_mm[11]));
             min4_s2[3] <= c_s1;
 
-            max4_s2[0] <= max2(max2(nb_s1[0], nb_s1[1]), max2(nb_s1[2], nb_s1[3]));
-            max4_s2[1] <= max2(max2(nb_s1[4], nb_s1[5]), max2(nb_s1[6], nb_s1[7]));
-            max4_s2[2] <= max2(max2(nb_s1[8], nb_s1[9]), max2(nb_s1[10], nb_s1[11]));
+            max4_s2[0] <= max2(max2(nb_mm[0], nb_mm[1]), max2(nb_mm[2], nb_mm[3]));
+            max4_s2[1] <= max2(max2(nb_mm[4], nb_mm[5]), max2(nb_mm[6], nb_mm[7]));
+            max4_s2[2] <= max2(max2(nb_mm[8], nb_mm[9]), max2(nb_mm[10], nb_mm[11]));
             max4_s2[3] <= c_s1;
         end
     end
@@ -773,6 +813,7 @@ module av1_cdef_filter_8x8 #(
     input  wire                    rst_n,
     input  wire                    in_valid,
     input  wire [144*PIX_W-1:0]    win_12x12,
+    input  wire [143:0]            win_valid_12x12,
     input  wire [2:0]              dir,
     input  wire [5:0]              pri_strength,
     input  wire [4:0]              sec_strength,
@@ -782,6 +823,8 @@ module av1_cdef_filter_8x8 #(
     output wire                    out_valid,
     output wire [64*PIX_W-1:0]     out_blk_8x8
 );
+    localparam COEFF_SHIFT = (PIX_W > 8) ? (PIX_W - 8) : 0;
+
     // Pipeline valid delay matching 5-stage av1_cdef_pixel_pe
     reg [4:0] v_pipe;
     always @(posedge clk) begin
@@ -807,7 +850,9 @@ module av1_cdef_filter_8x8 #(
     wire [2:0] sec_msb   = msb6({1'b0, sec_strength});
     wire [3:0] pri_shift = (damping > {1'b0, pri_msb}) ? (damping - {1'b0, pri_msb}) : 4'd0;
     wire [3:0] sec_shift = (damping > {1'b0, sec_msb}) ? (damping - {1'b0, sec_msb}) : 4'd0;
-    wire       pri_odd   = pri_strength[0];
+    // Exact AV1 Section 7.15.3 tap selector: (priStr >> coeffShift) & 1
+    // (bit 2 for 10-bit video, bit 0 for 8-bit video).
+    wire       pri_odd   = pri_strength[COEFF_SHIFT];
 
     wire [2:0] dir_s1 = dir + 3'd2; // (dir + 2) & 7
     wire [2:0] dir_s2 = dir + 3'd6; // (dir + 6) & 7
@@ -821,8 +866,6 @@ module av1_cdef_filter_8x8 #(
     //   dir 5: (+1, 0), (+2,+1)
     //   dir 6: (+1, 0), (+2, 0)
     //   dir 7: (+1, 0), (+2,-1)
-    // Index directly into packed win_12x12 using local wires to avoid unpacked-array
-    // sensitivity warnings in Verilog-2005 and keep event evaluation minimal.
     genvar r, c;
     generate
         for (r = 0; r < 8; r = r + 1) begin : gen_pe_r
@@ -830,7 +873,7 @@ module av1_cdef_filter_8x8 #(
                 localparam CR = r + 2;
                 localparam CC = c + 2;
 
-                // Local 5x5 neighborhood wires (only the 17 taps ever needed by CDEF!)
+                // Local 5x5 neighborhood pixel wires
                 wire [PIX_W-1:0] p_c    = win_12x12[(CR*12     + CC    )*PIX_W +: PIX_W];
                 wire [PIX_W-1:0] p_m1p1 = win_12x12[((CR-1)*12 + (CC+1))*PIX_W +: PIX_W];
                 wire [PIX_W-1:0] p_p1m1 = win_12x12[((CR+1)*12 + (CC-1))*PIX_W +: PIX_W];
@@ -857,43 +900,96 @@ module av1_cdef_filter_8x8 #(
                 wire [PIX_W-1:0] p_p2m1 = win_12x12[((CR+2)*12 + (CC-1))*PIX_W +: PIX_W];
                 wire [PIX_W-1:0] p_m2p1 = win_12x12[((CR-2)*12 + (CC+1))*PIX_W +: PIX_W];
 
-                // Select +k0, -k0, +k1, -k1 for primary and secondary directions
+                // Matching 5x5 neighborhood availability wires
+                wire v_m1p1 = win_valid_12x12[(CR-1)*12 + (CC+1)];
+                wire v_p1m1 = win_valid_12x12[(CR+1)*12 + (CC-1)];
+                wire v_m2p2 = win_valid_12x12[(CR-2)*12 + (CC+2)];
+                wire v_p2m2 = win_valid_12x12[(CR+2)*12 + (CC-2)];
+                wire v_0p1  = win_valid_12x12[CR*12     + (CC+1)];
+                wire v_0m1  = win_valid_12x12[CR*12     + (CC-1)];
+                wire v_m1p2 = win_valid_12x12[(CR-1)*12 + (CC+2)];
+                wire v_p1m2 = win_valid_12x12[(CR+1)*12 + (CC-2)];
+                wire v_0p2  = win_valid_12x12[CR*12     + (CC+2)];
+                wire v_0m2  = win_valid_12x12[CR*12     + (CC-2)];
+                wire v_p1p2 = win_valid_12x12[(CR+1)*12 + (CC+2)];
+                wire v_m1m2 = win_valid_12x12[(CR-1)*12 + (CC-2)];
+                wire v_p1p1 = win_valid_12x12[(CR+1)*12 + (CC+1)];
+                wire v_m1m1 = win_valid_12x12[(CR-1)*12 + (CC-1)];
+                wire v_p2p2 = win_valid_12x12[(CR+2)*12 + (CC+2)];
+                wire v_m2m2 = win_valid_12x12[(CR-2)*12 + (CC-2)];
+                wire v_p10  = win_valid_12x12[(CR+1)*12 + CC    ];
+                wire v_m10  = win_valid_12x12[(CR-1)*12 + CC    ];
+                wire v_p2p1 = win_valid_12x12[(CR+2)*12 + (CC+1)];
+                wire v_m2m1 = win_valid_12x12[(CR-2)*12 + (CC-1)];
+                wire v_p20  = win_valid_12x12[(CR+2)*12 + CC    ];
+                wire v_m20  = win_valid_12x12[(CR-2)*12 + CC    ];
+                wire v_p2m1 = win_valid_12x12[(CR+2)*12 + (CC-1)];
+                wire v_m2p1 = win_valid_12x12[(CR-2)*12 + (CC+1)];
+
+                // Select +k0, -k0, +k1, -k1 pixels and validity for pri & sec dirs
                 reg [PIX_W-1:0] p0p, p0n, p1p, p1n;
                 reg [PIX_W-1:0] s10p, s10n, s11p, s11n;
                 reg [PIX_W-1:0] s20p, s20n, s21p, s21n;
+                reg             vp0p, vp0n, vp1p, vp1n;
+                reg             vs10p, vs10n, vs11p, vs11n;
+                reg             vs20p, vs20n, vs21p, vs21n;
 
                 always @(*) begin
                     case (dir)
-                        3'd0:    begin p0p = p_m1p1; p0n = p_p1m1; p1p = p_m2p2; p1n = p_p2m2; end
-                        3'd1:    begin p0p = p_0p1;  p0n = p_0m1;  p1p = p_m1p2; p1n = p_p1m2; end
-                        3'd2:    begin p0p = p_0p1;  p0n = p_0m1;  p1p = p_0p2;  p1n = p_0m2;  end
-                        3'd3:    begin p0p = p_0p1;  p0n = p_0m1;  p1p = p_p1p2; p1n = p_m1m2; end
-                        3'd4:    begin p0p = p_p1p1; p0n = p_m1m1; p1p = p_p2p2; p1n = p_m2m2; end
-                        3'd5:    begin p0p = p_p10;  p0n = p_m10;  p1p = p_p2p1; p1n = p_m2m1; end
-                        3'd6:    begin p0p = p_p10;  p0n = p_m10;  p1p = p_p20;  p1n = p_m20;  end
-                        default: begin p0p = p_p10;  p0n = p_m10;  p1p = p_p2m1; p1n = p_m2p1; end
+                        3'd0:    begin p0p = p_m1p1; p0n = p_p1m1; p1p = p_m2p2; p1n = p_p2m2;
+                                       vp0p = v_m1p1; vp0n = v_p1m1; vp1p = v_m2p2; vp1n = v_p2m2; end
+                        3'd1:    begin p0p = p_0p1;  p0n = p_0m1;  p1p = p_m1p2; p1n = p_p1m2;
+                                       vp0p = v_0p1;  vp0n = v_0m1;  vp1p = v_m1p2; vp1n = v_p1m2; end
+                        3'd2:    begin p0p = p_0p1;  p0n = p_0m1;  p1p = p_0p2;  p1n = p_0m2;
+                                       vp0p = v_0p1;  vp0n = v_0m1;  vp1p = v_0p2;  vp1n = v_0m2;  end
+                        3'd3:    begin p0p = p_0p1;  p0n = p_0m1;  p1p = p_p1p2; p1n = p_m1m2;
+                                       vp0p = v_0p1;  vp0n = v_0m1;  vp1p = v_p1p2; vp1n = v_m1m2; end
+                        3'd4:    begin p0p = p_p1p1; p0n = p_m1m1; p1p = p_p2p2; p1n = p_m2m2;
+                                       vp0p = v_p1p1; vp0n = v_m1m1; vp1p = v_p2p2; vp1n = v_m2m2; end
+                        3'd5:    begin p0p = p_p10;  p0n = p_m10;  p1p = p_p2p1; p1n = p_m2m1;
+                                       vp0p = v_p10;  vp0n = v_m10;  vp1p = v_p2p1; vp1n = v_m2m1; end
+                        3'd6:    begin p0p = p_p10;  p0n = p_m10;  p1p = p_p20;  p1n = p_m20;
+                                       vp0p = v_p10;  vp0n = v_m10;  vp1p = v_p20;  vp1n = v_m20;  end
+                        default: begin p0p = p_p10;  p0n = p_m10;  p1p = p_p2m1; p1n = p_m2p1;
+                                       vp0p = v_p10;  vp0n = v_m10;  vp1p = v_p2m1; vp1n = v_m2p1; end
                     endcase
 
                     case (dir_s1)
-                        3'd0:    begin s10p = p_m1p1; s10n = p_p1m1; s11p = p_m2p2; s11n = p_p2m2; end
-                        3'd1:    begin s10p = p_0p1;  s10n = p_0m1;  s11p = p_m1p2; s11n = p_p1m2; end
-                        3'd2:    begin s10p = p_0p1;  s10n = p_0m1;  s11p = p_0p2;  s11n = p_0m2;  end
-                        3'd3:    begin s10p = p_0p1;  s10n = p_0m1;  s11p = p_p1p2; s11n = p_m1m2; end
-                        3'd4:    begin s10p = p_p1p1; s10n = p_m1m1; s11p = p_p2p2; s11n = p_m2m2; end
-                        3'd5:    begin s10p = p_p10;  s10n = p_m10;  s11p = p_p2p1; s11n = p_m2m1; end
-                        3'd6:    begin s10p = p_p10;  s10n = p_m10;  s11p = p_p20;  s11n = p_m20;  end
-                        default: begin s10p = p_p10;  s10n = p_m10;  s11p = p_p2m1; s11n = p_m2p1; end
+                        3'd0:    begin s10p = p_m1p1; s10n = p_p1m1; s11p = p_m2p2; s11n = p_p2m2;
+                                       vs10p = v_m1p1; vs10n = v_p1m1; vs11p = v_m2p2; vs11n = v_p2m2; end
+                        3'd1:    begin s10p = p_0p1;  s10n = p_0m1;  s11p = p_m1p2; s11n = p_p1m2;
+                                       vs10p = v_0p1;  vs10n = v_0m1;  vs11p = v_m1p2; vs11n = v_p1m2; end
+                        3'd2:    begin s10p = p_0p1;  s10n = p_0m1;  s11p = p_0p2;  s11n = p_0m2;
+                                       vs10p = v_0p1;  vs10n = v_0m1;  vs11p = v_0p2;  vs11n = v_0m2;  end
+                        3'd3:    begin s10p = p_0p1;  s10n = p_0m1;  s11p = p_p1p2; s11n = p_m1m2;
+                                       vs10p = v_0p1;  vs10n = v_0m1;  vs11p = v_p1p2; vs11n = v_m1m2; end
+                        3'd4:    begin s10p = p_p1p1; s10n = p_m1m1; s11p = p_p2p2; s11n = p_m2m2;
+                                       vs10p = v_p1p1; vs10n = v_m1m1; vs11p = v_p2p2; vs11n = v_m2m2; end
+                        3'd5:    begin s10p = p_p10;  s10n = p_m10;  s11p = p_p2p1; s11n = p_m2m1;
+                                       vs10p = v_p10;  vs10n = v_m10;  vs11p = v_p2p1; vs11n = v_m2m1; end
+                        3'd6:    begin s10p = p_p10;  s10n = p_m10;  s11p = p_p20;  s11n = p_m20;
+                                       vs10p = v_p10;  vs10n = v_m10;  vs11p = v_p20;  vs11n = v_m20;  end
+                        default: begin s10p = p_p10;  s10n = p_m10;  s11p = p_p2m1; s11n = p_m2p1;
+                                       vs10p = v_p10;  vs10n = v_m10;  vs11p = v_p2m1; vs11n = v_m2p1; end
                     endcase
 
                     case (dir_s2)
-                        3'd0:    begin s20p = p_m1p1; s20n = p_p1m1; s21p = p_m2p2; s21n = p_p2m2; end
-                        3'd1:    begin s20p = p_0p1;  s20n = p_0m1;  s21p = p_m1p2; s21n = p_p1m2; end
-                        3'd2:    begin s20p = p_0p1;  s20n = p_0m1;  s21p = p_0p2;  s21n = p_0m2;  end
-                        3'd3:    begin s20p = p_0p1;  s20n = p_0m1;  s21p = p_p1p2; s21n = p_m1m2; end
-                        3'd4:    begin s20p = p_p1p1; s20n = p_m1m1; s21p = p_p2p2; s21n = p_m2m2; end
-                        3'd5:    begin s20p = p_p10;  s20n = p_m10;  s21p = p_p2p1; s21n = p_m2m1; end
-                        3'd6:    begin s20p = p_p10;  s20n = p_m10;  s21p = p_p20;  s21n = p_m20;  end
-                        default: begin s20p = p_p10;  s20n = p_m10;  s21p = p_p2m1; s21n = p_m2p1; end
+                        3'd0:    begin s20p = p_m1p1; s20n = p_p1m1; s21p = p_m2p2; s21n = p_p2m2;
+                                       vs20p = v_m1p1; vs20n = v_p1m1; vs21p = v_m2p2; vs21n = v_p2m2; end
+                        3'd1:    begin s20p = p_0p1;  s20n = p_0m1;  s21p = p_m1p2; s21n = p_p1m2;
+                                       vs20p = v_0p1;  vs20n = v_0m1;  vs21p = v_m1p2; vs21n = v_p1m2; end
+                        3'd2:    begin s20p = p_0p1;  s20n = p_0m1;  s21p = p_0p2;  s21n = p_0m2;
+                                       vs20p = v_0p1;  vs20n = v_0m1;  vs21p = v_0p2;  vs21n = v_0m2;  end
+                        3'd3:    begin s20p = p_0p1;  s20n = p_0m1;  s21p = p_p1p2; s21n = p_m1m2;
+                                       vs20p = v_0p1;  vs20n = v_0m1;  vs21p = v_p1p2; vs21n = v_m1m2; end
+                        3'd4:    begin s20p = p_p1p1; s20n = p_m1m1; s21p = p_p2p2; s21n = p_m2m2;
+                                       vs20p = v_p1p1; vs20n = v_m1m1; vs21p = v_p2p2; vs21n = v_m2m2; end
+                        3'd5:    begin s20p = p_p10;  s20n = p_m10;  s21p = p_p2p1; s21n = p_m2m1;
+                                       vs20p = v_p10;  vs20n = v_m10;  vs21p = v_p2p1; vs21n = v_m2m1; end
+                        3'd6:    begin s20p = p_p10;  s20n = p_m10;  s21p = p_p20;  s21n = p_m20;
+                                       vs20p = v_p10;  vs20n = v_m10;  vs21p = v_p20;  vs21n = v_m20;  end
+                        default: begin s20p = p_p10;  s20n = p_m10;  s21p = p_p2m1; s21n = p_m2p1;
+                                       vs20p = v_p10;  vs20n = v_m10;  vs21p = v_p2m1; vs21n = v_m2p1; end
                     endcase
                 end
 
@@ -901,6 +997,11 @@ module av1_cdef_filter_8x8 #(
                     s21n, s21p, s20n, s20p,
                     s11n, s11p, s10n, s10p,
                     p1n,  p1p,  p0n,  p0p
+                };
+                wire [11:0] nb_val_flat = {
+                    vs21n, vs21p, vs20n, vs20p,
+                    vs11n, vs11p, vs10n, vs10p,
+                    vp1n,  vp1p,  vp0n,  vp0p
                 };
 
                 av1_cdef_pixel_pe #(
@@ -911,6 +1012,7 @@ module av1_cdef_filter_8x8 #(
                     .stage_en    ({v_pipe[3:0], in_valid}),
                     .center_pix  (p_c),
                     .nb_pix_flat (nb_flat),
+                    .nb_valid    (nb_val_flat),
                     .pri_str     (pri_strength),
                     .pri_shift   (pri_shift),
                     .pri_odd     (pri_odd),
@@ -926,9 +1028,11 @@ endmodule
 
 // -----------------------------------------------------------------------------
 // Stage 3: 16-Wide 7x7 Separable Symmetric Wiener Loop-Restoration Filter
-//   - Streams 64x64 superblock at 16 pixels/cycle (4 chunks per row)
-//   - Exact replicate-edge horizontal & vertical borders
-//   - 6-row synchronous line buffers (16-bit signed horizontal intermediates)
+//   - Streams full frame (up to 128x128) at 16 pixels/cycle
+//   - Exact AV1 Section 7.17.4 replicate-edge clamping ONLY at frame boundaries
+//     (seamless filtering across internal 64x64 superblock borders)
+//   - 6-row synchronous line buffers (8 deep x 256 bits) with single-chunk
+//     write-through forwarding for W=16 frames
 //   - Exact AV1 10-bit rounding: round_bits_h = 3, round_bits_v = 11
 // -----------------------------------------------------------------------------
 module av1_wiener_7x7 #(
@@ -939,6 +1043,8 @@ module av1_wiener_7x7 #(
     input  wire                        clk,
     input  wire                        rst_n,
     input  wire                        start,
+    input  wire [2:0]                  cg_max,    // (frame_w / 16) - 1 (0..7)
+    input  wire [6:0]                  row_max,   // frame_h - 1 (7..127)
     input  wire                        wiener_bypass,
     input  wire signed [TAP_W-1:0]     h0,
     input  wire signed [TAP_W-1:0]     h1,
@@ -948,12 +1054,12 @@ module av1_wiener_7x7 #(
     input  wire signed [TAP_W-1:0]     v2,
 
     // Read interface to Intermediate Frame BRAM (16 pixels/cycle, 1-cycle latency)
-    output reg  [7:0]                  rd_addr,   // {row[5:0], col_grp[1:0]}
+    output reg  [9:0]                  rd_addr,   // {row[6:0], col_grp[2:0]}
     input  wire [LANES*PIX_W-1:0]      rd_data,
 
     // Write interface to Output Frame BRAM (16 pixels/cycle)
     output reg                         wr_en,
-    output reg  [7:0]                  wr_addr,   // {row[5:0], col_grp[1:0]}
+    output reg  [9:0]                  wr_addr,   // {row[6:0], col_grp[2:0]}
     output reg  [LANES*PIX_W-1:0]      wr_data,
 
     output reg                         done
@@ -973,13 +1079,6 @@ module av1_wiener_7x7 #(
 
     // -------------------------------------------------------------------------
     // Stream Controller FSM
-    //   ST_IDLE:      wait for start
-    //   ST_BYP:       stream 256 chunks directly Intermediate -> Output
-    //   ST_FETCH:     issue 256 reads (64 rows x 4 chunks)
-    //   ST_WAIT_LAST: receive last chunk (row 63, cg 3) while firing (63, 2)
-    //   ST_TAIL:      fire final real chunk (row 63, cg 3)
-    //   ST_FLUSH:     emit 12 vertical bottom-border flush chunks (rows 64..66)
-    //   ST_DRAIN:     wait for vertical pipeline + Output BRAM commit
     // -------------------------------------------------------------------------
     localparam ST_IDLE      = 3'd0;
     localparam ST_BYP       = 3'd1;
@@ -990,26 +1089,32 @@ module av1_wiener_7x7 #(
     localparam ST_DRAIN     = 3'd6;
 
     reg [2:0]  state;
-    reg [7:0]  cnt;       // 0..255
-    reg [3:0]  flush_cnt; // 0..11 (rows 64..66, cg 0..3)
+    reg [6:0]  f_row;
+    reg [2:0]  f_cg;
+    reg [1:0]  flush_r;   // 0..2 (rows row_max+1 .. row_max+3)
+    reg [2:0]  flush_cg;  // 0..cg_max
     reg [2:0]  drain_cnt;
+
+    wire       at_last_chunk = (f_row == row_max) && (f_cg == cg_max);
+    wire [6:0] f_row_next    = (f_cg == cg_max) ? (f_row + 7'd1) : f_row;
+    wire [2:0] f_cg_next     = (f_cg == cg_max) ? 3'd0 : (f_cg + 3'd1);
 
     // 2-stage BRAM read tracking (1 cycle for rd_addr reg, 1 cycle for BRAM rd_data)
     reg        rd_issued;
-    reg [5:0]  rd_row_q;
-    reg [1:0]  rd_cg_q;
+    reg [6:0]  rd_row_q;
+    reg [2:0]  rd_cg_q;
     reg        bram_valid;
-    reg [5:0]  bram_row;
-    reg [1:0]  bram_cg;
+    reg [6:0]  bram_row;
+    reg [2:0]  bram_cg;
 
     // Bypass 2-stage BRAM alignment
     reg        byp_d1_valid, byp_d2_valid;
-    reg [7:0]  byp_d1_addr,  byp_d2_addr;
+    reg [9:0]  byp_d1_addr,  byp_d2_addr;
 
     // Horizontal lookahead sliding window
     reg                     cur_valid;
-    reg [5:0]               cur_row;
-    reg [1:0]               cur_cg;
+    reg [6:0]               cur_row;
+    reg [2:0]               cur_cg;
     reg [LANES*PIX_W-1:0]   cur_chunk;
     reg [3*PIX_W-1:0]       prev_tail; // cols 13, 14, 15 of previous chunk
 
@@ -1029,15 +1134,15 @@ module av1_wiener_7x7 #(
             assign tail_p[gl] = prev_tail[gl*PIX_W +: PIX_W];
             assign head_p[gl] = rd_data[gl*PIX_W +: PIX_W];
         end
-        // Assemble 22-pixel window with exact replicate-edge left/right clamping
+        // Assemble 22-pixel window with exact frame-edge replicate clamping
         for (gl = 0; gl < 3; gl = gl + 1) begin : gen_win_l
-            assign h_win[gl] = (cur_cg == 2'd0) ? cur_p[0] : tail_p[gl];
+            assign h_win[gl] = (cur_cg == 3'd0) ? cur_p[0] : tail_p[gl];
         end
         for (gl = 0; gl < LANES; gl = gl + 1) begin : gen_win_c
             assign h_win[gl + 3] = cur_p[gl];
         end
         for (gl = 0; gl < 3; gl = gl + 1) begin : gen_win_r
-            assign h_win[LANES + 3 + gl] = (cur_cg == 2'd3) ? cur_p[LANES-1] : head_p[gl];
+            assign h_win[LANES + 3 + gl] = (cur_cg == cg_max) ? cur_p[LANES-1] : head_p[gl];
         end
     endgenerate
 
@@ -1050,8 +1155,8 @@ module av1_wiener_7x7 #(
     // -------------------------------------------------------------------------
     reg                     h1_valid, h2_valid, h3_valid;
     reg                     h1_flush, h2_flush, h3_flush;
-    reg [6:0]               h1_row,   h2_row,   h3_row;
-    reg [1:0]               h1_cg,    h2_cg,    h3_cg;
+    reg [7:0]               h1_row,   h2_row,   h3_row;
+    reg [2:0]               h1_cg,    h2_cg,    h3_cg;
 
     reg signed [23:0] h_mul [0:LANES-1][0:6];
     reg signed [24:0] h_s0  [0:LANES-1];
@@ -1068,14 +1173,14 @@ module av1_wiener_7x7 #(
         if (!rst_n) begin
             h1_valid <= 1'b0; h2_valid <= 1'b0; h3_valid <= 1'b0;
             h1_flush <= 1'b0; h2_flush <= 1'b0; h3_flush <= 1'b0;
-            h1_row   <= 7'd0; h2_row   <= 7'd0; h3_row   <= 7'd0;
-            h1_cg    <= 2'd0; h2_cg    <= 2'd0; h3_cg    <= 2'd0;
+            h1_row   <= 8'd0; h2_row   <= 8'd0; h3_row   <= 8'd0;
+            h1_cg    <= 3'd0; h2_cg    <= 3'd0; h3_cg    <= 3'd0;
         end else begin
             // Stage H1 control
             h1_valid <= fire_h_real || fire_h_flush;
             h1_flush <= fire_h_flush;
-            h1_row   <= fire_h_flush ? (7'd64 + {5'd0, flush_cnt[3:2]}) : {1'b0, cur_row};
-            h1_cg    <= fire_h_flush ? flush_cnt[1:0] : cur_cg;
+            h1_row   <= fire_h_flush ? ({1'b0, row_max} + 8'd1 + {6'd0, flush_r}) : {1'b0, cur_row};
+            h1_cg    <= fire_h_flush ? flush_cg : cur_cg;
 
             // Stage H2 & H3 control
             h2_valid <= h1_valid; h2_flush <= h1_flush; h2_row <= h1_row; h2_cg <= h1_cg;
@@ -1130,29 +1235,47 @@ module av1_wiener_7x7 #(
     endgenerate
 
     // -------------------------------------------------------------------------
-    // 6-Row Synchronous Line Buffers (each 4 deep x 256 bits)
-    // Read on h2_cg (1 cycle ahead of h3), written on h3_cg (always distinct!).
+    // 6-Row Synchronous Line Buffers (each 8 deep x 256 bits)
+    // Read on h2_cg, written on h3_cg. Includes 1-cycle write-through bypass
+    // for same-address read/write (active when frame_w == 16, i.e., cg_max == 0).
     // -------------------------------------------------------------------------
     wire [LANES*INTER_W-1:0] lb_rdata [0:5];
+    wire [LANES*INTER_W-1:0] lb_eff   [0:5];
     wire [LANES*INTER_W-1:0] lb_wdata [0:5];
+    reg  [LANES*INTER_W-1:0] lb_fwd   [0:5];
+    reg                      lb_fwd_sel;
 
-    wire [LANES*INTER_W-1:0] cur_row_vec = h3_flush ? lb_rdata[0] : h_out_flat;
-    wire                     is_row0     = (h3_row == 7'd0);
+    wire [LANES*INTER_W-1:0] cur_row_vec = h3_flush ? lb_eff[0] : h_out_flat;
+    wire                     is_row0     = (h3_row == 8'd0);
 
     assign lb_wdata[0] = cur_row_vec;
-    assign lb_wdata[1] = is_row0 ? cur_row_vec : lb_rdata[0];
-    assign lb_wdata[2] = is_row0 ? cur_row_vec : lb_rdata[1];
-    assign lb_wdata[3] = is_row0 ? cur_row_vec : lb_rdata[2];
-    assign lb_wdata[4] = is_row0 ? cur_row_vec : lb_rdata[3];
-    assign lb_wdata[5] = is_row0 ? cur_row_vec : lb_rdata[4];
+    assign lb_wdata[1] = is_row0 ? cur_row_vec : lb_eff[0];
+    assign lb_wdata[2] = is_row0 ? cur_row_vec : lb_eff[1];
+    assign lb_wdata[3] = is_row0 ? cur_row_vec : lb_eff[2];
+    assign lb_wdata[4] = is_row0 ? cur_row_vec : lb_eff[3];
+    assign lb_wdata[5] = is_row0 ? cur_row_vec : lb_eff[4];
+
+    integer fb;
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            lb_fwd_sel <= 1'b0;
+        end else begin
+            lb_fwd_sel <= h3_valid && (h3_cg == h2_cg);
+            if (h3_valid && (h3_cg == h2_cg)) begin
+                for (fb = 0; fb < 6; fb = fb + 1) begin
+                    lb_fwd[fb] <= lb_wdata[fb];
+                end
+            end
+        end
+    end
 
     genvar gb;
     generate
         for (gb = 0; gb < 6; gb = gb + 1) begin : gen_lb
             av1_sdp_ram #(
                 .WIDTH  (LANES*INTER_W),
-                .DEPTH  (4),
-                .ADDR_W (2)
+                .DEPTH  (8),
+                .ADDR_W (3)
             ) u_lb (
                 .clk     (clk),
                 .wr_en   (h3_valid),
@@ -1161,12 +1284,13 @@ module av1_wiener_7x7 #(
                 .rd_addr (h2_cg),
                 .rd_data (lb_rdata[gb])
             );
+            assign lb_eff[gb] = lb_fwd_sel ? lb_fwd[gb] : lb_rdata[gb];
         end
     endgenerate
 
     // -------------------------------------------------------------------------
     // Vertical 7-Tap Filter Pipeline (3 stages: V1 mul, V2 add1, V3 add2+round)
-    // Active for h3_row = 3..66 -> y_out = h3_row - 3 (0..63)
+    // Active for h3_row = 3..(row_max+3) -> y_out = h3_row - 3 (0..row_max)
     // -------------------------------------------------------------------------
     wire signed [INTER_W-1:0] vr_m3 [0:LANES-1];
     wire signed [INTER_W-1:0] vr_m2 [0:LANES-1];
@@ -1178,22 +1302,23 @@ module av1_wiener_7x7 #(
 
     generate
         for (gl = 0; gl < LANES; gl = gl + 1) begin : gen_v_unp
-            assign vr_m3[gl] = lb_rdata[5][gl*INTER_W +: INTER_W];
-            assign vr_m2[gl] = lb_rdata[4][gl*INTER_W +: INTER_W];
-            assign vr_m1[gl] = lb_rdata[3][gl*INTER_W +: INTER_W];
-            assign vr_0[gl]  = lb_rdata[2][gl*INTER_W +: INTER_W];
-            assign vr_p1[gl] = lb_rdata[1][gl*INTER_W +: INTER_W];
-            assign vr_p2[gl] = lb_rdata[0][gl*INTER_W +: INTER_W];
+            assign vr_m3[gl] = lb_eff[5][gl*INTER_W +: INTER_W];
+            assign vr_m2[gl] = lb_eff[4][gl*INTER_W +: INTER_W];
+            assign vr_m1[gl] = lb_eff[3][gl*INTER_W +: INTER_W];
+            assign vr_0[gl]  = lb_eff[2][gl*INTER_W +: INTER_W];
+            assign vr_p1[gl] = lb_eff[1][gl*INTER_W +: INTER_W];
+            assign vr_p2[gl] = lb_eff[0][gl*INTER_W +: INTER_W];
             assign vr_p3[gl] = cur_row_vec[gl*INTER_W +: INTER_W];
         end
     endgenerate
 
-    wire       v_in_valid = h3_valid && (h3_row >= 7'd3);
-    wire [5:0] v_in_row   = h3_row[5:0] - 6'd3;
+    wire       v_in_valid    = h3_valid && (h3_row >= 8'd3);
+    wire [7:0] v_in_row_full = h3_row - 8'd3;
+    wire [6:0] v_in_row      = v_in_row_full[6:0];
 
     reg        v1_valid, v2_valid, v3_valid;
-    reg [5:0]  v1_row,   v2_row,   v3_row;
-    reg [1:0]  v1_cg,    v2_cg,    v3_cg;
+    reg [6:0]  v1_row,   v2_row,   v3_row;
+    reg [2:0]  v1_cg,    v2_cg,    v3_cg;
 
     reg signed [28:0] v_mul [0:LANES-1][0:6];
     reg signed [29:0] v_s0  [0:LANES-1];
@@ -1208,8 +1333,8 @@ module av1_wiener_7x7 #(
     always @(posedge clk) begin
         if (!rst_n) begin
             v1_valid <= 1'b0; v2_valid <= 1'b0; v3_valid <= 1'b0;
-            v1_row   <= 6'd0; v2_row   <= 6'd0; v3_row   <= 6'd0;
-            v1_cg    <= 2'd0; v2_cg    <= 2'd0; v3_cg    <= 2'd0;
+            v1_row   <= 7'd0; v2_row   <= 7'd0; v3_row   <= 7'd0;
+            v1_cg    <= 3'd0; v2_cg    <= 3'd0; v3_cg    <= 3'd0;
         end else begin
             v1_valid <= v_in_valid; v1_row <= v_in_row; v1_cg <= h3_cg;
             v2_valid <= v1_valid;   v2_row <= v1_row;   v2_cg <= v1_cg;
@@ -1258,32 +1383,32 @@ module av1_wiener_7x7 #(
     // -------------------------------------------------------------------------
     // Main Stage 3 FSM & Output Frame BRAM Write Mux
     // -------------------------------------------------------------------------
-    wire [7:0] cnt_next = cnt + 8'd1;
-
     always @(posedge clk) begin
         if (!rst_n) begin
             state        <= ST_IDLE;
-            cnt          <= 8'd0;
-            flush_cnt    <= 4'd0;
+            f_row        <= 7'd0;
+            f_cg         <= 3'd0;
+            flush_r      <= 2'd0;
+            flush_cg     <= 3'd0;
             drain_cnt    <= 3'd0;
-            rd_addr      <= 8'd0;
+            rd_addr      <= 10'd0;
             rd_issued    <= 1'b0;
-            rd_row_q     <= 6'd0;
-            rd_cg_q      <= 2'd0;
+            rd_row_q     <= 7'd0;
+            rd_cg_q      <= 3'd0;
             bram_valid   <= 1'b0;
-            bram_row     <= 6'd0;
-            bram_cg      <= 2'd0;
+            bram_row     <= 7'd0;
+            bram_cg      <= 3'd0;
             byp_d1_valid <= 1'b0;
-            byp_d1_addr  <= 8'd0;
+            byp_d1_addr  <= 10'd0;
             byp_d2_valid <= 1'b0;
-            byp_d2_addr  <= 8'd0;
+            byp_d2_addr  <= 10'd0;
             cur_valid    <= 1'b0;
-            cur_row      <= 6'd0;
-            cur_cg       <= 2'd0;
+            cur_row      <= 7'd0;
+            cur_cg       <= 3'd0;
             cur_chunk    <= {(LANES*PIX_W){1'b0}};
             prev_tail    <= {(3*PIX_W){1'b0}};
             wr_en        <= 1'b0;
-            wr_addr      <= 8'd0;
+            wr_addr      <= 10'd0;
             wr_data      <= {(LANES*PIX_W){1'b0}};
             done         <= 1'b0;
         end else begin
@@ -1319,16 +1444,17 @@ module av1_wiener_7x7 #(
                 ST_IDLE: begin
                     cur_valid <= 1'b0;
                     if (start) begin
-                        cnt     <= 8'd0;
-                        rd_addr <= 8'd0;
+                        f_row   <= 7'd0;
+                        f_cg    <= 3'd0;
+                        rd_addr <= 10'd0;
                         if (wiener_bypass) begin
                             byp_d1_valid <= 1'b1;
-                            byp_d1_addr  <= 8'd0;
+                            byp_d1_addr  <= 10'd0;
                             state        <= ST_BYP;
                         end else begin
                             rd_issued <= 1'b1;
-                            rd_row_q  <= 6'd0;
-                            rd_cg_q   <= 2'd0;
+                            rd_row_q  <= 7'd0;
+                            rd_cg_q   <= 3'd0;
                             state     <= ST_FETCH;
                         end
                     end
@@ -1338,11 +1464,12 @@ module av1_wiener_7x7 #(
                     wr_en   <= byp_d2_valid;
                     wr_addr <= byp_d2_addr;
                     wr_data <= rd_data;
-                    if (cnt < 8'd255) begin
-                        cnt          <= cnt_next;
-                        rd_addr      <= cnt_next;
+                    if (!at_last_chunk) begin
+                        f_row        <= f_row_next;
+                        f_cg         <= f_cg_next;
+                        rd_addr      <= {f_row_next, f_cg_next};
                         byp_d1_valid <= 1'b1;
-                        byp_d1_addr  <= cnt_next;
+                        byp_d1_addr  <= {f_row_next, f_cg_next};
                     end else if (!byp_d1_valid && !byp_d2_valid && !wr_en) begin
                         done  <= 1'b1;
                         state <= ST_IDLE;
@@ -1350,35 +1477,40 @@ module av1_wiener_7x7 #(
                 end
 
                 ST_FETCH: begin
-                    if (cnt < 8'd255) begin
-                        cnt       <= cnt_next;
-                        rd_addr   <= cnt_next;
+                    if (!at_last_chunk) begin
+                        f_row     <= f_row_next;
+                        f_cg      <= f_cg_next;
+                        rd_addr   <= {f_row_next, f_cg_next};
                         rd_issued <= 1'b1;
-                        rd_row_q  <= cnt_next[7:2];
-                        rd_cg_q   <= cnt_next[1:0];
+                        rd_row_q  <= f_row_next;
+                        rd_cg_q   <= f_cg_next;
                     end else begin
-                        // Read for 255 was issued last cycle; wait for its data
+                        // Final chunk read was issued last cycle; wait for its data
                         state <= ST_WAIT_LAST;
                     end
                 end
 
                 ST_WAIT_LAST: begin
-                    // bram_valid == 1 for (row 63, cg 3) on this cycle
+                    // bram_valid == 1 for (row_max, cg_max) on this cycle
                     state <= ST_TAIL;
                 end
 
                 ST_TAIL: begin
-                    // Fire the final real chunk (row 63, cg 3) on this cycle, then flush
-                    flush_cnt <= 4'd0;
-                    state     <= ST_FLUSH;
+                    // Fire the final real chunk (row_max, cg_max), then flush 3 bottom rows
+                    flush_r  <= 2'd0;
+                    flush_cg <= 3'd0;
+                    state    <= ST_FLUSH;
                 end
 
                 ST_FLUSH: begin
-                    if (flush_cnt == 4'd11) begin
+                    if (flush_r == 2'd2 && flush_cg == cg_max) begin
                         drain_cnt <= 3'd0;
                         state     <= ST_DRAIN;
+                    end else if (flush_cg == cg_max) begin
+                        flush_cg <= 3'd0;
+                        flush_r  <= flush_r + 2'd1;
                     end else begin
-                        flush_cnt <= flush_cnt + 4'd1;
+                        flush_cg <= flush_cg + 3'd1;
                     end
                 end
 
@@ -1400,6 +1532,9 @@ endmodule
 
 // -----------------------------------------------------------------------------
 // Top Module: av1_cdef_wiener
+//   Supports full frames up to 128x128 (2x2 grid of 64x64 superblocks).
+//   Runtime frame dimensions: width = 16 * frame_w_16 (16..128),
+//                             height = 8 * frame_h_8  (8..128).
 // -----------------------------------------------------------------------------
 module av1_cdef_wiener #(
     parameter PIX_W = 10,
@@ -1408,17 +1543,26 @@ module av1_cdef_wiener #(
     input  wire                    clk,
     input  wire                    rst_n,
 
-    // Control
+    // Control & runtime frame dimensions (latched on start)
     input  wire                    start,
+    input  wire [3:0]              frame_w_16,   // 1..8  -> width  16..128 px
+    input  wire [4:0]              frame_h_8,    // 1..16 -> height  8..128 px
     output wire                    busy,
     output reg                     done,
 
-    // Host input 64x64 frame write port (10-bit luma)
+    // Host input frame write port (8 pixels/cycle, up to 128x128)
     input  wire                    in_wr_en,
-    input  wire [11:0]             in_wr_addr,   // {row[5:0], col[5:0]}
-    input  wire [PIX_W-1:0]        in_wr_data,
+    input  wire [10:0]             in_wr_addr,   // {row[6:0], col_oct[3:0]}
+    input  wire [8*PIX_W-1:0]      in_wr_data,
 
-    // CDEF configuration (latched on start)
+    // CDEF configuration:
+    //   If cdef_use_sb_tbl==1 on start, each 64x64 superblock uses the
+    //   (pri, sec) strength previously written via cdef_sb_wr_en/cdef_sb_wr_addr.
+    //   If cdef_use_sb_tbl==0 on start, cdef_pri_strength/cdef_sec_strength
+    //   are broadcast to all 4 64x64 superblocks.
+    input  wire                    cdef_sb_wr_en,
+    input  wire [1:0]              cdef_sb_wr_addr, // {sb_y, sb_x}
+    input  wire                    cdef_use_sb_tbl,
     input  wire [5:0]              cdef_pri_strength,
     input  wire [4:0]              cdef_sec_strength,
     input  wire [3:0]              cdef_damping,
@@ -1433,24 +1577,46 @@ module av1_cdef_wiener #(
     input  wire signed [TAP_W-1:0] wiener_v2,
     input  wire                    wiener_bypass,
 
-    // Host output 64x64 restored frame read port (1-cycle synchronous read)
-    input  wire [11:0]             out_rd_addr,  // {row[5:0], col[5:0]}
-    output wire [PIX_W-1:0]        out_rd_data,
+    // Host output restored frame read port (8 pixels/cycle, 1-cycle latency)
+    input  wire [10:0]             out_rd_addr,  // {row[6:0], col_oct[3:0]}
+    output wire [8*PIX_W-1:0]      out_rd_data,
 
     // Per-8x8-block detected CDEF direction readout (1-cycle synchronous read)
-    input  wire [5:0]              dir_rd_addr,  // {by[2:0], bx[2:0]}
+    input  wire [7:0]              dir_rd_addr,  // {by[3:0], bx[3:0]}
     output reg  [2:0]              dir_rd_dir
 );
     // -------------------------------------------------------------------------
-    // Latched Configuration Registers
+    // Latched Configuration Registers & Per-64x64-Superblock CDEF Strength Table
     // -------------------------------------------------------------------------
-    reg [5:0]              cfg_pri_str;
-    reg [4:0]              cfg_sec_str;
+    reg [3:0]              cfg_w16;        // 1..8
+    reg [4:0]              cfg_h8;         // 1..16
+    (* mem2reg *) reg [5:0] sb_pri_str [0:3];
+    (* mem2reg *) reg [4:0] sb_sec_str [0:3];
     reg [3:0]              cfg_damping;
     reg                    cfg_cdef_byp;
     reg                    cfg_wiener_byp;
     reg signed [TAP_W-1:0] cfg_h0, cfg_h1, cfg_h2;
     reg signed [TAP_W-1:0] cfg_v0, cfg_v1, cfg_v2;
+
+    // Clamped start-time dimensions so invalid 0 or >max never stalls the FSM
+    wire [3:0] safe_w16 = (frame_w_16 == 4'd0) ? 4'd1 :
+                          (frame_w_16 >  4'd8) ? 4'd8 : frame_w_16;
+    wire [4:0] safe_h8  = (frame_h_8  == 5'd0) ? 5'd1 :
+                          (frame_h_8  >  5'd16)? 5'd16: frame_h_8;
+
+    wire [4:0] cfg_w8_full  = {cfg_w16, 1'b0};        // 2..16 8x8 blocks
+    wire [4:0] bx_max_full  = cfg_w8_full - 5'd1;     // 1..15
+    wire [4:0] by_max_full  = cfg_h8      - 5'd1;     // 0..15
+    wire [3:0] blk_x_max    = bx_max_full[3:0];
+    wire [3:0] blk_y_max    = by_max_full[3:0];
+
+    wire [3:0] cg_max_full  = cfg_w16 - 4'd1;         // 0..7
+    wire [2:0] wiener_cg_max  = cg_max_full[2:0];
+    wire [7:0] row_max_full = {cfg_h8, 3'b000} - 8'd1;// 7..127
+    wire [6:0] wiener_row_max = row_max_full[6:0];
+
+    wire signed [8:0] frame_w_s = $signed({1'b0, cfg_w16, 4'b0000}); // 16..128
+    wire signed [8:0] frame_h_s = $signed({1'b0, cfg_h8,  3'b000});  // 8..128
 
     // -------------------------------------------------------------------------
     // Top-Level Controller FSM
@@ -1463,35 +1629,40 @@ module av1_cdef_wiener #(
     localparam TOP_WIENER    = 3'd5;
 
     reg [2:0] top_state;
-    reg [2:0] blk_y, blk_x;
+    reg [3:0] blk_y, blk_x;
     reg [3:0] win_step;      // 0..12 (12 reads + 1 cycle latency)
     reg [2:0] wb_row;        // 0..7
 
     assign busy = (top_state != TOP_IDLE);
 
+    // Select CDEF strengths for the current 64x64 superblock ({blk_y[3], blk_x[3]})
+    wire [1:0] cur_sb_idx  = {blk_y[3], blk_x[3]};
+    wire [5:0] cur_pri_str = sb_pri_str[cur_sb_idx];
+    wire [4:0] cur_sec_str = sb_sec_str[cur_sb_idx];
+
     // -------------------------------------------------------------------------
-    // 16-Bank Column-Interleaved Input Frame BRAM (16 x 256 x 10-bit)
-    // Bank = col[3:0], Addr = {row[5:0], col[5:4]}
+    // 16-Bank Column-Interleaved Input Frame BRAM (16 x 1024 x 10-bit)
+    // Bank = col[3:0], Addr = {row[6:0], col[6:4]}
     // -------------------------------------------------------------------------
     wire [PIX_W-1:0] in_bank_rdata [0:15];
-    reg  [7:0]       in_bank_raddr [0:15];
+    reg  [9:0]       in_bank_raddr [0:15];
 
-    // Replicate-edge vertical row coordinate for 12x12 window fetch
-    wire signed [7:0] fetch_gy = $signed({2'b00, blk_y, 3'b000})
-                               + $signed({4'd0, win_step}) - 8'sd2;
-    wire [5:0]        fetch_cy = (fetch_gy < 8'sd0)  ? 6'd0  :
-                                 (fetch_gy > 8'sd63) ? 6'd63 : fetch_gy[5:0];
+    // Exact global Y coordinate & frame-boundary availability for 12x12 fetch
+    wire signed [8:0] fetch_gy      = $signed({2'b00, blk_y, 3'b000})
+                                    + $signed({5'd0, win_step}) - 9'sd2;
+    wire              fetch_y_valid = (fetch_gy >= 9'sd0) && (fetch_gy < frame_h_s);
+    wire [6:0]        fetch_cy      = fetch_y_valid ? fetch_gy[6:0] : 7'd0;
 
     integer b;
-    reg [1:0] base_cg;
-    reg [1:0] bank_cg;
+    reg [2:0] base_cg;
+    reg [2:0] bank_cg;
     always @(*) begin
-        base_cg = blk_x[2:1];
+        base_cg = blk_x[3:1];
         for (b = 0; b < 16; b = b + 1) begin
             if (!blk_x[0]) begin
-                bank_cg = ((b >= 14) && (blk_x != 3'd0)) ? (base_cg - 2'd1) : base_cg;
+                bank_cg = (b >= 14) ? (base_cg - 3'd1) : base_cg;
             end else begin
-                bank_cg = ((b <= 1)  && (blk_x != 3'd7)) ? (base_cg + 2'd1) : base_cg;
+                bank_cg = (b <= 1)  ? (base_cg + 3'd1) : base_cg;
             end
             in_bank_raddr[b] = {fetch_cy, bank_cg};
         end
@@ -1500,45 +1671,52 @@ module av1_cdef_wiener #(
     genvar gb;
     generate
         for (gb = 0; gb < 16; gb = gb + 1) begin : gen_in_bram
-            wire bank_we = in_wr_en && (in_wr_addr[3:0] == gb[3:0]);
+            localparam H_IDX = gb & 7;
+            wire bank_we = in_wr_en && ((gb < 8) ? !in_wr_addr[0] : in_wr_addr[0]);
             av1_sdp_ram #(
                 .WIDTH  (PIX_W),
-                .DEPTH  (256),
-                .ADDR_W (8)
+                .DEPTH  (1024),
+                .ADDR_W (10)
             ) u_in_ram (
                 .clk     (clk),
                 .wr_en   (bank_we),
-                .wr_addr ({in_wr_addr[11:6], in_wr_addr[5:4]}),
-                .wr_data (in_wr_data),
+                .wr_addr ({in_wr_addr[10:4], in_wr_addr[3:1]}),
+                .wr_data (in_wr_data[H_IDX*PIX_W +: PIX_W]),
                 .rd_addr (in_bank_raddr[gb]),
                 .rd_data (in_bank_rdata[gb])
             );
         end
     endgenerate
 
-    // Assemble 12-pixel window row from the 16 returned banks (exact replicate-edge X)
-    reg [2:0] blk_x_d1;
+    // Assemble 12-pixel window row & per-pixel frame-boundary validity mask
+    reg [3:0] blk_x_d1;
+    reg       fetch_y_valid_d1;
     wire [12*PIX_W-1:0] fetched_win_row;
+    wire [11:0]         fetched_win_valid;
+
     genvar gw;
     generate
         for (gw = 0; gw < 12; gw = gw + 1) begin : gen_win_mux
-            wire signed [7:0] gx = $signed({2'b00, blk_x_d1, 3'b000})
-                                 + $signed(gw[7:0]) - 8'sd2;
-            wire [5:0]        cx = (gx < 8'sd0)  ? 6'd0  :
-                                   (gx > 8'sd63) ? 6'd63 : gx[5:0];
-            assign fetched_win_row[gw*PIX_W +: PIX_W] = in_bank_rdata[cx[3:0]];
+            localparam signed [8:0] GW_OFF = gw - 2;
+            wire signed [8:0] gx      = $signed({2'b00, blk_x_d1, 3'b000}) + GW_OFF;
+            wire              x_valid = (gx >= 9'sd0) && (gx < frame_w_s);
+            assign fetched_win_valid[gw]              = fetch_y_valid_d1 && x_valid;
+            assign fetched_win_row[gw*PIX_W +: PIX_W] = in_bank_rdata[gx[3:0]];
         end
     endgenerate
 
-    // 12x12 Window Shift-Register Buffer (constant-index writes -> clean registers)
+    // 12x12 Window Register Buffer (direct constant-index writes via case)
     reg [12*PIX_W-1:0] win_row_sr [0:11];
+    reg [11:0]         win_val_sr [0:11];
 
     wire [144*PIX_W-1:0] win_12x12_flat;
+    wire [143:0]         win_valid_12x12_flat;
     wire [64*PIX_W-1:0]  blk_8x8_flat;
     genvar gr, gc;
     generate
         for (gr = 0; gr < 12; gr = gr + 1) begin : gen_pack_win
             assign win_12x12_flat[gr*12*PIX_W +: 12*PIX_W] = win_row_sr[gr];
+            assign win_valid_12x12_flat[gr*12 +: 12]       = win_val_sr[gr];
         end
         for (gr = 0; gr < 8; gr = gr + 1) begin : gen_pack_blk_r
             for (gc = 0; gc < 8; gc = gc + 1) begin : gen_pack_blk_c
@@ -1551,11 +1729,11 @@ module av1_cdef_wiener #(
     // -------------------------------------------------------------------------
     // Stage 1: Exact AV1 8-Direction Orientation Detector
     // -------------------------------------------------------------------------
-    reg        find_dir_valid_in;
-    wire       find_dir_valid_out;
-    wire [2:0] find_dir_best;
+    reg         find_dir_valid_in;
+    wire        find_dir_valid_out;
+    wire [2:0]  find_dir_best;
     wire [19:0] find_dir_var;
-    wire [5:0] find_dir_eff_pri;
+    wire [5:0]  find_dir_eff_pri;
 
     av1_cdef_find_dir #(
         .PIX_W(PIX_W)
@@ -1564,15 +1742,15 @@ module av1_cdef_wiener #(
         .rst_n            (rst_n),
         .in_valid         (find_dir_valid_in),
         .blk_pix          (blk_8x8_flat),
-        .pri_strength     (cfg_pri_str),
+        .pri_strength     (cur_pri_str),
         .out_valid        (find_dir_valid_out),
         .best_dir         (find_dir_best),
         .dir_var          (find_dir_var),
         .eff_pri_strength (find_dir_eff_pri)
     );
 
-    // Per-8x8-block Direction Memory (64 x 3-bit synchronous RAM)
-    reg [2:0] dir_mem [0:63];
+    // Per-8x8-block Direction Memory (256 x 3-bit synchronous RAM)
+    reg [2:0] dir_mem [0:255];
     always @(posedge clk) begin
         if (find_dir_valid_out) begin
             dir_mem[{blk_y, blk_x}] <= find_dir_best;
@@ -1592,31 +1770,32 @@ module av1_cdef_wiener #(
     av1_cdef_filter_8x8 #(
         .PIX_W(PIX_W)
     ) u_cdef_filter (
-        .clk          (clk),
-        .rst_n        (rst_n),
-        .in_valid     (cdef_valid_in),
-        .win_12x12    (win_12x12_flat),
-        .dir          (cdef_dir_reg),
-        .pri_strength (cdef_pri_reg),
-        .sec_strength (cfg_sec_str),
-        .damping      (cfg_damping),
-        .cdef_bypass  (cfg_cdef_byp),
-        .out_valid    (cdef_valid_out),
-        .out_blk_8x8  (cdef_out_blk)
+        .clk             (clk),
+        .rst_n           (rst_n),
+        .in_valid        (cdef_valid_in),
+        .win_12x12       (win_12x12_flat),
+        .win_valid_12x12 (win_valid_12x12_flat),
+        .dir             (cdef_dir_reg),
+        .pri_strength    (cdef_pri_reg),
+        .sec_strength    (cur_sec_str),
+        .damping         (cfg_damping),
+        .cdef_bypass     (cfg_cdef_byp),
+        .out_valid       (cdef_valid_out),
+        .out_blk_8x8     (cdef_out_blk)
     );
 
     // 8-Row Writeback Shift Register (constant-index writes)
     reg [8*PIX_W-1:0] wb_sr [0:7];
 
     // -------------------------------------------------------------------------
-    // 16-Bank Intermediate CDEF-to-Wiener Frame BRAM (16 x 256 x 10-bit)
+    // 16-Bank Intermediate CDEF-to-Wiener Frame BRAM (16 x 1024 x 10-bit)
     // Stage 2 writes 8 pixels/cycle (banks 0..7 if blk_x[0]==0, 8..15 if 1).
     // Stage 3 reads 16 pixels/cycle across all 16 banks simultaneously.
     // -------------------------------------------------------------------------
-    wire [7:0]           wiener_rd_addr;
+    wire [9:0]           wiener_rd_addr;
     wire [16*PIX_W-1:0]  inter_rdata_flat;
-    wire                 wb_en = (top_state == TOP_WB_BLK);
-    wire [7:0]           wb_addr = {{blk_y, wb_row}, blk_x[2:1]};
+    wire                 wb_en   = (top_state == TOP_WB_BLK);
+    wire [9:0]           wb_addr = {{blk_y, wb_row}, blk_x[3:1]};
 
     generate
         for (gb = 0; gb < 16; gb = gb + 1) begin : gen_inter_bram
@@ -1625,8 +1804,8 @@ module av1_cdef_wiener #(
             wire [PIX_W-1:0] bank_wd = wb_sr[0][WB_IDX*PIX_W +: PIX_W];
             av1_sdp_ram #(
                 .WIDTH  (PIX_W),
-                .DEPTH  (256),
-                .ADDR_W (8)
+                .DEPTH  (1024),
+                .ADDR_W (10)
             ) u_inter_ram (
                 .clk     (clk),
                 .wr_en   (bank_we),
@@ -1643,7 +1822,7 @@ module av1_cdef_wiener #(
     // -------------------------------------------------------------------------
     reg                  wiener_start;
     wire                 wiener_wr_en;
-    wire [7:0]           wiener_wr_addr;
+    wire [9:0]           wiener_wr_addr;
     wire [16*PIX_W-1:0]  wiener_wr_data;
     wire                 wiener_done;
 
@@ -1655,6 +1834,8 @@ module av1_cdef_wiener #(
         .clk           (clk),
         .rst_n         (rst_n),
         .start         (wiener_start),
+        .cg_max        (wiener_cg_max),
+        .row_max       (wiener_row_max),
         .wiener_bypass (cfg_wiener_byp),
         .h0            (cfg_h0),
         .h1            (cfg_h1),
@@ -1671,34 +1852,36 @@ module av1_cdef_wiener #(
     );
 
     // -------------------------------------------------------------------------
-    // 16-Bank Output Restored Frame BRAM (16 x 256 x 10-bit)
-    // Stage 3 writes 16 pixels/cycle; host reads 1 pixel/cycle (1-cycle latency).
+    // 16-Bank Output Restored Frame BRAM (16 x 1024 x 10-bit)
+    // Stage 3 writes 16 pixels/cycle; host reads 8 pixels/cycle (1-cycle latency).
     // -------------------------------------------------------------------------
     wire [PIX_W-1:0] out_bank_rdata [0:15];
-    reg  [3:0]       out_rd_bank_d1;
+    reg              out_rd_hi_d1;
 
     always @(posedge clk) begin
-        out_rd_bank_d1 <= out_rd_addr[3:0];
+        out_rd_hi_d1 <= out_rd_addr[0];
     end
 
     generate
         for (gb = 0; gb < 16; gb = gb + 1) begin : gen_out_bram
             av1_sdp_ram #(
                 .WIDTH  (PIX_W),
-                .DEPTH  (256),
-                .ADDR_W (8)
+                .DEPTH  (1024),
+                .ADDR_W (10)
             ) u_out_ram (
                 .clk     (clk),
                 .wr_en   (wiener_wr_en),
                 .wr_addr (wiener_wr_addr),
                 .wr_data (wiener_wr_data[gb*PIX_W +: PIX_W]),
-                .rd_addr ({out_rd_addr[11:6], out_rd_addr[5:4]}),
+                .rd_addr ({out_rd_addr[10:4], out_rd_addr[3:1]}),
                 .rd_data (out_bank_rdata[gb])
             );
         end
+        for (gb = 0; gb < 8; gb = gb + 1) begin : gen_out_mux
+            assign out_rd_data[gb*PIX_W +: PIX_W] =
+                out_rd_hi_d1 ? out_bank_rdata[gb + 8] : out_bank_rdata[gb];
+        end
     endgenerate
-
-    assign out_rd_data = out_bank_rdata[out_rd_bank_d1];
 
     // -------------------------------------------------------------------------
     // Top-Level Control FSM
@@ -1708,9 +1891,12 @@ module av1_cdef_wiener #(
         if (!rst_n) begin
             top_state         <= TOP_IDLE;
             done              <= 1'b0;
-            blk_y             <= 3'd0;
-            blk_x             <= 3'd0;
-            blk_x_d1          <= 3'd0;
+            cfg_w16           <= 4'd4;
+            cfg_h8            <= 5'd8;
+            blk_y             <= 4'd0;
+            blk_x             <= 4'd0;
+            blk_x_d1          <= 4'd0;
+            fetch_y_valid_d1  <= 1'b0;
             win_step          <= 4'd0;
             wb_row            <= 3'd0;
             find_dir_valid_in <= 1'b0;
@@ -1718,8 +1904,6 @@ module av1_cdef_wiener #(
             cdef_dir_reg      <= 3'd0;
             cdef_pri_reg      <= 6'd0;
             wiener_start      <= 1'b0;
-            cfg_pri_str       <= 6'd0;
-            cfg_sec_str       <= 5'd0;
             cfg_damping       <= 4'd5;
             cfg_cdef_byp      <= 1'b0;
             cfg_wiener_byp    <= 1'b0;
@@ -1729,20 +1913,43 @@ module av1_cdef_wiener #(
             cfg_v0            <= {TAP_W{1'b0}};
             cfg_v1            <= {TAP_W{1'b0}};
             cfg_v2            <= {TAP_W{1'b0}};
-            for (ri = 0; ri < 12; ri = ri + 1) win_row_sr[ri] <= {(12*PIX_W){1'b0}};
-            for (ri = 0; ri < 8;  ri = ri + 1) wb_sr[ri]      <= {(8*PIX_W){1'b0}};
+            for (ri = 0; ri < 4;  ri = ri + 1) begin
+                sb_pri_str[ri] <= 6'd0;
+                sb_sec_str[ri] <= 5'd0;
+            end
+            for (ri = 0; ri < 12; ri = ri + 1) begin
+                win_row_sr[ri] <= {(12*PIX_W){1'b0}};
+                win_val_sr[ri] <= 12'd0;
+            end
+            for (ri = 0; ri < 8;  ri = ri + 1) wb_sr[ri] <= {(8*PIX_W){1'b0}};
         end else begin
             find_dir_valid_in <= 1'b0;
             cdef_valid_in     <= 1'b0;
             wiener_start      <= 1'b0;
             blk_x_d1          <= blk_x;
+            fetch_y_valid_d1  <= fetch_y_valid;
+
+            if (cdef_sb_wr_en) begin
+                case (cdef_sb_wr_addr)
+                    2'd0: begin sb_pri_str[0] <= cdef_pri_strength; sb_sec_str[0] <= cdef_sec_strength; end
+                    2'd1: begin sb_pri_str[1] <= cdef_pri_strength; sb_sec_str[1] <= cdef_sec_strength; end
+                    2'd2: begin sb_pri_str[2] <= cdef_pri_strength; sb_sec_str[2] <= cdef_sec_strength; end
+                    default: begin sb_pri_str[3] <= cdef_pri_strength; sb_sec_str[3] <= cdef_sec_strength; end
+                endcase
+            end
 
             case (top_state)
                 TOP_IDLE: begin
                     if (start) begin
                         done           <= 1'b0;
-                        cfg_pri_str    <= cdef_pri_strength;
-                        cfg_sec_str    <= cdef_sec_strength;
+                        cfg_w16        <= safe_w16;
+                        cfg_h8         <= safe_h8;
+                        if (!cdef_use_sb_tbl) begin
+                            for (ri = 0; ri < 4; ri = ri + 1) begin
+                                sb_pri_str[ri] <= cdef_pri_strength;
+                                sb_sec_str[ri] <= cdef_sec_strength;
+                            end
+                        end
                         cfg_damping    <= cdef_damping;
                         cfg_cdef_byp   <= cdef_bypass;
                         cfg_wiener_byp <= wiener_bypass;
@@ -1752,25 +1959,32 @@ module av1_cdef_wiener #(
                         cfg_v0         <= wiener_v0;
                         cfg_v1         <= wiener_v1;
                         cfg_v2         <= wiener_v2;
-                        blk_y          <= 3'd0;
-                        blk_x          <= 3'd0;
+                        blk_y          <= 4'd0;
+                        blk_x          <= 4'd0;
                         win_step       <= 4'd0;
                         top_state      <= TOP_LOAD_WIN;
                     end
                 end
 
                 TOP_LOAD_WIN: begin
-                    // Cycle win_step=0 issues read for wy=0;
-                    // Cycles win_step=1..12 latch wy=0..11 into shift register.
-                    if (win_step >= 4'd1) begin
-                        for (ri = 0; ri < 11; ri = ri + 1) begin
-                            win_row_sr[ri] <= win_row_sr[ri + 1];
-                        end
-                        win_row_sr[11] <= fetched_win_row;
-                    end
+                    // Direct constant-index write avoids shifting all 12 rows every cycle
+                    case (win_step)
+                        4'd1:  begin win_row_sr[0]  <= fetched_win_row; win_val_sr[0]  <= fetched_win_valid; end
+                        4'd2:  begin win_row_sr[1]  <= fetched_win_row; win_val_sr[1]  <= fetched_win_valid; end
+                        4'd3:  begin win_row_sr[2]  <= fetched_win_row; win_val_sr[2]  <= fetched_win_valid; end
+                        4'd4:  begin win_row_sr[3]  <= fetched_win_row; win_val_sr[3]  <= fetched_win_valid; end
+                        4'd5:  begin win_row_sr[4]  <= fetched_win_row; win_val_sr[4]  <= fetched_win_valid; end
+                        4'd6:  begin win_row_sr[5]  <= fetched_win_row; win_val_sr[5]  <= fetched_win_valid; end
+                        4'd7:  begin win_row_sr[6]  <= fetched_win_row; win_val_sr[6]  <= fetched_win_valid; end
+                        4'd8:  begin win_row_sr[7]  <= fetched_win_row; win_val_sr[7]  <= fetched_win_valid; end
+                        4'd9:  begin win_row_sr[8]  <= fetched_win_row; win_val_sr[8]  <= fetched_win_valid; end
+                        4'd10: begin win_row_sr[9]  <= fetched_win_row; win_val_sr[9]  <= fetched_win_valid; end
+                        4'd11: begin win_row_sr[10] <= fetched_win_row; win_val_sr[10] <= fetched_win_valid; end
+                        4'd12: begin win_row_sr[11] <= fetched_win_row; win_val_sr[11] <= fetched_win_valid; end
+                        default: ;
+                    endcase
 
                     if (win_step == 4'd12) begin
-                        // All 12 rows now reside in win_row_sr[0..11] on next cycle
                         find_dir_valid_in <= 1'b1;
                         top_state         <= TOP_FIND_DIR;
                     end else begin
@@ -1802,15 +2016,15 @@ module av1_cdef_wiener #(
                         wb_sr[ri] <= wb_sr[ri + 1];
                     end
                     if (wb_row == 3'd7) begin
-                        if (blk_x == 3'd7 && blk_y == 3'd7) begin
+                        if (blk_x == blk_x_max && blk_y == blk_y_max) begin
                             wiener_start <= 1'b1;
                             top_state    <= TOP_WIENER;
                         end else begin
-                            if (blk_x == 3'd7) begin
-                                blk_x <= 3'd0;
-                                blk_y <= blk_y + 3'd1;
+                            if (blk_x == blk_x_max) begin
+                                blk_x <= 4'd0;
+                                blk_y <= blk_y + 4'd1;
                             end else begin
-                                blk_x <= blk_x + 3'd1;
+                                blk_x <= blk_x + 4'd1;
                             end
                             win_step  <= 4'd0;
                             top_state <= TOP_LOAD_WIN;

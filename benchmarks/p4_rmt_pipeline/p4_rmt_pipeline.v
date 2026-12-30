@@ -3,7 +3,7 @@
 // Based on Bosshart et al., "Forwarding Metamorphosis: Fast Programmable
 // Match-Action Processing in Hardware for SDN", ACM SIGCOMM 2013.
 //
-// Pure Verilog-2005, 0 DSP multipliers, synchronous BRAMs, shallow LUT depth.
+// Pure Verilog-2005, portable behavioral RTL, synchronous BRAMs, shallow LUT depth.
 // 10-Stage Heterogeneous Switch Pipeline:
 //   Stage 0    : Wire-speed 64-bit AXI-Stream Parser (Eth/VLAN/IPv4/TCP/UDP/VXLAN)
 //   Stages 1..8: N_STAGES=8 Cascaded Reconfigurable Match-Action Stages
@@ -712,31 +712,16 @@ module p4_rmt_stage #(
     wire [23:0] cur_tp        = cur_m_state[39:16];
     wire [15:0] cur_last_tick = cur_m_state[15:0];
 
-    // Elapsed ticks & zero-multiplier 6-bit shift-add refill (saturates >= 64 ticks)
+    // Elapsed ticks & exact 16x16 token-bucket refill (clamped to CBS/PBS)
     wire [15:0] dt = global_tick - cur_last_tick;
-    wire        dt_sat = |dt[15:6];
+    wire [31:0] cir_refill = dt * m_cir_rate;
+    wire [31:0] pir_refill = dt * m_pir_rate;
 
-    wire [24:0] cir_add0 = dt[0] ? {9'd0, m_cir_rate}       : 25'd0;
-    wire [24:0] cir_add1 = dt[1] ? {8'd0, m_cir_rate, 1'b0} : 25'd0;
-    wire [24:0] cir_add2 = dt[2] ? {7'd0, m_cir_rate, 2'd0} : 25'd0;
-    wire [24:0] cir_add3 = dt[3] ? {6'd0, m_cir_rate, 3'd0} : 25'd0;
-    wire [24:0] cir_add4 = dt[4] ? {5'd0, m_cir_rate, 4'd0} : 25'd0;
-    wire [24:0] cir_add5 = dt[5] ? {4'd0, m_cir_rate, 5'd0} : 25'd0;
-    wire [24:0] cir_refill = (cir_add0 + cir_add1) + (cir_add2 + cir_add3) + (cir_add4 + cir_add5);
+    wire [32:0] tc_sum = {9'd0, cur_tc} + {1'b0, cir_refill};
+    wire [32:0] tp_sum = {9'd0, cur_tp} + {1'b0, pir_refill};
 
-    wire [24:0] pir_add0 = dt[0] ? {9'd0, m_pir_rate}       : 25'd0;
-    wire [24:0] pir_add1 = dt[1] ? {8'd0, m_pir_rate, 1'b0} : 25'd0;
-    wire [24:0] pir_add2 = dt[2] ? {7'd0, m_pir_rate, 2'd0} : 25'd0;
-    wire [24:0] pir_add3 = dt[3] ? {6'd0, m_pir_rate, 3'd0} : 25'd0;
-    wire [24:0] pir_add4 = dt[4] ? {5'd0, m_pir_rate, 4'd0} : 25'd0;
-    wire [24:0] pir_add5 = dt[5] ? {4'd0, m_pir_rate, 5'd0} : 25'd0;
-    wire [24:0] pir_refill = (pir_add0 + pir_add1) + (pir_add2 + pir_add3) + (pir_add4 + pir_add5);
-
-    wire [24:0] tc_sum = {1'b0, cur_tc} + cir_refill;
-    wire [24:0] tp_sum = {1'b0, cur_tp} + pir_refill;
-
-    wire [23:0] tc_refilled = ((dt_sat && (m_cir_rate != 16'd0)) || (tc_sum >= {1'b0, m_cbs})) ? m_cbs : tc_sum[23:0];
-    wire [23:0] tp_refilled = ((dt_sat && (m_pir_rate != 16'd0)) || (tp_sum >= {1'b0, m_pbs})) ? m_pbs : tp_sum[23:0];
+    wire [23:0] tc_refilled = (tc_sum >= {9'd0, m_cbs}) ? m_cbs : tc_sum[23:0];
+    wire [23:0] tp_refilled = (tp_sum >= {9'd0, m_pbs}) ? m_pbs : tp_sum[23:0];
 
     // RFC 2698 Two-Rate Three-Color Marker evaluation
     wire [23:0] pkt_b24 = {8'd0, (s4_pkt_bytes == 16'd0) ? 16'd64 : s4_pkt_bytes};
@@ -861,11 +846,11 @@ module p4_rmt_parser (
     output reg  [15:0]   vlan_pkt_cnt,
     output reg  [15:0]   vxlan_pkt_cnt
 );
-    reg [2:0]  beat_idx;
+    reg [3:0]  beat_idx;
     reg        in_pkt;
     reg        phv_emitted;
 
-    // Parsed fields accumulated across beats 0..6
+    // Parsed fields accumulated across header beats (beats 0..9 for IHL up to 15)
     reg [31:0] p0_dmac_hi;
     reg [31:0] p1_dmac_smac;
     reg [31:0] p2_smac_lo;
@@ -879,6 +864,7 @@ module p4_rmt_parser (
     reg [31:0] p9_l4_ports;
     reg [31:0] p10_l4_word1;
     reg [23:0] p11_vxlan_vni;
+    reg [15:0] p14_opt_csum;
     reg        f_vlan_v;
     reg        f_ipv4_v;
     reg        f_l4_v;
@@ -891,9 +877,33 @@ module p4_rmt_parser (
     assign fifo_wr_en   = beat_fire;
     assign fifo_wr_data = {rx_tlast, rx_tdata};
 
-    // Combinational next values so beat 6 (or early rx_tlast) launches complete PHV on that clock
+    // IPv4 option halfword 1's-complement accumulator (supports IHL 5..15, 0..40 option bytes)
+    wire [3:0]  ip_ihl       = p4_vihl_tos_len[27:24];
+    wire        has_ip_opts  = f_ipv4_v && (ip_ihl > 4'd5);
+    wire [5:0]  opt_start_hw = f_vlan_v ? 6'd19 : 6'd17;
+    wire [5:0]  opt_nhw      = has_ip_opts ? {1'b0, (ip_ihl - 4'd5), 1'b0} : 6'd0;
+    wire [5:0]  opt_end_hw   = opt_start_hw + opt_nhw;
+    wire [5:0]  opt_last_hw  = opt_end_hw - 6'd1;
+    wire [3:0]  opt_last_bt  = opt_last_hw[5:2];
+    wire [3:0]  launch_beat  = (has_ip_opts && (opt_last_bt > 4'd6)) ? opt_last_bt : 4'd6;
+
+    wire [5:0]  hw0_idx = {beat_idx, 2'd0};
+    wire [5:0]  hw1_idx = {beat_idx, 2'd1};
+    wire [5:0]  hw2_idx = {beat_idx, 2'd2};
+    wire [5:0]  hw3_idx = {beat_idx, 2'd3};
+
+    wire [15:0] ow0 = (has_ip_opts && (hw0_idx >= opt_start_hw) && (hw0_idx < opt_end_hw)) ? rx_tdata[63:48] : 16'd0;
+    wire [15:0] ow1 = (has_ip_opts && (hw1_idx >= opt_start_hw) && (hw1_idx < opt_end_hw)) ? rx_tdata[47:32] : 16'd0;
+    wire [15:0] ow2 = (has_ip_opts && (hw2_idx >= opt_start_hw) && (hw2_idx < opt_end_hw)) ? rx_tdata[31:16] : 16'd0;
+    wire [15:0] ow3 = (has_ip_opts && (hw3_idx >= opt_start_hw) && (hw3_idx < opt_end_hw)) ? rx_tdata[15:0]  : 16'd0;
+
+    wire [18:0] opt_beat_sum = {3'd0, p14_opt_csum} + {3'd0, ow0} + {3'd0, ow1} + {3'd0, ow2} + {3'd0, ow3};
+    wire [16:0] opt_fold1    = {1'b0, opt_beat_sum[15:0]} + {14'd0, opt_beat_sum[18:16]};
+    wire [15:0] opt_fold2    = opt_fold1[15:0] + {15'd0, opt_fold1[16]};
+
+    // Combinational next values so launch_beat (or early rx_tlast) launches complete PHV on that clock
     reg [31:0] n_p0, n_p1, n_p2, n_p4, n_p5, n_p6, n_p7, n_p8, n_p9, n_p10;
-    reg [15:0] n_etype, n_vlan_tci;
+    reg [15:0] n_etype, n_vlan_tci, n_opt_csum;
     reg [23:0] n_vni;
     reg        n_vlan_v, n_ipv4_v, n_l4_v, n_tcp_v, n_vxlan_v;
 
@@ -911,6 +921,7 @@ module p4_rmt_parser (
         n_p9       = p9_l4_ports;
         n_p10      = p10_l4_word1;
         n_vni      = p11_vxlan_vni;
+        n_opt_csum = (beat_idx >= 4'd4) ? opt_fold2 : p14_opt_csum;
         n_vlan_v   = f_vlan_v;
         n_ipv4_v   = f_ipv4_v;
         n_l4_v     = f_l4_v;
@@ -918,7 +929,7 @@ module p4_rmt_parser (
         n_vxlan_v  = f_vxlan_v;
 
         case (beat_idx)
-            3'd0: begin
+            4'd0: begin
                 n_p0       = rx_tdata[63:32];
                 n_p1       = rx_tdata[31:0];
                 n_p2       = 32'd0;
@@ -932,13 +943,14 @@ module p4_rmt_parser (
                 n_p9       = 32'd0;
                 n_p10      = 32'd0;
                 n_vni      = 24'd0;
+                n_opt_csum = 16'd0;
                 n_vlan_v   = 1'b0;
                 n_ipv4_v   = 1'b0;
                 n_l4_v     = 1'b0;
                 n_tcp_v    = 1'b0;
                 n_vxlan_v  = 1'b0;
             end
-            3'd1: begin
+            4'd1: begin
                 n_p2 = rx_tdata[63:32];
                 if (rx_tdata[31:16] == 16'h8100) begin
                     n_vlan_v   = 1'b1;
@@ -952,7 +964,7 @@ module p4_rmt_parser (
                     end
                 end
             end
-            3'd2: begin
+            4'd2: begin
                 if (f_vlan_v) begin
                     n_etype = rx_tdata[63:48];
                     if (rx_tdata[63:48] == 16'h0800) begin
@@ -964,24 +976,24 @@ module p4_rmt_parser (
                     n_p4[15:0]  = rx_tdata[63:48];
                     n_p5        = rx_tdata[47:16];
                     n_p6[31:16] = rx_tdata[15:0];
-                    n_l4_v      = (rx_tdata[7:0] == 8'd6) || (rx_tdata[7:0] == 8'd17);
-                    n_tcp_v     = (rx_tdata[7:0] == 8'd6);
+                    n_l4_v      = (ip_ihl == 4'd5) && ((rx_tdata[7:0] == 8'd6) || (rx_tdata[7:0] == 8'd17));
+                    n_tcp_v     = (ip_ihl == 4'd5) && (rx_tdata[7:0] == 8'd6);
                 end
             end
-            3'd3: begin
+            4'd3: begin
                 if (f_vlan_v && f_ipv4_v) begin
                     n_p5[15:0]  = rx_tdata[63:48];
                     n_p6        = rx_tdata[47:16];
                     n_p7[31:16] = rx_tdata[15:0];
-                    n_l4_v      = (rx_tdata[39:32] == 8'd6) || (rx_tdata[39:32] == 8'd17);
-                    n_tcp_v     = (rx_tdata[39:32] == 8'd6);
+                    n_l4_v      = (ip_ihl == 4'd5) && ((rx_tdata[39:32] == 8'd6) || (rx_tdata[39:32] == 8'd17));
+                    n_tcp_v     = (ip_ihl == 4'd5) && (rx_tdata[39:32] == 8'd6);
                 end else if (!f_vlan_v && f_ipv4_v) begin
                     n_p6[15:0]  = rx_tdata[63:48];
                     n_p7        = rx_tdata[47:16];
                     n_p8[31:16] = rx_tdata[15:0];
                 end
             end
-            3'd4: begin
+            4'd4: begin
                 if (f_vlan_v && f_ipv4_v) begin
                     n_p7[15:0] = rx_tdata[63:48];
                     n_p8       = rx_tdata[47:16];
@@ -997,7 +1009,7 @@ module p4_rmt_parser (
                     end
                 end
             end
-            3'd5: begin
+            4'd5: begin
                 if (f_vlan_v && f_l4_v) begin
                     n_p9[15:0] = rx_tdata[63:48];
                     n_p10      = rx_tdata[47:16];
@@ -1009,7 +1021,7 @@ module p4_rmt_parser (
                     end
                 end
             end
-            3'd6: begin
+            4'd6: begin
                 if (f_vlan_v && f_vxlan_v) begin
                     n_vni = rx_tdata[47:24];
                 end else if (!f_vlan_v && f_vxlan_v) begin
@@ -1022,14 +1034,14 @@ module p4_rmt_parser (
     end
 
     wire [15:0] calc_pkt_bytes = n_ipv4_v ? (n_p4[15:0] + (n_vlan_v ? 16'd18 : 16'd14)) : 16'd64;
-    wire [31:0] init_meta14    = {calc_pkt_bytes, 16'd0};
+    wire [31:0] init_meta14    = {calc_pkt_bytes, n_opt_csum};
     wire [31:0] init_meta15    = {8'd0, 8'd0, n_tcp_v, n_vxlan_v, n_l4_v, n_ipv4_v, n_vlan_v, 1'b0, 2'd0, 8'd0};
 
-    wire launch_now = beat_fire && !phv_emitted && ((beat_idx == 3'd6) || rx_tlast);
+    wire launch_now = beat_fire && !phv_emitted && ((beat_idx == launch_beat) || rx_tlast);
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            beat_idx          <= 3'd0;
+            beat_idx          <= 4'd0;
             in_pkt            <= 1'b0;
             phv_emitted       <= 1'b0;
             p0_dmac_hi        <= 32'd0;
@@ -1045,6 +1057,7 @@ module p4_rmt_parser (
             p9_l4_ports       <= 32'd0;
             p10_l4_word1      <= 32'd0;
             p11_vxlan_vni     <= 24'd0;
+            p14_opt_csum      <= 16'd0;
             f_vlan_v          <= 1'b0;
             f_ipv4_v          <= 1'b0;
             f_l4_v            <= 1'b0;
@@ -1074,6 +1087,7 @@ module p4_rmt_parser (
                 p9_l4_ports       <= n_p9;
                 p10_l4_word1      <= n_p10;
                 p11_vxlan_vni     <= n_vni;
+                p14_opt_csum      <= n_opt_csum;
                 f_vlan_v          <= n_vlan_v;
                 f_ipv4_v          <= n_ipv4_v;
                 f_l4_v            <= n_l4_v;
@@ -1111,12 +1125,12 @@ module p4_rmt_parser (
 
                 if (rx_tlast) begin
                     in_pkt      <= 1'b0;
-                    beat_idx    <= 3'd0;
+                    beat_idx    <= 4'd0;
                     phv_emitted <= 1'b0;
                 end else begin
                     in_pkt      <= 1'b1;
                     phv_emitted <= phv_emitted || launch_now;
-                    if (beat_idx != 3'd7) beat_idx <= beat_idx + 3'd1;
+                    if (beat_idx != 4'd15) beat_idx <= beat_idx + 4'd1;
                 end
             end
         end
@@ -1135,17 +1149,18 @@ module p4_rmt_ipv4_csum (
     output reg  [511:0] out_phv
 );
     wire        ipv4_v = in_phv[15*32 + 12];
-    wire [15:0] w0 = in_phv[4*32 + 16 +: 16];
-    wire [15:0] w1 = in_phv[4*32 +  0 +: 16];
-    wire [15:0] w2 = in_phv[5*32 + 16 +: 16];
-    wire [15:0] w3 = in_phv[5*32 +  0 +: 16];
-    wire [15:0] w4 = in_phv[6*32 + 16 +: 16];
-    wire [15:0] w6 = in_phv[7*32 + 16 +: 16];
-    wire [15:0] w7 = in_phv[7*32 +  0 +: 16];
-    wire [15:0] w8 = in_phv[8*32 + 16 +: 16];
-    wire [15:0] w9 = in_phv[8*32 +  0 +: 16];
+    wire [15:0] w0    = in_phv[4*32 + 16 +: 16];
+    wire [15:0] w1    = in_phv[4*32 +  0 +: 16];
+    wire [15:0] w2    = in_phv[5*32 + 16 +: 16];
+    wire [15:0] w3    = in_phv[5*32 +  0 +: 16];
+    wire [15:0] w4    = in_phv[6*32 + 16 +: 16];
+    wire [15:0] w6    = in_phv[7*32 + 16 +: 16];
+    wire [15:0] w7    = in_phv[7*32 +  0 +: 16];
+    wire [15:0] w8    = in_phv[8*32 + 16 +: 16];
+    wire [15:0] w9    = in_phv[8*32 +  0 +: 16];
+    wire [15:0] w_opt = in_phv[14*32 + 0 +: 16];
 
-    wire [17:0] sum_a = {2'd0, w0} + {2'd0, w1} + {2'd0, w2};
+    wire [17:0] sum_a = {2'd0, w0} + {2'd0, w1} + {2'd0, w2} + {2'd0, w_opt};
     wire [17:0] sum_b = {2'd0, w3} + {2'd0, w4} + {2'd0, w6};
     wire [17:0] sum_c = {2'd0, w7} + {2'd0, w8} + {2'd0, w9};
     wire [19:0] sum20 = {2'd0, sum_a} + {2'd0, sum_b} + {2'd0, sum_c};

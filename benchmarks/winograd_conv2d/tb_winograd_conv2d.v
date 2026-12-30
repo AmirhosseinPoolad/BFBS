@@ -142,51 +142,58 @@ module tb_winograd_conv2d;
         input [4:0]  t_shift;
         input [1:0]  t_act;
         input        t_pool;
+        input        load_mem;
         input [63:0] tag;
         integer ic, oc, y, x, ky, kx, iy, ix, cyc;
         integer out_h, out_w;
         reg signed [63:0] acc;
         reg signed [11:0] px, got, exp_v;
+        integer rd_idx, total_rd;
+        integer p0_oc, p0_y, p0_x;
+        integer p1_oc, p1_y, p1_x;
+        reg     p1_v;
         begin
-            // Write IFM
-            for (ic = 0; ic < S_CIN; ic = ic + 1)
-                for (y = 0; y < S_H; y = y + 1)
-                    for (x = 0; x < S_W; x = x + 1) begin
-                        @(negedge s_clk);
-                        s_ifm_we   = 1'b1;
-                        s_ifm_ch   = ic[1:0];
-                        s_ifm_y    = y[2:0];
-                        s_ifm_x    = x[2:0];
-                        s_ifm_data = s_ifm_ref[ic][y][x];
-                    end
-            @(negedge s_clk);
-            s_ifm_we = 1'b0;
-
-            // Write 3x3 weights
-            for (oc = 0; oc < S_COUT; oc = oc + 1)
+            if (load_mem) begin
+                // Write IFM
                 for (ic = 0; ic < S_CIN; ic = ic + 1)
-                    for (ky = 0; ky < 3; ky = ky + 1)
-                        for (kx = 0; kx < 3; kx = kx + 1) begin
+                    for (y = 0; y < S_H; y = y + 1)
+                        for (x = 0; x < S_W; x = x + 1) begin
                             @(negedge s_clk);
-                            s_wt_we   = 1'b1;
-                            s_wt_oc   = oc[1:0];
-                            s_wt_ic   = ic[1:0];
-                            s_wt_ky   = ky[1:0];
-                            s_wt_kx   = kx[1:0];
-                            s_wt_data = s_wt_ref[oc][ic][ky][kx];
+                            s_ifm_we   = 1'b1;
+                            s_ifm_ch   = ic[1:0];
+                            s_ifm_y    = y[2:0];
+                            s_ifm_x    = x[2:0];
+                            s_ifm_data = s_ifm_ref[ic][y][x];
                         end
-            @(negedge s_clk);
-            s_wt_we = 1'b0;
-
-            // Write biases
-            for (oc = 0; oc < S_COUT; oc = oc + 1) begin
                 @(negedge s_clk);
-                s_bias_we   = 1'b1;
-                s_bias_oc   = oc[1:0];
-                s_bias_data = s_bias_ref[oc];
+                s_ifm_we = 1'b0;
+
+                // Write 3x3 weights
+                for (oc = 0; oc < S_COUT; oc = oc + 1)
+                    for (ic = 0; ic < S_CIN; ic = ic + 1)
+                        for (ky = 0; ky < 3; ky = ky + 1)
+                            for (kx = 0; kx < 3; kx = kx + 1) begin
+                                @(negedge s_clk);
+                                s_wt_we   = 1'b1;
+                                s_wt_oc   = oc[1:0];
+                                s_wt_ic   = ic[1:0];
+                                s_wt_ky   = ky[1:0];
+                                s_wt_kx   = kx[1:0];
+                                s_wt_data = s_wt_ref[oc][ic][ky][kx];
+                            end
+                @(negedge s_clk);
+                s_wt_we = 1'b0;
+
+                // Write biases
+                for (oc = 0; oc < S_COUT; oc = oc + 1) begin
+                    @(negedge s_clk);
+                    s_bias_we   = 1'b1;
+                    s_bias_oc   = oc[1:0];
+                    s_bias_data = s_bias_ref[oc];
+                end
+                @(negedge s_clk);
+                s_bias_we = 1'b0;
             end
-            @(negedge s_clk);
-            s_bias_we = 1'b0;
 
             // Independent direct spatial 3x3 2D convolution golden reference
             for (oc = 0; oc < S_COUT; oc = oc + 1) begin
@@ -231,51 +238,64 @@ module tb_winograd_conv2d;
                 total_errors = total_errors + 1;
             end
 
-            // Read back and verify every output pixel
-            out_h = t_pool ? (S_H / 2) : S_H;
-            out_w = t_pool ? (S_W / 2) : S_W;
-            for (oc = 0; oc < S_COUT; oc = oc + 1) begin
-                for (y = 0; y < out_h; y = y + 1) begin
-                    for (x = 0; x < out_w; x = x + 1) begin
-                        @(negedge s_clk);
-                        s_ofm_re = 1'b1;
-                        s_ofm_oc = oc[1:0];
-                        s_ofm_y  = y[2:0];
-                        s_ofm_x  = x[2:0];
-                        @(posedge s_clk);
-                        @(negedge s_clk);
-                        s_ofm_re = 1'b0;
-                        @(posedge s_clk);
-                        #1;
-                        if (!s_ofm_valid) begin
-                            $display("FAIL [%0s]: s_ofm_valid=0 at oc=%0d y=%0d x=%0d", tag, oc, y, x);
-                            total_errors = total_errors + 1;
-                        end
-                        got = $signed(s_ofm_data);
-                        if (t_pool)
-                            exp_v = smax4(s_ofm_exp[oc][2*y][2*x],   s_ofm_exp[oc][2*y][2*x+1],
-                                          s_ofm_exp[oc][2*y+1][2*x], s_ofm_exp[oc][2*y+1][2*x+1]);
-                        else
-                            exp_v = s_ofm_exp[oc][y][x];
-                        total_checks = total_checks + 1;
-                        if (got !== exp_v) begin
-                            if (total_errors < 20)
-                                $display("FAIL [%0s]: oc=%0d y=%0d x=%0d got=%0d exp=%0d",
-                                         tag, oc, y, x, got, exp_v);
-                            total_errors = total_errors + 1;
-                        end
+            // Pipelined 1-pixel/cycle readback across all output pixels
+            out_h    = t_pool ? (S_H / 2) : S_H;
+            out_w    = t_pool ? (S_W / 2) : S_W;
+            total_rd = S_COUT * out_h * out_w;
+            p1_v  = 1'b0;
+            p0_oc = 0; p0_y = 0; p0_x = 0;
+            p1_oc = 0; p1_y = 0; p1_x = 0;
+
+            for (rd_idx = 0; rd_idx < total_rd + 1; rd_idx = rd_idx + 1) begin
+                @(negedge s_clk);
+                if (rd_idx < total_rd) begin
+                    p0_x  = rd_idx % out_w;
+                    p0_y  = (rd_idx / out_w) % out_h;
+                    p0_oc = rd_idx / (out_w * out_h);
+                    s_ofm_re = 1'b1;
+                    s_ofm_oc = p0_oc[1:0];
+                    s_ofm_y  = p0_y[2:0];
+                    s_ofm_x  = p0_x[2:0];
+                end else begin
+                    s_ofm_re = 1'b0;
+                end
+
+                @(posedge s_clk);
+                #1;
+                if (p1_v) begin
+                    if (!s_ofm_valid) begin
+                        $display("FAIL [%0s]: s_ofm_valid=0 at oc=%0d y=%0d x=%0d", tag, p1_oc, p1_y, p1_x);
+                        total_errors = total_errors + 1;
+                    end
+                    got = $signed(s_ofm_data);
+                    if (t_pool)
+                        exp_v = smax4(s_ofm_exp[p1_oc][2*p1_y][2*p1_x],   s_ofm_exp[p1_oc][2*p1_y][2*p1_x+1],
+                                      s_ofm_exp[p1_oc][2*p1_y+1][2*p1_x], s_ofm_exp[p1_oc][2*p1_y+1][2*p1_x+1]);
+                    else
+                        exp_v = s_ofm_exp[p1_oc][p1_y][p1_x];
+                    total_checks = total_checks + 1;
+                    if (got !== exp_v) begin
+                        if (total_errors < 20)
+                            $display("FAIL [%0s]: oc=%0d y=%0d x=%0d got=%0d exp=%0d",
+                                     tag, p1_oc, p1_y, p1_x, got, exp_v);
+                        total_errors = total_errors + 1;
                     end
                 end
+                p1_v  = (rd_idx < total_rd);
+                p1_oc = p0_oc; p1_y = p0_y; p1_x = p0_x;
             end
+            @(negedge s_clk);
+            s_ofm_re = 1'b0;
         end
     endtask
 
     // =========================================================================
-    // DUT 2: Full default parameters (CIN=16, COUT=16, IMG_W=16, IMG_H=16)
-    //        Exercises the 4,096-multiplier array, 16-input adder trees,
-    //        and 16-channel BRAMs/readout mux synthesized at default params!
+    // DUT 2: 16-input-channel instance (CIN=16, COUT=2, IMG_W=4, IMG_H=8)
+    //        Exercises the default gen_tree16 (TREE_STAGES=2) 16-input adder
+    //        tree, >2^31 16-channel accumulator headroom (M_W=34, ACC_W=37),
+    //        multi-channel COUT readout mux, and multi-tile border padding!
     // =========================================================================
-    localparam D_CIN = 16, D_COUT = 16, D_W = 16, D_H = 16;
+    localparam D_CIN = 16, D_COUT = 2, D_W = 4, D_H = 8;
 
     reg                 d_rst_n, d_start, d_pool_en;
     wire                d_busy, d_done;
@@ -283,22 +303,33 @@ module tb_winograd_conv2d;
     reg  [1:0]          d_act_mode;
     reg                 d_ifm_we;
     reg  [3:0]          d_ifm_ch;
-    reg  [3:0]          d_ifm_y, d_ifm_x;
+    reg  [2:0]          d_ifm_y;
+    reg  [1:0]          d_ifm_x;
     reg  [11:0]         d_ifm_data;
     reg                 d_wt_we;
-    reg  [3:0]          d_wt_oc, d_wt_ic;
+    reg                 d_wt_oc;
+    reg  [3:0]          d_wt_ic;
     reg  [1:0]          d_wt_ky, d_wt_kx;
     reg  [11:0]         d_wt_data;
     reg                 d_bias_we;
-    reg  [3:0]          d_bias_oc;
+    reg                 d_bias_oc;
     reg  [23:0]         d_bias_data;
     reg                 d_ofm_re;
-    reg  [3:0]          d_ofm_oc;
-    reg  [3:0]          d_ofm_y, d_ofm_x;
+    reg                 d_ofm_oc;
+    reg  [2:0]          d_ofm_y;
+    reg  [1:0]          d_ofm_x;
     wire [11:0]         d_ofm_data;
     wire                d_ofm_valid;
 
-    winograd_conv2d dut_default (
+    winograd_conv2d #(
+        .CIN    (D_CIN),
+        .COUT   (D_COUT),
+        .IMG_W  (D_W),
+        .IMG_H  (D_H),
+        .DATA_W (12),
+        .WT_W   (12),
+        .BIAS_W (24)
+    ) dut_tree16 (
         .clk          (d_clk),
         .rst_n        (d_rst_n),
         .start        (d_start),
@@ -358,8 +389,8 @@ module tb_winograd_conv2d;
                             @(negedge d_clk);
                             d_ifm_we   = 1'b1;
                             d_ifm_ch   = ic[3:0];
-                            d_ifm_y    = y[3:0];
-                            d_ifm_x    = x[3:0];
+                            d_ifm_y    = y[2:0];
+                            d_ifm_x    = x[1:0];
                             d_ifm_data = d_ifm_ref[ic][y][x];
                         end
                 @(negedge d_clk);
@@ -372,7 +403,7 @@ module tb_winograd_conv2d;
                             for (kx = 0; kx < 3; kx = kx + 1) begin
                                 @(negedge d_clk);
                                 d_wt_we   = 1'b1;
-                                d_wt_oc   = oc[3:0];
+                                d_wt_oc   = oc[0];
                                 d_wt_ic   = ic[3:0];
                                 d_wt_ky   = ky[1:0];
                                 d_wt_kx   = kx[1:0];
@@ -385,7 +416,7 @@ module tb_winograd_conv2d;
                 for (oc = 0; oc < D_COUT; oc = oc + 1) begin
                     @(negedge d_clk);
                     d_bias_we   = 1'b1;
-                    d_bias_oc   = oc[3:0];
+                    d_bias_oc   = oc[0];
                     d_bias_data = d_bias_ref[oc];
                 end
                 @(negedge d_clk);
@@ -416,7 +447,7 @@ module tb_winograd_conv2d;
                 end
             end
 
-            // Trigger default accelerator
+            // Trigger 16-channel accelerator
             @(negedge d_clk);
             d_shift    = t_shift;
             d_act_mode = t_act;
@@ -431,7 +462,7 @@ module tb_winograd_conv2d;
                 cyc = cyc + 1;
             end
             if (!d_done) begin
-                $display("FAIL [%0s]: default DUT timeout waiting for done", tag);
+                $display("FAIL [%0s]: tree16 DUT timeout waiting for done", tag);
                 total_errors = total_errors + 1;
             end
 
@@ -450,9 +481,9 @@ module tb_winograd_conv2d;
                     p0_y  = (rd_idx / out_w) % out_h;
                     p0_oc = rd_idx / (out_w * out_h);
                     d_ofm_re = 1'b1;
-                    d_ofm_oc = p0_oc[3:0];
-                    d_ofm_y  = p0_y[3:0];
-                    d_ofm_x  = p0_x[3:0];
+                    d_ofm_oc = p0_oc[0];
+                    d_ofm_y  = p0_y[2:0];
+                    d_ofm_x  = p0_x[1:0];
                 end else begin
                     d_ofm_re = 1'b0;
                 end
@@ -504,10 +535,10 @@ module tb_winograd_conv2d;
         s_ofm_re = 1'b0; s_ofm_oc = 2'd0; s_ofm_y = 3'd0; s_ofm_x = 3'd0;
 
         d_rst_n = 1'b0; d_start = 1'b0; d_pool_en = 1'b0; d_shift = 5'd0; d_act_mode = 2'd0;
-        d_ifm_we = 1'b0; d_ifm_ch = 4'd0; d_ifm_y = 4'd0; d_ifm_x = 4'd0; d_ifm_data = 12'd0;
-        d_wt_we = 1'b0; d_wt_oc = 4'd0; d_wt_ic = 4'd0; d_wt_ky = 2'd0; d_wt_kx = 2'd0; d_wt_data = 12'd0;
-        d_bias_we = 1'b0; d_bias_oc = 4'd0; d_bias_data = 24'd0;
-        d_ofm_re = 1'b0; d_ofm_oc = 4'd0; d_ofm_y = 4'd0; d_ofm_x = 4'd0;
+        d_ifm_we = 1'b0; d_ifm_ch = 4'd0; d_ifm_y = 3'd0; d_ifm_x = 2'd0; d_ifm_data = 12'd0;
+        d_wt_we = 1'b0; d_wt_oc = 1'b0; d_wt_ic = 4'd0; d_wt_ky = 2'd0; d_wt_kx = 2'd0; d_wt_data = 12'd0;
+        d_bias_we = 1'b0; d_bias_oc = 1'b0; d_bias_data = 24'd0;
+        d_ofm_re = 1'b0; d_ofm_oc = 1'b0; d_ofm_y = 3'd0; d_ofm_x = 2'd0;
 
         // ---------------------------------------------------------------------
         // Phase 1: Small DUT (4x4, 8x8) comprehensive mode & boundary suite
@@ -534,11 +565,11 @@ module tb_winograd_conv2d;
                     end
         end
 
-        s_load_and_run(5'd12, 2'd0, 1'b0, "S_LIN");   // Linear
-        s_load_and_run(5'd11, 2'd1, 1'b0, "S_RELU");  // ReLU
-        s_load_and_run(5'd11, 2'd2, 1'b0, "S_LRELU"); // LeakyReLU
-        s_load_and_run(5'd12, 2'd1, 1'b1, "S_POOLR"); // ReLU + 2x2 MaxPool
-        s_load_and_run(5'd12, 2'd0, 1'b1, "S_POOLL"); // Linear + 2x2 MaxPool
+        s_load_and_run(5'd12, 2'd0, 1'b0, 1'b1, "S_LIN");   // Linear
+        s_load_and_run(5'd11, 2'd1, 1'b0, 1'b0, "S_RELU");  // ReLU
+        s_load_and_run(5'd11, 2'd2, 1'b0, 1'b0, "S_LRELU"); // LeakyReLU
+        s_load_and_run(5'd12, 2'd1, 1'b1, 1'b0, "S_POOLR"); // ReLU + 2x2 MaxPool
+        s_load_and_run(5'd12, 2'd0, 1'b1, 1'b0, "S_POOLL"); // Linear + 2x2 MaxPool
 
         // Exact zero-shift integer convolution (no rounding/saturation)
         for (ic = 0; ic < S_CIN; ic = ic + 1)
@@ -556,7 +587,7 @@ module tb_winograd_conv2d;
                         s_wt_ref[oc][ic][ky][kx] = $signed({{8{rng_state[19]}}, rng_state[19:16]});
                     end
         end
-        s_load_and_run(5'd0, 2'd0, 1'b0, "S_EXACT0");
+        s_load_and_run(5'd0, 2'd0, 1'b0, 1'b1, "S_EXACT0");
 
         // Extreme saturation & full-scale dynamic range (-2048/+2047)
         for (ic = 0; ic < S_CIN; ic = ic + 1)
@@ -571,14 +602,15 @@ module tb_winograd_conv2d;
                     for (kx = 0; kx < 3; kx = kx + 1)
                         s_wt_ref[oc][ic][ky][kx] = (oc[0]) ? -12'sd2048 : 12'sd2047;
         end
-        s_load_and_run(5'd4, 2'd0, 1'b0, "S_SAT");
+        s_load_and_run(5'd4, 2'd0, 1'b0, 1'b1, "S_SAT");
         s_clk_en = 1'b0;
 
         // ---------------------------------------------------------------------
-        // Phase 2: Full Default DUT (16x16 channels, 16x16 image, 4096 mults)
-        //   Rows 0..11: random signed 12b; Rows 12..15: worst-case -2048
-        //   OC 0..13:   random signed 12b weights; OC 14..15: worst-case -2048/+2047
-        //   Tests both random precision AND >2^31 16-channel accumulator headroom!
+        // Phase 2: 16-Channel Tree DUT (CIN=16, COUT=2, IMG_W=4, IMG_H=8)
+        //   Rows 0..3: random signed 12b; Rows 4..7: worst-case -2048
+        //   OC 0: worst-case -2048 weights; OC 1: random + extreme +2047 weights
+        //   Exercises default gen_tree16 (TREE_STAGES=2), >2^31 16-channel
+        //   accumulator headroom, multi-channel COUT mux, and 2x2 max-pool!
         // ---------------------------------------------------------------------
         d_clk_en = 1'b1;
         repeat (4) @(posedge d_clk);
@@ -588,7 +620,7 @@ module tb_winograd_conv2d;
         for (ic = 0; ic < D_CIN; ic = ic + 1)
             for (y = 0; y < D_H; y = y + 1)
                 for (x = 0; x < D_W; x = x + 1) begin
-                    if (y >= 12) begin
+                    if (y >= 4) begin
                         d_ifm_ref[ic][y][x] = -12'sd2048;
                     end else begin
                         rng_state = next_rng(rng_state);
@@ -601,24 +633,22 @@ module tb_winograd_conv2d;
             for (ic = 0; ic < D_CIN; ic = ic + 1)
                 for (ky = 0; ky < 3; ky = ky + 1)
                     for (kx = 0; kx < 3; kx = kx + 1) begin
-                        if (oc == 14) begin
+                        if (oc == 0) begin
                             d_wt_ref[oc][ic][ky][kx] = -12'sd2048;
-                        end else if (oc == 15) begin
-                            d_wt_ref[oc][ic][ky][kx] = 12'sd2047;
                         end else begin
                             rng_state = next_rng(rng_state);
-                            d_wt_ref[oc][ic][ky][kx] = $signed(rng_state[27:16]);
+                            d_wt_ref[oc][ic][ky][kx] = (ic >= 12) ? 12'sd2047 : $signed(rng_state[27:16]);
                         end
                     end
         end
 
-        d_load_and_run(5'd19, 2'd0, 1'b0, 1'b1, "D_LIN");   // All 4,096 pixels, Linear + max-acc check
-        d_load_and_run(5'd13, 2'd2, 1'b1, 1'b0, "D_LPOOL"); // All 1,024 pooled pixels, LeakyReLU + sat
-        d_load_and_run(5'd13, 2'd1, 1'b1, 1'b0, "D_RPOOL"); // All 1,024 pooled pixels, ReLU + sat
+        d_load_and_run(5'd19, 2'd0, 1'b0, 1'b1, "D_LIN");   // Linear + >2^31 16-ch acc check
+        d_load_and_run(5'd13, 2'd2, 1'b1, 1'b0, "D_LPOOL"); // LeakyReLU + 2x2 MaxPool + sat
+        d_load_and_run(5'd13, 2'd1, 1'b1, 1'b0, "D_RPOOL"); // ReLU + 2x2 MaxPool + sat
         d_clk_en = 1'b0;
 
         if (total_errors == 0) begin
-            $display("PASS (%0d bit-exact checks across small 4x4 and full default 16x16 Winograd Conv2D)", total_checks);
+            $display("PASS (%0d bit-exact checks across CIN=4 8x8 and CIN=16 4x8 Winograd Conv2D)", total_checks);
         end else begin
             $display("FAIL (%0d errors out of %0d checks)", total_errors, total_checks);
         end

@@ -1,9 +1,12 @@
 // =============================================================================
 // gpu_tile_raster_pipe.v
-// Tile-Based Deferred Rendering (TBDR) 3D Graphics Rasterization & Multi-Light
+// Tile-Based Immediate-Mode (Forward) 3D Graphics Rasterization & Multi-Light
 // Energy-Conserving Blinn-Phong / Schlick-Fresnel Shading Pipeline
 // Pure Verilog-2005, signed Q4.12 / Q8.8 fixed-point, 64x64 framebuffer (4x4
 // tiles of 16x16 pixels), 64-pixel (8x8 super-quad) parallel rasterizer/shader.
+// Note: Uses perspective-divided vertex positions (1/w) with screen-space
+// affine barycentric interpolation for depth/normals/UVs/vertex colors, and
+// immediate per-tile forward shading after Early-Z/stencil testing.
 // =============================================================================
 
 // -----------------------------------------------------------------------------
@@ -306,9 +309,9 @@ module gpu_vertex_setup (
     wire signed [15:0] ndc_y_s = sat_ndc(ndc_py[39:12]);
     wire signed [15:0] ndc_z_s = sat_ndc(ndc_pz[39:12]);
 
-    wire signed [16:0] sx_tmp  = ({ndc_x_s[15], ndc_x_s} + 17'sd4096) >>> 5;
-    wire signed [16:0] sy_tmp  = (17'sd4096 - {ndc_y_s[15], ndc_y_s}) >>> 5;
-    wire signed [19:0] sz_tmp  = ({ {4{ndc_z_s[15]}}, ndc_z_s } + 20'sd4096) <<< 3;
+    wire signed [16:0] sx_tmp  = ($signed({ndc_x_s[15], ndc_x_s}) + 17'sd4096) >>> 5;
+    wire signed [16:0] sy_tmp  = (17'sd4096 - $signed({ndc_y_s[15], ndc_y_s})) >>> 5;
+    wire signed [19:0] sz_tmp  = ($signed({{4{ndc_z_s[15]}}, ndc_z_s}) + 20'sd4096) <<< 3;
     wire        [15:0] sz_clmp = (sz_tmp <= 20'sd0) ? 16'd0 :
                                  (sz_tmp >= 20'sd65535) ? 16'd65535 : sz_tmp[15:0];
 
@@ -2159,7 +2162,7 @@ endmodule
 
 // -----------------------------------------------------------------------------
 // Top-Level Module: gpu_tile_raster_pipe (< 150 I/O pins)
-// Integrates all 5 Heterogeneous TBDR GPU Subsystems + 64x64 Framebuffer BRAM
+// Integrates all 5 Heterogeneous Tile-Based GPU Subsystems + 64x64 Framebuffer BRAM
 // -----------------------------------------------------------------------------
 module gpu_tile_raster_pipe (
     input  wire        clk,
@@ -2557,7 +2560,7 @@ module gpu_tile_raster_pipe (
     assign rd_b = fb_rdata[ 7: 0];
 
     // -------------------------------------------------------------------------
-    // Top-Level TBDR Tile Scheduler & Pipeline Sequencer FSM
+    // Top-Level Tile-Based Scheduler & Pipeline Sequencer FSM
     // -------------------------------------------------------------------------
     localparam [3:0]
         F_IDLE       = 4'd0,

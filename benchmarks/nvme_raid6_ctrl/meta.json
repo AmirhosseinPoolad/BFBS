@@ -4,5 +4,5 @@
   "language": "Verilog",
   "description": "18-drive RAID-6 (GF(2^8) 0x11D P+Q Reed-Solomon) storage stripe controller with 64-byte parallel dual-erasure reconstruction, silent-corruption drive localization, RMW parity updates, and CRC-32C DIF protection",
   "verified": true,
-  "notes": "Verified at default N_DATA=16, STRIPE_BYTES=64, CACHE_LINES=256 against independent bit-serial GF(2^8) and CRC-32C (0x82F63B78) golden models across multi-stripe encode/verify, single-drive recovery (data/P/Q), silent-corruption drive-ID localization and recovery, all 4 dual-drive recovery cases (DD/DP/DQ/PQ), partial-stripe RMW updates, and argument validation"
+  "notes": "Verified at default N_DATA=16, STRIPE_BYTES=64, CACHE_LINES=256 against independent bit-serial GF(2^8) and CRC-32C (0x82F63B78) golden models across multi-stripe encode/verify, single-drive recovery (data/P/Q), silent-corruption drive-ID localization and recovery, all 4 dual-drive recovery cases (DD/DP/DQ/PQ), partial-stripe RMW updates, plain-write+RMW dirty preservation, surviving-drive bad-CRC abort on RECOVER_1/RECOVER_2/RMW, unwritten-stripe recovery rejection, and argument validation"
 }

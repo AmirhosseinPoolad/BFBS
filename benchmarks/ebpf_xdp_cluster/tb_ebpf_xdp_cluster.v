@@ -54,7 +54,15 @@ module tb_ebpf_xdp_cluster;
     localparam [7:0] OP_ALU32_MUL_X  = 8'h2C, OP_ALU32_NEG    = 8'h84;
     localparam [7:0] OP_ALU32_MOV_K  = 8'hB4, OP_ALU32_MOV_X  = 8'hBC;
     localparam [7:0] OP_ALU32_ARSH_K = 8'hC4;
+    localparam [7:0] OP_END_LE       = 8'hD4;
     localparam [7:0] OP_END_BE       = 8'hDC;
+
+    // Unsupported opcodes (tested to verify clean fault -> XDP_ABORTED)
+    localparam [7:0] OP_ALU64_DIV_K  = 8'h37;
+    localparam [7:0] OP_ALU32_MOD_K  = 8'h94;
+    localparam [7:0] OP_JMP32_JEQ_K  = 8'h16;
+    localparam [7:0] OP_LD_IMM64     = 8'h18;
+    localparam [7:0] OP_STX_ATOMIC   = 8'hDB;
 
     localparam [7:0] OP_JMP_JA       = 8'h05;
     localparam [7:0] OP_JMP_JEQ_K    = 8'h15, OP_JMP_JEQ_X    = 8'h1D;
@@ -63,7 +71,7 @@ module tb_ebpf_xdp_cluster;
     localparam [7:0] OP_JMP_JSET_K   = 8'h45;
     localparam [7:0] OP_JMP_JNE_K    = 8'h55, OP_JMP_JNE_X    = 8'h5D;
     localparam [7:0] OP_JMP_JSGT_K   = 8'h65, OP_JMP_JSGT_X   = 8'h6D;
-    localparam [7:0] OP_JMP_JSGE_K   = 8'h75;
+    localparam [7:0] OP_JMP_JSGE_K   = 8'h75, OP_JMP_JSGE_X   = 8'h7D;
     localparam [7:0] OP_JMP_CALL     = 8'h85;
     localparam [7:0] OP_JMP_EXIT     = 8'h95;
     localparam [7:0] OP_JMP_JLT_K    = 8'hA5, OP_JMP_JLT_X    = 8'hAD;
@@ -383,13 +391,22 @@ module tb_ebpf_xdp_cluster;
                 end else if (cls == 3'h4) begin // ALU32 / END
                     if (op4 == 4'hD) begin
                         a = sw_reg[dst];
-                        case (imm)
-                            32'd16: res = {48'd0, a[7:0], a[15:8]};
-                            32'd32: res = {32'd0, a[7:0], a[15:8], a[23:16], a[31:24]};
-                            32'd64: res = {a[7:0], a[15:8], a[23:16], a[31:24],
-                                           a[39:32], a[47:40], a[55:48], a[63:56]};
-                            default: res = a;
-                        endcase
+                        if (op[3]) begin
+                            case (imm)
+                                32'd16: res = {48'd0, a[7:0], a[15:8]};
+                                32'd32: res = {32'd0, a[7:0], a[15:8], a[23:16], a[31:24]};
+                                32'd64: res = {a[7:0], a[15:8], a[23:16], a[31:24],
+                                               a[39:32], a[47:40], a[55:48], a[63:56]};
+                                default: res = a;
+                            endcase
+                        end else begin
+                            case (imm)
+                                32'd16: res = {48'd0, a[15:0]};
+                                32'd32: res = {32'd0, a[31:0]};
+                                32'd64: res = a;
+                                default: res = a;
+                            endcase
+                        end
                         if (dst < 10) sw_reg[dst] = res;
                     end else begin
                         a32 = sw_reg[dst][31:0];
@@ -744,7 +761,7 @@ module tb_ebpf_xdp_cluster;
     reg [2:0]  act_dut, act_sw;
     reg [3:0]  cid_dut;
     reg [63:0] exp_w;
-    reg [31:0] coll_keys [0:4];
+    reg [31:0] coll_keys [0:7];
     reg [31:0] h_tmp, target_bs;
     reg [31:0] stat_v;
     reg        m_ev;
@@ -874,17 +891,119 @@ module tb_ebpf_xdp_cluster;
         end
 
         // ====================================================================
-        // PHASE 2: 5-Way Set Collision & 4-Way Tree-pLRU Eviction Test
+        // PHASE 1b: Explicit BPF_JSGE (signed >=) & BPF_END (TO_LE / TO_BE)
+        // ====================================================================
+        do_reset();
+        p = 0;
+        // R6 = 0x0123_4567_89AB_CDEF
+        sw_prog[p] = insn(OP_ALU64_MOV_K, 4'd6, 4'd0, 16'd0, 32'h0123_4567); p = p + 1;
+        sw_prog[p] = insn(OP_ALU64_LSH_K, 4'd6, 4'd0, 16'd0, 32'd32);        p = p + 1;
+        sw_prog[p] = insn(OP_ALU64_MOV_K, 4'd7, 4'd0, 16'd0, 32'h89AB_CDEF); p = p + 1;
+        sw_prog[p] = insn(OP_ALU32_MOV_X, 4'd7, 4'd7, 16'd0, 32'd0);         p = p + 1; // zero-ext low 32b
+        sw_prog[p] = insn(OP_ALU64_OR_X,  4'd6, 4'd7, 16'd0, 32'd0);         p = p + 1; // R6 = 0123456789ABCDEF
+
+        // BPF_END TO_LE (16/32/64) and TO_BE (16/32/64) stored to pkt words 0..5
+        sw_prog[p] = insn(OP_ALU64_MOV_X, 4'd7, 4'd6, 16'd0, 32'd0);         p = p + 1;
+        sw_prog[p] = insn(OP_END_LE,      4'd7, 4'd0, 16'd0, 32'd16);        p = p + 1;
+        sw_prog[p] = insn(OP_STX_DW,      4'd1, 4'd7, 16'd0, 32'd0);         p = p + 1; // word 0: 0000_0000_0000_CDEF
+
+        sw_prog[p] = insn(OP_ALU64_MOV_X, 4'd7, 4'd6, 16'd0, 32'd0);         p = p + 1;
+        sw_prog[p] = insn(OP_END_BE,      4'd7, 4'd0, 16'd0, 32'd16);        p = p + 1;
+        sw_prog[p] = insn(OP_STX_DW,      4'd1, 4'd7, 16'd8, 32'd0);         p = p + 1; // word 1: 0000_0000_0000_EFCD
+
+        sw_prog[p] = insn(OP_ALU64_MOV_X, 4'd7, 4'd6, 16'd0, 32'd0);         p = p + 1;
+        sw_prog[p] = insn(OP_END_LE,      4'd7, 4'd0, 16'd0, 32'd32);        p = p + 1;
+        sw_prog[p] = insn(OP_STX_DW,      4'd1, 4'd7, 16'd16, 32'd0);        p = p + 1; // word 2: 0000_0000_89AB_CDEF
+
+        sw_prog[p] = insn(OP_ALU64_MOV_X, 4'd7, 4'd6, 16'd0, 32'd0);         p = p + 1;
+        sw_prog[p] = insn(OP_END_BE,      4'd7, 4'd0, 16'd0, 32'd32);        p = p + 1;
+        sw_prog[p] = insn(OP_STX_DW,      4'd1, 4'd7, 16'd24, 32'd0);        p = p + 1; // word 3: 0000_0000_EFCD_AB89
+
+        sw_prog[p] = insn(OP_ALU64_MOV_X, 4'd7, 4'd6, 16'd0, 32'd0);         p = p + 1;
+        sw_prog[p] = insn(OP_END_LE,      4'd7, 4'd0, 16'd0, 32'd64);        p = p + 1;
+        sw_prog[p] = insn(OP_STX_DW,      4'd1, 4'd7, 16'd32, 32'd0);        p = p + 1; // word 4: 0123_4567_89AB_CDEF
+
+        sw_prog[p] = insn(OP_ALU64_MOV_X, 4'd7, 4'd6, 16'd0, 32'd0);         p = p + 1;
+        sw_prog[p] = insn(OP_END_BE,      4'd7, 4'd0, 16'd0, 32'd64);        p = p + 1;
+        sw_prog[p] = insn(OP_STX_DW,      4'd1, 4'd7, 16'd40, 32'd0);        p = p + 1; // word 5: EFCD_AB89_6745_2301
+
+        // BPF_JSGE (signed >=) exhaustive sign & equality matrix in word 6 (expected mask = 0x1F)
+        sw_prog[p] = insn(OP_ALU64_MOV_K, 4'd0, 4'd0, 16'd0, 32'd0);         p = p + 1; // bitmask R0 = 0
+        sw_prog[p] = insn(OP_ALU64_MOV_K, 4'd4, 4'd0, 16'd0, 32'hFFFF_FFFF); p = p + 1; // R4 = -1
+        sw_prog[p] = insn(OP_ALU64_MOV_K, 4'd5, 4'd0, 16'd0, 32'd0);         p = p + 1; // R5 = 0
+        sw_prog[p] = insn(OP_ALU64_MOV_K, 4'd8, 4'd0, 16'd0, 32'hFFFF_FFFB); p = p + 1; // R8 = -5
+        sw_prog[p] = insn(OP_ALU64_MOV_K, 4'd9, 4'd0, 16'd0, 32'hFFFF_FFFB); p = p + 1; // R9 = -5
+
+        // Case 0: -1 >= 0 is FALSE -> fall through sets bit 0
+        sw_prog[p] = insn(OP_JMP_JSGE_K,  4'd4, 4'd0, 16'd1, 32'd0);         p = p + 1;
+        sw_prog[p] = insn(OP_ALU64_OR_K,  4'd0, 4'd0, 16'd0, 32'h01);        p = p + 1;
+        // Case 1: 0 >= -1 is TRUE -> branch taken skips JA -> sets bit 1
+        sw_prog[p] = insn(OP_JMP_JSGE_X,  4'd5, 4'd4, 16'd1, 32'd0);         p = p + 1;
+        sw_prog[p] = insn(OP_JMP_JA,      4'd0, 4'd0, 16'd1, 32'd0);         p = p + 1;
+        sw_prog[p] = insn(OP_ALU64_OR_K,  4'd0, 4'd0, 16'd0, 32'h02);        p = p + 1;
+        // Case 2: -5 >= -5 is TRUE -> branch taken skips JA -> sets bit 2
+        sw_prog[p] = insn(OP_JMP_JSGE_X,  4'd8, 4'd9, 16'd1, 32'd0);         p = p + 1;
+        sw_prog[p] = insn(OP_JMP_JA,      4'd0, 4'd0, 16'd1, 32'd0);         p = p + 1;
+        sw_prog[p] = insn(OP_ALU64_OR_K,  4'd0, 4'd0, 16'd0, 32'h04);        p = p + 1;
+        // Case 3: -5 >= -2 is FALSE -> fall through sets bit 3
+        sw_prog[p] = insn(OP_JMP_JSGE_K,  4'd8, 4'd0, 16'd1, 32'hFFFF_FFFE); p = p + 1;
+        sw_prog[p] = insn(OP_ALU64_OR_K,  4'd0, 4'd0, 16'd0, 32'h08);        p = p + 1;
+        // Case 4: +3 >= +3 is TRUE -> branch taken skips JA -> sets bit 4
+        sw_prog[p] = insn(OP_ALU64_MOV_K, 4'd5, 4'd0, 16'd0, 32'd3);         p = p + 1;
+        sw_prog[p] = insn(OP_JMP_JSGE_K,  4'd5, 4'd0, 16'd1, 32'd3);         p = p + 1;
+        sw_prog[p] = insn(OP_JMP_JA,      4'd0, 4'd0, 16'd1, 32'd0);         p = p + 1;
+        sw_prog[p] = insn(OP_ALU64_OR_K,  4'd0, 4'd0, 16'd0, 32'h10);        p = p + 1;
+
+        sw_prog[p] = insn(OP_STX_DW,      4'd1, 4'd0, 16'd48, 32'd0);        p = p + 1; // word 6: 0x1F
+        sw_prog[p] = insn(OP_ALU64_MOV_K, 4'd0, 4'd0, 16'd0,  32'd2);        p = p + 1; // XDP_PASS
+        sw_prog[p] = insn(OP_JMP_EXIT,    4'd0, 4'd0, 16'd0,  32'd0);        p = p + 1;
+
+        load_program(p);
+        for (wi = 0; wi < 8; wi = wi + 1) rx_buf[wi] = 64'd0;
+        for (bi = 0; bi < 64; bi = bi + 1) sw_pkt[bi] = 8'd0;
+
+        send_and_recv_single(8, act_dut, cid_dut);
+        sw_ebpf_run(32'd64, cid_dut, act_sw);
+
+        if (act_dut !== XDP_PASS || act_dut !== act_sw) begin
+            $display("FAIL [Phase1b]: action DUT=%0d SW=%0d", act_dut, act_sw);
+            err_cnt = err_cnt + 1;
+        end
+        if (tx_buf[0] !== 64'h0000_0000_0000_CDEF ||
+            tx_buf[1] !== 64'h0000_0000_0000_EFCD ||
+            tx_buf[2] !== 64'h0000_0000_89AB_CDEF ||
+            tx_buf[3] !== 64'h0000_0000_EFCD_AB89 ||
+            tx_buf[4] !== 64'h0123_4567_89AB_CDEF ||
+            tx_buf[5] !== 64'hEFCD_AB89_6745_2301 ||
+            tx_buf[6] !== 64'h0000_0000_0000_001F) begin
+            $display("FAIL [Phase1b]: BPF_END / BPF_JSGE mismatch:");
+            $display("  TO_LE16=%016h TO_BE16=%016h", tx_buf[0], tx_buf[1]);
+            $display("  TO_LE32=%016h TO_BE32=%016h", tx_buf[2], tx_buf[3]);
+            $display("  TO_LE64=%016h TO_BE64=%016h", tx_buf[4], tx_buf[5]);
+            $display("  JSGE_MASK=%016h (exp 1F)", tx_buf[6]);
+            err_cnt = err_cnt + 1;
+        end
+        for (wi = 0; wi < 8; wi = wi + 1) begin
+            exp_w = {sw_pkt[wi*8+7], sw_pkt[wi*8+6], sw_pkt[wi*8+5], sw_pkt[wi*8+4],
+                     sw_pkt[wi*8+3], sw_pkt[wi*8+2], sw_pkt[wi*8+1], sw_pkt[wi*8+0]};
+            if (tx_buf[wi] !== exp_w) begin
+                $display("FAIL [Phase1b vs SW]: word %0d DUT=%016h SW=%016h", wi, tx_buf[wi], exp_w);
+                err_cnt = err_cnt + 1;
+            end
+        end
+
+        // ====================================================================
+        // PHASE 2: Full 4-Way Left & Right Tree-pLRU Eviction Test (8 Colliding Keys)
         // ====================================================================
         do_reset();
         gm_reset();
 
-        // Find 5 distinct keys hashing to the exact same (bank, set)
+        // Find 8 distinct keys hashing to the exact same (bank, set)
         target_bs = sw_hash32(32'h0A00_0001) & 32'h3FF;
         coll_keys[0] = 32'h0A00_0001;
         found_cnt = 1;
         k_cand = 32'h0A00_0002;
-        while (found_cnt < 5) begin
+        while (found_cnt < 8) begin
             h_tmp = sw_hash32(k_cand);
             if ((h_tmp & 32'h3FF) == target_bs) begin
                 coll_keys[found_cnt] = k_cand;
@@ -918,22 +1037,45 @@ module tb_ebpf_xdp_cluster;
         sw_prog[p] = insn(OP_JMP_EXIT,    4'd0, 4'd0, 16'd0,  32'd0); p = p + 1;
         load_program(p);
 
-        // Execute 11-step sequence verifying 4-way fill, pLRU touch of way 0, eviction of way 2 (K2), and lookup verification
-        for (k_idx = 0; k_idx < 11; k_idx = k_idx + 1) begin
+        // Execute 21-step sequence verifying ALL 4 pLRU eviction paths (right & left subtrees!):
+        //   0..3:  Fill w0=K0, w1=K1, w2=K2, w3=K3 (plru: b0=0,b1=0,b2=0)
+        //   4:     LOOKUP K0 (w0) -> b0=1,b1=1,b2=0 (victim=w2, right subtree b2=0)
+        //   5:     UPDATE K4 -> evicts w2 (K2)! w2=K4, b0=0,b1=1,b2=1
+        //   6:     LOOKUP K2 -> MISS
+        //   7:     LOOKUP K1 (w1) -> b0=1,b1=0,b2=1 (victim=w3, right subtree b2=1!)
+        //   8:     UPDATE K5 -> evicts w3 (K3)! w3=K5, b0=0,b1=0,b2=0
+        //   9:     LOOKUP K3 -> MISS
+        //  10:     LOOKUP K4 (w2) -> HIT 0x500, b0=0,b1=0,b2=1 (victim=w0, left subtree b1=0)
+        //  11:     UPDATE K6 -> evicts w0 (K0)! w0=K6, b0=1,b1=1,b2=1
+        //  12:     LOOKUP K0 -> MISS
+        //  13:     LOOKUP K5 (w3) -> HIT 0x600, b0=0,b1=1,b2=0 (victim=w1, left subtree b1=1)
+        //  14:     UPDATE K7 -> evicts w1 (K1)! w1=K7, b0=1,b1=0,b2=0
+        //  15:     LOOKUP K1 -> MISS
+        //  16..19: LOOKUP K4, K5, K6, K7 -> ALL HIT!
+        for (k_idx = 0; k_idx < 20; k_idx = k_idx + 1) begin
             rx_buf[2] = 64'd0;
             rx_buf[3] = 64'd0;
             case (k_idx)
-                0:  begin rx_buf[0] = {coll_keys[0], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0100; end // UPDATE K0
-                1:  begin rx_buf[0] = {coll_keys[1], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0200; end // UPDATE K1
-                2:  begin rx_buf[0] = {coll_keys[2], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0300; end // UPDATE K2
-                3:  begin rx_buf[0] = {coll_keys[3], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0400; end // UPDATE K3
-                4:  begin rx_buf[0] = {coll_keys[0], 32'd1}; rx_buf[1] = 64'd0;                   end // LOOKUP K0 (touches w0 -> w2 is pLRU!)
-                5:  begin rx_buf[0] = {coll_keys[4], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0500; end // UPDATE K4 (evicts K2!)
-                6:  begin rx_buf[0] = {coll_keys[2], 32'd1}; rx_buf[1] = 64'd0;                   end // LOOKUP K2 (MUST MISS!)
-                7:  begin rx_buf[0] = {coll_keys[0], 32'd1}; rx_buf[1] = 64'd0;                   end // LOOKUP K0 (HIT 0x100)
-                8:  begin rx_buf[0] = {coll_keys[1], 32'd1}; rx_buf[1] = 64'd0;                   end // LOOKUP K1 (HIT 0x200)
-                9:  begin rx_buf[0] = {coll_keys[3], 32'd1}; rx_buf[1] = 64'd0;                   end // LOOKUP K3 (HIT 0x400)
-                10: begin rx_buf[0] = {coll_keys[4], 32'd1}; rx_buf[1] = 64'd0;                   end // LOOKUP K4 (HIT 0x500)
+                0:  begin rx_buf[0] = {coll_keys[0], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0100; end
+                1:  begin rx_buf[0] = {coll_keys[1], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0200; end
+                2:  begin rx_buf[0] = {coll_keys[2], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0300; end
+                3:  begin rx_buf[0] = {coll_keys[3], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0400; end
+                4:  begin rx_buf[0] = {coll_keys[0], 32'd1}; rx_buf[1] = 64'd0;                   end
+                5:  begin rx_buf[0] = {coll_keys[4], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0500; end // evicts w2 (K2)
+                6:  begin rx_buf[0] = {coll_keys[2], 32'd1}; rx_buf[1] = 64'd0;                   end // K2 MISS
+                7:  begin rx_buf[0] = {coll_keys[1], 32'd1}; rx_buf[1] = 64'd0;                   end // touch w1 -> b0=1,b2=1
+                8:  begin rx_buf[0] = {coll_keys[5], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0600; end // evicts w3 (K3)!
+                9:  begin rx_buf[0] = {coll_keys[3], 32'd1}; rx_buf[1] = 64'd0;                   end // K3 MISS
+                10: begin rx_buf[0] = {coll_keys[4], 32'd1}; rx_buf[1] = 64'd0;                   end // touch w2 -> b0=0,b1=0
+                11: begin rx_buf[0] = {coll_keys[6], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0700; end // evicts w0 (K0)
+                12: begin rx_buf[0] = {coll_keys[0], 32'd1}; rx_buf[1] = 64'd0;                   end // K0 MISS
+                13: begin rx_buf[0] = {coll_keys[5], 32'd1}; rx_buf[1] = 64'd0;                   end // touch w3 -> b0=0,b1=1
+                14: begin rx_buf[0] = {coll_keys[7], 32'd2}; rx_buf[1] = 64'h0000_0000_0000_0800; end // evicts w1 (K1)
+                15: begin rx_buf[0] = {coll_keys[1], 32'd1}; rx_buf[1] = 64'd0;                   end // K1 MISS
+                16: begin rx_buf[0] = {coll_keys[4], 32'd1}; rx_buf[1] = 64'd0;                   end // K4 HIT 0x500
+                17: begin rx_buf[0] = {coll_keys[5], 32'd1}; rx_buf[1] = 64'd0;                   end // K5 HIT 0x600
+                18: begin rx_buf[0] = {coll_keys[6], 32'd1}; rx_buf[1] = 64'd0;                   end // K6 HIT 0x700
+                19: begin rx_buf[0] = {coll_keys[7], 32'd1}; rx_buf[1] = 64'd0;                   end // K7 HIT 0x800
             endcase
             for (wi = 0; wi < 4; wi = wi + 1)
                 for (bi = 0; bi < 8; bi = bi + 1)
@@ -968,10 +1110,10 @@ module tb_ebpf_xdp_cluster;
             end
         end
 
-        // Verify eviction counter == 1
+        // Verify eviction counter == 4 (all 4 ways w2, w3, w0, w1 evicted!)
         read_stat32(3'd7, stat_v);
-        if (stat_v !== 32'd1) begin
-            $display("FAIL [Phase2]: cnt_map_evicts=%0d expected 1", stat_v);
+        if (stat_v !== 32'd4) begin
+            $display("FAIL [Phase2]: cnt_map_evicts=%0d expected 4", stat_v);
             err_cnt = err_cnt + 1;
         end
 
@@ -1403,6 +1545,59 @@ module tb_ebpf_xdp_cluster;
                          idx, flow_ip_le, fb, fs);
                 err_cnt = err_cnt + 1;
             end
+        end
+
+        // ====================================================================
+        // PHASE 4: Unsupported / Illegal Opcode Fault Tests (-> XDP_ABORTED)
+        // ====================================================================
+        do_reset();
+        for (k_idx = 0; k_idx < 7; k_idx = k_idx + 1) begin
+            p = 0;
+            sw_prog[p] = insn(OP_ALU64_MOV_K, 4'd4, 4'd0, 16'd0, 32'h0000_0042); p = p + 1;
+            case (k_idx)
+                0: sw_prog[p] = insn(OP_ALU64_DIV_K, 4'd4, 4'd0, 16'd0, 32'd2);  // DIV
+                1: sw_prog[p] = insn(OP_ALU32_MOD_K, 4'd4, 4'd0, 16'd0, 32'd3);  // MOD
+                2: sw_prog[p] = insn(OP_JMP32_JEQ_K, 4'd4, 4'd0, 16'd0, 32'd66); // JMP32
+                3: sw_prog[p] = insn(OP_LD_IMM64,    4'd4, 4'd0, 16'd0, 32'h1234); // LD_IMM64
+                4: sw_prog[p] = insn(OP_STX_ATOMIC,  4'd1, 4'd4, 16'd0, 32'd0);  // BPF_ATOMIC
+                5: sw_prog[p] = insn(OP_END_BE,      4'd4, 4'd0, 16'd0, 32'd24); // invalid BPF_END width
+                6: sw_prog[p] = insn(OP_JMP_CALL,    4'd0, 4'd0, 16'd0, 32'd99); // unknown helper
+            endcase
+            p = p + 1;
+            // If core silently ignored the illegal opcode, it would reach XDP_PASS below!
+            sw_prog[p] = insn(OP_ALU64_MOV_K, 4'd0, 4'd0, 16'd0, 32'd2); p = p + 1;
+            sw_prog[p] = insn(OP_JMP_EXIT,    4'd0, 4'd0, 16'd0, 32'd0); p = p + 1;
+            load_program(p);
+
+            rx_buf[0] = 64'hDEAD_BEEF_CAFE_BABE;
+            send_and_recv_single(1, act_dut, cid_dut);
+            if (act_dut !== XDP_ABORTED) begin
+                $display("FAIL [Phase4 illegal case %0d]: got action=%0d expected XDP_ABORTED (0)",
+                         k_idx, act_dut);
+                err_cnt = err_cnt + 1;
+            end
+            if (tx_buf[0] !== 64'hDEAD_BEEF_CAFE_BABE) begin
+                $display("FAIL [Phase4 illegal case %0d]: packet modified on fault: %016h",
+                         k_idx, tx_buf[0]);
+                err_cnt = err_cnt + 1;
+            end
+        end
+
+        // Verify cnt_aborted == 7 and core recovers cleanly for a subsequent valid XDP_PASS packet
+        read_stat32(3'd0, stat_v);
+        if (stat_v !== 32'd7) begin
+            $display("FAIL [Phase4]: cnt_aborted=%0d expected 7", stat_v);
+            err_cnt = err_cnt + 1;
+        end
+        p = 0;
+        sw_prog[p] = insn(OP_ALU64_MOV_K, 4'd0, 4'd0, 16'd0, 32'd2); p = p + 1;
+        sw_prog[p] = insn(OP_JMP_EXIT,    4'd0, 4'd0, 16'd0, 32'd0); p = p + 1;
+        load_program(p);
+        rx_buf[0] = 64'h0123_4567_89AB_CDEF;
+        send_and_recv_single(1, act_dut, cid_dut);
+        if (act_dut !== XDP_PASS) begin
+            $display("FAIL [Phase4 recovery]: got action=%0d expected XDP_PASS (2)", act_dut);
+            err_cnt = err_cnt + 1;
         end
 
         if (err_cnt == 0)

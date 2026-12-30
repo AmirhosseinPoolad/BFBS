@@ -986,14 +986,18 @@ module rdma_roce_engine #(
     // Synchronous BRAM Memories
     // ------------------------------------------------------------------------
     // 1. QP Context BRAM Banks (1024 entries each)
-    //    qp_cfg_0: {remote_mac[47:0], pd[15:0]}
-    //    qp_cfg_1: {remote_ip[31:0], remote_qpn[23:0], qp_state[2:0], max_retry[3:0], ack_req_en[0]}
-    //    qp_sq_ram: {sq_psn[23:0], sq_una_psn[23:0], credit_win[7:0], retry_cnt[3:0], rtx_busy[0], pad[2:0]} (64b)
-    //    qp_rq_ram: {rq_epsn[23:0], rq_msn[23:0], rq_rnr_flag[0], rq_credits[4:0], rq_pad[9:0]} (64b)
-    reg [63:0] qp_cfg_0  [0:QP_NUM-1];
-    reg [63:0] qp_cfg_1  [0:QP_NUM-1];
-    reg [63:0] qp_sq_ram [0:QP_NUM-1];
-    reg [63:0] qp_rq_ram [0:QP_NUM-1];
+    //    qp_cfg_0:      {remote_mac[47:0], pd[15:0]}
+    //    qp_cfg_1:      {remote_ip[31:0], remote_qpn[23:0], qp_state[2:0], max_retry[3:0], ack_req_en[0]}
+    //    qp_sq_tx_ram:  {sq_psn[23:0], credit_win[7:0]} (32b) - TX-owned (+ CSR init), never written by RX
+    //    qp_sq_una_ram: sq_una_psn[23:0]                (24b) - RX-owned (+ CSR init), never written by TX
+    //    qp_retry_ram:  retry_cnt[3:0]                  (4b)  - arbitrated RX/TX (+ CSR init)
+    //    qp_rq_ram:     {rq_epsn[23:0], rq_msn[23:0], rq_rnr_flag[0], rq_credits[4:0], rq_pad[9:0]} (64b)
+    reg [63:0] qp_cfg_0      [0:QP_NUM-1];
+    reg [63:0] qp_cfg_1      [0:QP_NUM-1];
+    reg [31:0] qp_sq_tx_ram  [0:QP_NUM-1];
+    reg [23:0] qp_sq_una_ram [0:QP_NUM-1];
+    reg [3:0]  qp_retry_ram  [0:QP_NUM-1];
+    reg [63:0] qp_rq_ram     [0:QP_NUM-1];
 
     // 2. Host DMA Buffer: 8 byte-wide synchronous BRAM banks (65536 x 64b = 512 KB)
     reg [7:0] host_dma_b0 [0:DMA_DEPTH-1];
@@ -1322,12 +1326,19 @@ module rdma_roce_engine #(
     reg [31:0] rx_crc_reg;
     reg [19:0] rx_ip_csum_acc;
     reg [9:0]  rx_beat_cnt;
+    reg [15:0] rx_byte_cnt;
     reg        rx_hdr_ok;
     reg        rx_icrc_ok;
+    reg        rx_is_dup_read;
     reg [15:0] rx_eff_dmalen;
     reg [9:0]  rx_words_needed;
     reg [9:0]  rx_words_written;
+    reg [23:0] rx_scan_psn;
     reg [23:0] rx_ack_clr_psn;
+    reg [23:0] rx_ack_end_psn;
+    reg [23:0] rx_ack_ok_wr_id;
+    reg [15:0] rx_ack_ok_len;
+    reg        rx_ack_ok_valid;
     reg [47:0] rx_pay_hold;
     reg [15:0] rx_commit_dma_addr;
     reg [8:0]  rx_commit_word_idx;
@@ -1339,9 +1350,7 @@ module rdma_roce_engine #(
     reg [15:0] rx_qp_pd;
     reg [2:0]  rx_qp_state;
     reg [3:0]  rx_qp_max_retry;
-    reg [23:0] rx_sq_psn;
     reg [23:0] rx_sq_una_psn;
-    reg [7:0]  rx_credit_win;
     reg [3:0]  rx_retry_cnt;
     reg [23:0] rx_rq_epsn;
     reg [23:0] rx_rq_msn;
@@ -1350,25 +1359,46 @@ module rdma_roce_engine #(
     reg [63:0] rx_qp_cfg1_lat;
 
     // QP BRAM read/write signals
-    reg        qp_cfg0_we, qp_cfg1_we, qp_sq_we, qp_rq_we;
-    reg [9:0]  qp_cfg0_waddr, qp_cfg1_waddr, qp_sq_waddr, qp_rq_waddr;
-    reg [63:0] qp_cfg0_wdata, qp_cfg1_wdata, qp_sq_wdata, qp_rq_wdata;
+    reg        qp_cfg0_we, qp_cfg1_we, qp_sq_tx_we, qp_sq_una_we, qp_retry_we, qp_rq_we;
+    reg [9:0]  qp_cfg0_waddr, qp_cfg1_waddr, qp_sq_tx_waddr, qp_sq_una_waddr, qp_retry_waddr, qp_rq_waddr;
+    reg [63:0] qp_cfg0_wdata, qp_cfg1_wdata, qp_rq_wdata;
+    reg [31:0] qp_sq_tx_wdata;
+    reg [23:0] qp_sq_una_wdata;
+    reg [3:0]  qp_retry_wdata;
 
     reg [9:0]  qp_tx_raddr, qp_rx_raddr;
-    reg [63:0] qp_cfg0_tx_q, qp_cfg1_tx_q, qp_sq_tx_q;
-    reg [63:0] qp_cfg0_rx_q, qp_cfg1_rx_q, qp_sq_rx_q, qp_rq_rx_q;
+    reg [63:0] qp_cfg0_tx_q, qp_cfg1_tx_q;
+    reg [31:0] qp_sq_tx_tx_q;
+    reg [23:0] qp_sq_una_tx_q;
+    reg [3:0]  qp_retry_tx_q;
+    reg [63:0] qp_cfg0_rx_q, qp_cfg1_rx_q, qp_rq_rx_q;
+    reg [31:0] qp_sq_tx_rx_q;
+    reg [23:0] qp_sq_una_rx_q;
+    reg [3:0]  qp_retry_rx_q;
 
-    // TX/RX QP state update requests (serialized cleanly)
-    reg        tx_sq_upd_req;
-    reg [9:0]  tx_sq_upd_qp;
-    reg [63:0] tx_sq_upd_data;
+    // TX/RX QP state update requests (split by field ownership to prevent RMW clobbering)
+    reg        tx_psn_upd_req;
+    reg [9:0]  tx_psn_upd_qp;
+    reg [31:0] tx_psn_upd_data;
+    reg        tx_psn_upd_req_d1;
+    reg [9:0]  tx_psn_upd_qp_d1;
+    reg [23:0] tx_psn_upd_psn_d1;
+    reg        tx_retry_upd_req;
+    reg [9:0]  tx_retry_upd_qp;
+    reg [3:0]  tx_retry_upd_val;
     reg        tx_cfg1_err_req;
     reg [9:0]  tx_cfg1_err_qp;
     reg [63:0] tx_cfg1_err_data;
 
-    reg        rx_sq_upd_req;
-    reg [9:0]  rx_sq_upd_qp;
-    reg [63:0] rx_sq_upd_data;
+    reg        rx_una_upd_req;
+    reg [9:0]  rx_una_upd_qp;
+    reg [23:0] rx_una_upd_psn;
+    reg        rx_una_upd_req_d1;
+    reg [9:0]  rx_una_upd_qp_d1;
+    reg [23:0] rx_una_upd_psn_d1;
+    reg        rx_retry_upd_req;
+    reg [9:0]  rx_retry_upd_qp;
+    reg [3:0]  rx_retry_upd_val;
     reg        rx_rq_upd_req;
     reg [9:0]  rx_rq_upd_qp;
     reg [63:0] rx_rq_upd_data;
@@ -1403,19 +1433,25 @@ module rdma_roce_engine #(
 
     // Synchronous BRAM blocks (single write port per array!)
     always @(posedge clk) begin
-        if (qp_cfg0_we) qp_cfg_0[qp_cfg0_waddr] <= qp_cfg0_wdata;
-        if (qp_cfg1_we) qp_cfg_1[qp_cfg1_waddr] <= qp_cfg1_wdata;
-        if (qp_sq_we)   qp_sq_ram[qp_sq_waddr]  <= qp_sq_wdata;
-        if (qp_rq_we)   qp_rq_ram[qp_rq_waddr]  <= qp_rq_wdata;
+        if (qp_cfg0_we)   qp_cfg_0[qp_cfg0_waddr]      <= qp_cfg0_wdata;
+        if (qp_cfg1_we)   qp_cfg_1[qp_cfg1_waddr]      <= qp_cfg1_wdata;
+        if (qp_sq_tx_we)  qp_sq_tx_ram[qp_sq_tx_waddr] <= qp_sq_tx_wdata;
+        if (qp_sq_una_we) qp_sq_una_ram[qp_sq_una_waddr] <= qp_sq_una_wdata;
+        if (qp_retry_we)  qp_retry_ram[qp_retry_waddr] <= qp_retry_wdata;
+        if (qp_rq_we)     qp_rq_ram[qp_rq_waddr]       <= qp_rq_wdata;
 
-        qp_cfg0_tx_q <= qp_cfg_0[qp_tx_raddr];
-        qp_cfg1_tx_q <= qp_cfg_1[qp_tx_raddr];
-        qp_sq_tx_q   <= qp_sq_ram[qp_tx_raddr];
+        qp_cfg0_tx_q   <= qp_cfg_0[qp_tx_raddr];
+        qp_cfg1_tx_q   <= qp_cfg_1[qp_tx_raddr];
+        qp_sq_tx_tx_q  <= qp_sq_tx_ram[qp_tx_raddr];
+        qp_sq_una_tx_q <= qp_sq_una_ram[qp_tx_raddr];
+        qp_retry_tx_q  <= qp_retry_ram[qp_tx_raddr];
 
-        qp_cfg0_rx_q <= qp_cfg_0[qp_rx_raddr];
-        qp_cfg1_rx_q <= qp_cfg_1[qp_rx_raddr];
-        qp_sq_rx_q   <= qp_sq_ram[qp_rx_raddr];
-        qp_rq_rx_q   <= qp_rq_ram[qp_rx_raddr];
+        qp_cfg0_rx_q   <= qp_cfg_0[qp_rx_raddr];
+        qp_cfg1_rx_q   <= qp_cfg_1[qp_rx_raddr];
+        qp_sq_tx_rx_q  <= qp_sq_tx_ram[qp_rx_raddr];
+        qp_sq_una_rx_q <= qp_sq_una_ram[qp_rx_raddr];
+        qp_retry_rx_q  <= qp_retry_ram[qp_rx_raddr];
+        qp_rq_rx_q     <= qp_rq_ram[qp_rx_raddr];
     end
 
     always @(posedge clk) begin
@@ -1809,27 +1845,33 @@ module rdma_roce_engine #(
     assign qpc_b_qp = rx_bth_dst_qp[9:0];
 
     always @(*) begin
-        // --- QP BRAM Write Arbitration (CSR > RX > TX) ---
-        qp_cfg0_we    = 1'b0; qp_cfg0_waddr = 10'd0; qp_cfg0_wdata = 64'd0;
-        qp_cfg1_we    = 1'b0; qp_cfg1_waddr = 10'd0; qp_cfg1_wdata = 64'd0;
-        qp_sq_we      = 1'b0; qp_sq_waddr   = 10'd0; qp_sq_wdata   = 64'd0;
-        qp_rq_we      = 1'b0; qp_rq_waddr   = 10'd0; qp_rq_wdata   = 64'd0;
+        // --- QP BRAM Write Arbitration (CSR > RX > TX; split tables prevent RMW races) ---
+        qp_cfg0_we    = 1'b0; qp_cfg0_waddr   = 10'd0; qp_cfg0_wdata   = 64'd0;
+        qp_cfg1_we    = 1'b0; qp_cfg1_waddr   = 10'd0; qp_cfg1_wdata   = 64'd0;
+        qp_sq_tx_we   = 1'b0; qp_sq_tx_waddr  = 10'd0; qp_sq_tx_wdata  = 32'd0;
+        qp_sq_una_we  = 1'b0; qp_sq_una_waddr = 10'd0; qp_sq_una_wdata = 24'd0;
+        qp_retry_we   = 1'b0; qp_retry_waddr  = 10'd0; qp_retry_wdata  = 4'd0;
+        qp_rq_we      = 1'b0; qp_rq_waddr     = 10'd0; qp_rq_wdata     = 64'd0;
 
         qpc_upd_en    = 1'b0; qpc_upd_inval = 1'b0;  qpc_upd_qp    = 10'd0;
         qpc_upd_cfg0  = 64'd0; qpc_upd_cfg1 = 64'd0;
 
         if (db_qp_cfg) begin
-            qp_cfg0_we    = 1'b1; qp_cfg0_waddr = stg_qp_idx;
-            qp_cfg0_wdata = {stg_rem_mac, stg_pd};
-            qp_cfg1_we    = 1'b1; qp_cfg1_waddr = stg_qp_idx;
-            qp_cfg1_wdata = {stg_rem_ip, stg_rem_qpn, stg_qp_state, stg_max_retry, stg_ack_req_en};
-            qp_sq_we      = 1'b1; qp_sq_waddr   = stg_qp_idx;
-            qp_sq_wdata   = {stg_sq_psn, stg_sq_psn, stg_credit_win, 4'd0, 1'b0, 3'd0};
-            qp_rq_we      = 1'b1; qp_rq_waddr   = stg_qp_idx;
-            qp_rq_wdata   = {stg_rq_epsn, 24'd0, 1'b0, 5'd31, 10'd0};
-            qpc_upd_en    = 1'b1; qpc_upd_inval = 1'b0; qpc_upd_qp = stg_qp_idx;
-            qpc_upd_cfg0  = {stg_rem_mac, stg_pd};
-            qpc_upd_cfg1  = {stg_rem_ip, stg_rem_qpn, stg_qp_state, stg_max_retry, stg_ack_req_en};
+            qp_cfg0_we      = 1'b1; qp_cfg0_waddr   = stg_qp_idx;
+            qp_cfg0_wdata   = {stg_rem_mac, stg_pd};
+            qp_cfg1_we      = 1'b1; qp_cfg1_waddr   = stg_qp_idx;
+            qp_cfg1_wdata   = {stg_rem_ip, stg_rem_qpn, stg_qp_state, stg_max_retry, stg_ack_req_en};
+            qp_sq_tx_we     = 1'b1; qp_sq_tx_waddr  = stg_qp_idx;
+            qp_sq_tx_wdata  = {stg_sq_psn, stg_credit_win};
+            qp_sq_una_we    = 1'b1; qp_sq_una_waddr = stg_qp_idx;
+            qp_sq_una_wdata = stg_sq_psn;
+            qp_retry_we     = 1'b1; qp_retry_waddr  = stg_qp_idx;
+            qp_retry_wdata  = 4'd0;
+            qp_rq_we        = 1'b1; qp_rq_waddr     = stg_qp_idx;
+            qp_rq_wdata     = {stg_rq_epsn, 24'd0, 1'b0, 5'd31, 10'd0};
+            qpc_upd_en      = 1'b1; qpc_upd_inval   = 1'b0; qpc_upd_qp = stg_qp_idx;
+            qpc_upd_cfg0    = {stg_rem_mac, stg_pd};
+            qpc_upd_cfg1    = {stg_rem_ip, stg_rem_qpn, stg_qp_state, stg_max_retry, stg_ack_req_en};
         end else begin
             if (rx_qp_cfg1_err_wr) begin
                 qp_cfg1_we    = 1'b1; qp_cfg1_waddr = rx_bth_dst_qp[9:0];
@@ -1851,14 +1893,26 @@ module rdma_roce_engine #(
                 qpc_upd_cfg1  = qp_cfg1_rx_q;
             end
 
-            if (rx_sq_upd_req) begin
-                qp_sq_we    = 1'b1;
-                qp_sq_waddr = rx_sq_upd_qp;
-                qp_sq_wdata = rx_sq_upd_data;
-            end else if (tx_sq_upd_req) begin
-                qp_sq_we    = 1'b1;
-                qp_sq_waddr = tx_sq_upd_qp;
-                qp_sq_wdata = tx_sq_upd_data;
+            if (tx_psn_upd_req) begin
+                qp_sq_tx_we    = 1'b1;
+                qp_sq_tx_waddr = tx_psn_upd_qp;
+                qp_sq_tx_wdata = tx_psn_upd_data;
+            end
+
+            if (rx_una_upd_req) begin
+                qp_sq_una_we    = 1'b1;
+                qp_sq_una_waddr = rx_una_upd_qp;
+                qp_sq_una_wdata = rx_una_upd_psn;
+            end
+
+            if (rx_retry_upd_req) begin
+                qp_retry_we    = 1'b1;
+                qp_retry_waddr = rx_retry_upd_qp;
+                qp_retry_wdata = rx_retry_upd_val;
+            end else if (tx_retry_upd_req) begin
+                qp_retry_we    = 1'b1;
+                qp_retry_waddr = tx_retry_upd_qp;
+                qp_retry_wdata = tx_retry_upd_val;
             end
 
             if (rx_rq_upd_req) begin
@@ -1870,7 +1924,7 @@ module rdma_roce_engine #(
 
         // --- QP BRAM Read Addresses ---
         qp_tx_raddr = tx_qp_idx;
-        qp_rx_raddr = pend_csr_qp_rd ? stg_qp_idx : rx_bth_dst_qp[9:0];
+        qp_rx_raddr = (pend_csr_qp_rd && (rx_state == RX_IDLE)) ? stg_qp_idx : rx_bth_dst_qp[9:0];
 
         // --- Host DMA BRAM Write Port (RX Commit > CSR DMA Write) ---
         dma_bwe   = 8'h00;
@@ -1924,6 +1978,8 @@ module rdma_roce_engine #(
 
         if ((tx_state == TX_RTX_CHECK) || (tx_state == TX_RTX_DESC))
             desc_raddr = {tx_qp_idx, tx_rtx_cur_psn[WIN_BITS-1:0]};
+        else if ((rx_bth_opcode == OP_ACK) && (rx_aeth_syndrome[6:5] == 2'b00))
+            desc_raddr = {rx_bth_dst_qp[9:0], rx_scan_psn[WIN_BITS-1:0]};
         else
             desc_raddr = {rx_bth_dst_qp[9:0], rx_bth_psn[WIN_BITS-1:0]};
 
@@ -2030,9 +2086,9 @@ module rdma_roce_engine #(
             end
 
             if (pend_csr_qp_rd_d[0]) begin
-                qp_rd_sq_psn    <= qp_sq_rx_q[63:40];
-                qp_rd_sq_una    <= qp_sq_rx_q[39:16];
-                qp_rd_retry_cnt <= qp_sq_rx_q[7:4];
+                qp_rd_sq_psn    <= qp_sq_tx_rx_q[31:8];
+                qp_rd_sq_una    <= qp_sq_una_rx_q;
+                qp_rd_retry_cnt <= qp_retry_rx_q;
                 qp_rd_rq_epsn   <= qp_rq_rx_q[63:40];
                 qp_rd_rq_msn    <= qp_rq_rx_q[39:16];
                 qp_rd_state     <= qp_cfg1_rx_q[7:5];
@@ -2214,12 +2270,16 @@ module rdma_roce_engine #(
     // Priority: 1. ACK/NAK (resp_fifo) > 2. Read Resp (rresp_fifo)
     //         > 3. Retransmit (rtx_trig_fifo) > 4. New SQ WQE (wqe_fifo)
     // ------------------------------------------------------------------------
-    wire [23:0] tx_inflight_cnt   = tx_sq_psn - tx_sq_una_psn;
-    wire [23:0] tx_fetch_inflight = qp_sq_tx_q[63:40] - qp_sq_tx_q[39:16];
-    wire [23:0] tx_fetch_win_lim  = ((qp_sq_tx_q[15:8] == 8'd0) || (qp_sq_tx_q[15:8] > 8'd8))
-                                    ? 24'd8 : {16'd0, qp_sq_tx_q[15:8]};
+    wire [23:0] tx_live_una_psn   =
+        (rx_una_upd_req    && (rx_una_upd_qp    == tx_qp_idx)) ? rx_una_upd_psn    :
+        (rx_una_upd_req_d1 && (rx_una_upd_qp_d1 == tx_qp_idx)) ? rx_una_upd_psn_d1 :
+                                                                 qp_sq_una_tx_q;
+    wire [23:0] tx_inflight_live  = tx_sq_psn - tx_live_una_psn;
+    wire [23:0] tx_fetch_inflight = qp_sq_tx_tx_q[31:8] - tx_live_una_psn;
+    wire [23:0] tx_fetch_win_lim  = ((qp_sq_tx_tx_q[7:0] == 8'd0) || (qp_sq_tx_tx_q[7:0] > 8'd8))
+                                    ? 24'd8 : {16'd0, qp_sq_tx_tx_q[7:0]};
     wire [23:0] tx_rtx_diff       = tx_rtx_cur_psn - tx_sq_una_psn;
-    wire [15:0] tx_words_alloc  = (tx_eff_dmalen + 16'd7) >> 3;
+    wire [15:0] tx_words_alloc    = (tx_eff_dmalen + 16'd7) >> 3;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -2271,9 +2331,15 @@ module rdma_roce_engine #(
             rresp_rd_en       <= 1'b0;
             rtx_trig_rd_en    <= 1'b0;
             wqe_rd_en         <= 1'b0;
-            tx_sq_upd_req     <= 1'b0;
-            tx_sq_upd_qp      <= 10'd0;
-            tx_sq_upd_data    <= 64'd0;
+            tx_psn_upd_req    <= 1'b0;
+            tx_psn_upd_qp     <= 10'd0;
+            tx_psn_upd_data   <= 32'd0;
+            tx_psn_upd_req_d1 <= 1'b0;
+            tx_psn_upd_qp_d1  <= 10'd0;
+            tx_psn_upd_psn_d1 <= 24'd0;
+            tx_retry_upd_req  <= 1'b0;
+            tx_retry_upd_qp   <= 10'd0;
+            tx_retry_upd_val  <= 4'd0;
             tx_cfg1_err_req   <= 1'b0;
             tx_cfg1_err_qp    <= 10'd0;
             tx_cfg1_err_data  <= 64'd0;
@@ -2286,15 +2352,28 @@ module rdma_roce_engine #(
             cnt_ack_tx        <= 16'd0;
             cnt_qp_cache_hits <= 16'd0;
         end else begin
-            // Default 1-cycle pulses
-            resp_rd_en      <= 1'b0;
-            rresp_rd_en     <= 1'b0;
-            rtx_trig_rd_en  <= 1'b0;
-            wqe_rd_en       <= 1'b0;
-            tx_sq_upd_req   <= 1'b0;
-            tx_cfg1_err_req <= 1'b0;
-            tx_cqe_req      <= 1'b0;
-            tx_tmr_req      <= 1'b0;
+            // Default 1-cycle FIFO pop clears
+            resp_rd_en     <= 1'b0;
+            rresp_rd_en    <= 1'b0;
+            rtx_trig_rd_en <= 1'b0;
+            wqe_rd_en      <= 1'b0;
+
+            // Track 1-cycle delayed PSN write for RX live-forwarding while BRAM read settles
+            tx_psn_upd_req_d1 <= tx_psn_upd_req && !db_qp_cfg;
+            tx_psn_upd_qp_d1  <= tx_psn_upd_qp;
+            tx_psn_upd_psn_d1 <= tx_psn_upd_data[31:8];
+
+            // Lossless sticky-request clears (only clear once arbiter grants write)
+            if (tx_psn_upd_req && !db_qp_cfg)
+                tx_psn_upd_req <= 1'b0;
+            if (tx_retry_upd_req && !rx_retry_upd_req && !db_qp_cfg)
+                tx_retry_upd_req <= 1'b0;
+            if (tx_cfg1_err_req && !rx_qp_cfg1_err_wr && !db_qp_cfg)
+                tx_cfg1_err_req <= 1'b0;
+            if (tx_cqe_req && !rx_cqe_req)
+                tx_cqe_req <= 1'b0;
+            if (tx_tmr_req && !rx_tmr_req)
+                tx_tmr_req <= 1'b0;
 
             // Optional counter reset
             if (cfg_wr && (cfg_addr == 6'h05) && cfg_wdata[15]) begin
@@ -2321,7 +2400,9 @@ module rdma_roce_engine #(
 
             case (tx_state)
                 TX_IDLE: begin
-                    if (init_done && !pend_csr_dma_rd && !db_dma_rd) begin
+                    if (init_done && !pend_csr_dma_rd && !db_dma_rd &&
+                        !tx_psn_upd_req && !tx_retry_upd_req && !tx_cfg1_err_req &&
+                        !tx_cqe_req && !tx_tmr_req) begin
                         if (!resp_empty) begin
                             // Priority 1: ACK / NAK
                             tx_src      <= 2'd0;
@@ -2370,8 +2451,12 @@ module rdma_roce_engine #(
                 end
 
                 TX_FETCH_QP: begin
-                    // 1-cycle BRAM read latency for qp_cfg_0/1 & qp_sq_ram
-                    tx_state <= TX_FETCH_QP2;
+                    // Wait 1 cycle for BRAM read (and stall if a concurrent write hits this QP)
+                    if (!((rx_una_upd_req   && (rx_una_upd_qp   == tx_qp_idx)) ||
+                          (rx_retry_upd_req && (rx_retry_upd_qp == tx_qp_idx)) ||
+                          (tx_retry_upd_req && (tx_retry_upd_qp == tx_qp_idx)) ||
+                          (tx_psn_upd_req   && (tx_psn_upd_qp   == tx_qp_idx))))
+                        tx_state <= TX_FETCH_QP2;
                 end
 
                 TX_FETCH_QP2: begin
@@ -2393,10 +2478,10 @@ module rdma_roce_engine #(
                         tx_ack_req_en   <= qp_cfg1_tx_q[0];
                     end
 
-                    tx_sq_psn     <= qp_sq_tx_q[63:40];
-                    tx_sq_una_psn <= qp_sq_tx_q[39:16];
-                    tx_credit_win <= qp_sq_tx_q[15:8];
-                    tx_retry_cnt  <= qp_sq_tx_q[7:4];
+                    tx_sq_psn     <= qp_sq_tx_tx_q[31:8];
+                    tx_credit_win <= qp_sq_tx_tx_q[7:0];
+                    tx_sq_una_psn <= tx_live_una_psn;
+                    tx_retry_cnt  <= qp_retry_tx_q;
 
                     if (tx_src == 2'd2) begin
                         // Retransmit check
@@ -2411,7 +2496,7 @@ module rdma_roce_engine #(
                             tx_state  <= TX_IDLE;
                         end else begin
                             wqe_rd_en <= 1'b1;
-                            tx_psn    <= qp_sq_tx_q[63:40];
+                            tx_psn    <= qp_sq_tx_tx_q[31:8];
                             tx_state  <= TX_PREP;
                         end
                     end else begin
@@ -2421,8 +2506,11 @@ module rdma_roce_engine #(
                 end
 
                 TX_RTX_CHECK: begin
-                    // Evaluate timeout or NAK_SEQ retransmission eligibility
-                    if ((tx_qp_state != QP_RTS) || (tx_sq_una_psn == tx_sq_psn)) begin
+                    // If RX just updated sq_una_psn or retry_cnt for this QP, re-fetch fresh state
+                    if ((rx_una_upd_req   && (rx_una_upd_qp   == tx_qp_idx)) ||
+                        (rx_retry_upd_req && (rx_retry_upd_qp == tx_qp_idx))) begin
+                        tx_state <= TX_FETCH_QP;
+                    end else if ((tx_qp_state != QP_RTS) || (tx_sq_una_psn == tx_sq_psn)) begin
                         tx_state <= TX_IDLE;
                     end else if (tx_rtx_first && !tx_is_rtx_nak && (tx_retry_cnt >= tx_qp_max_retry)) begin
                         // Retry limit exceeded -> transition QP to ERR and post error CQE
@@ -2437,14 +2525,13 @@ module rdma_roce_engine #(
                             tx_rtx_first   <= 1'b0;
                             tx_rtx_end_psn <= tx_sq_psn;
                             if (!tx_is_rtx_nak) begin
-                                tx_rtx_cur_psn <= tx_sq_una_psn;
-                                // Increment retry count & re-arm timer
-                                tx_sq_upd_req  <= 1'b1;
-                                tx_sq_upd_qp   <= tx_qp_idx;
-                                tx_sq_upd_data <= {tx_sq_psn, tx_sq_una_psn, tx_credit_win,
-                                                   (tx_retry_cnt + 4'd1), 1'b0, 3'd0};
-                                tx_tmr_req     <= 1'b1;
-                                tx_tmr_data    <= {1'b1, tx_qp_idx, rtx_timeout_ticks};
+                                tx_rtx_cur_psn   <= tx_sq_una_psn;
+                                // Increment retry count & re-arm timer (without touching sq_psn or sq_una_psn)
+                                tx_retry_upd_req <= 1'b1;
+                                tx_retry_upd_qp  <= tx_qp_idx;
+                                tx_retry_upd_val <= tx_retry_cnt + 4'd1;
+                                tx_tmr_req       <= 1'b1;
+                                tx_tmr_data      <= {1'b1, tx_qp_idx, rtx_timeout_ticks};
                             end else if (tx_rtx_diff[23]) begin
                                 tx_rtx_cur_psn <= tx_sq_una_psn;
                             end
@@ -2573,32 +2660,28 @@ module rdma_roce_engine #(
                 end
 
                 TX_COMMIT_SQ: begin
-                    // Wait if RX is simultaneously writing qp_sq_ram so we never lose an update
-                    if (!rx_sq_upd_req) begin
-                        tx_ip_id    <= tx_ip_id + 16'd1;
-                        cnt_tx_pkts <= cnt_tx_pkts + 16'd1;
+                    tx_ip_id    <= tx_ip_id + 16'd1;
+                    cnt_tx_pkts <= cnt_tx_pkts + 16'd1;
 
-                        if (tx_src == 2'd0) begin
-                            cnt_ack_tx <= cnt_ack_tx + 16'd1;
-                            tx_state   <= TX_IDLE;
-                        end else if (tx_src == 2'd1) begin
-                            tx_state   <= TX_IDLE;
-                        end else if (tx_src == 2'd2) begin
-                            cnt_rtx_pkts   <= cnt_rtx_pkts + 16'd1;
-                            tx_rtx_cur_psn <= tx_rtx_cur_psn + 24'd1;
-                            tx_state       <= TX_RTX_CHECK;
-                        end else begin
-                            // New SQ WQE: advance sq_psn and arm timer if previously no in-flight packets
-                            tx_sq_upd_req  <= 1'b1;
-                            tx_sq_upd_qp   <= tx_qp_idx;
-                            tx_sq_upd_data <= {(tx_sq_psn + 24'd1), tx_sq_una_psn,
-                                               tx_credit_win, tx_retry_cnt, 1'b0, 3'd0};
-                            if (tx_inflight_cnt == 24'd0) begin
-                                tx_tmr_req  <= 1'b1;
-                                tx_tmr_data <= {1'b1, tx_qp_idx, rtx_timeout_ticks};
-                            end
-                            tx_state <= TX_IDLE;
+                    if (tx_src == 2'd0) begin
+                        cnt_ack_tx <= cnt_ack_tx + 16'd1;
+                        tx_state   <= TX_IDLE;
+                    end else if (tx_src == 2'd1) begin
+                        tx_state   <= TX_IDLE;
+                    end else if (tx_src == 2'd2) begin
+                        cnt_rtx_pkts   <= cnt_rtx_pkts + 16'd1;
+                        tx_rtx_cur_psn <= tx_rtx_cur_psn + 24'd1;
+                        tx_state       <= TX_RTX_CHECK;
+                    end else begin
+                        // New SQ WQE: advance TX-owned sq_psn only (never touches RX-owned sq_una_psn!)
+                        tx_psn_upd_req  <= 1'b1;
+                        tx_psn_upd_qp   <= tx_qp_idx;
+                        tx_psn_upd_data <= {(tx_sq_psn + 24'd1), tx_credit_win};
+                        if (tx_inflight_live == 24'd0) begin
+                            tx_tmr_req  <= 1'b1;
+                            tx_tmr_data <= {1'b1, tx_qp_idx, rtx_timeout_ticks};
                         end
+                        tx_state <= TX_IDLE;
                     end
                 end
 
@@ -2610,12 +2693,51 @@ module rdma_roce_engine #(
     // ------------------------------------------------------------------------
     // RX Engine FSM (Streaming Parser + ICRC Verifier + PSN/MR Check + Commit)
     // ------------------------------------------------------------------------
-    wire [23:0] rx_psn_diff       = rx_bth_psn - rx_rq_epsn;
+    // Live TX-owned sq_psn with cycle-exact forwarding (prevents stale timer cancellation)
+    wire [23:0] rx_live_sq_psn =
+        ((tx_state == TX_COMMIT_SQ) && (tx_src == 2'd3) && (tx_qp_idx == rx_bth_dst_qp[9:0]))
+            ? (tx_sq_psn + 24'd1) :
+        (tx_psn_upd_req && (tx_psn_upd_qp == rx_bth_dst_qp[9:0]))
+            ? tx_psn_upd_data[31:8] :
+        (tx_psn_upd_req_d1 && (tx_psn_upd_qp_d1 == rx_bth_dst_qp[9:0]))
+            ? tx_psn_upd_psn_d1 :
+            qp_sq_tx_rx_q[31:8];
+
     wire [23:0] rx_ack_diff       = rx_bth_psn - rx_sq_una_psn;
-    wire [23:0] rx_sq_inflight    = rx_sq_psn - rx_sq_una_psn;
+    wire [23:0] rx_sq_inflight    = rx_live_sq_psn - rx_sq_una_psn;
     wire [23:0] rx_new_una_psn    = rx_bth_psn + 24'd1;
     wire [23:0] rx_new_rq_epsn    = rx_rq_epsn + 24'd1;
     wire [23:0] rx_new_rq_msn     = rx_rq_msn + 24'd1;
+
+    // Frame / Payload length validation against IP, UDP, BTH padcnt, and RETH dmalen
+    wire [15:0] rx_total_bytes_next = rx_byte_cnt + {12'd0, rx_beat_nbytes};
+    wire        rx_ip_udp_len_ok    = (rx_ip_tot_len == (16'd20 + rx_udp_len)) &&
+                                      (rx_total_bytes_next == (16'd34 + rx_udp_len));
+
+    wire        rx_reth_frame_ok  = (rx_byte_cnt >= 16'd74);
+    wire [15:0] rx_reth_pad_bytes = rx_byte_cnt - 16'd74;
+    wire [15:0] rx_reth_pay_bytes = rx_reth_pad_bytes - {14'd0, rx_bth_padcnt};
+    wire        rx_write_len_ok   = (rx_reth_dmalen <= 32'd4096) &&
+                                    rx_reth_frame_ok &&
+                                    (rx_reth_pad_bytes[1:0] == 2'b00) &&
+                                    (rx_reth_pad_bytes >= {14'd0, rx_bth_padcnt}) &&
+                                    ({16'd0, rx_reth_pay_bytes} == rx_reth_dmalen);
+    wire        rx_rreq_len_ok    = (rx_reth_dmalen <= 32'd4096) &&
+                                    (rx_byte_cnt == 16'd74) &&
+                                    (rx_bth_padcnt == 2'd0);
+    wire        rx_req_len_ok     = (rx_bth_opcode == OP_RDMA_WRITE_ONLY) ? rx_write_len_ok : rx_rreq_len_ok;
+
+    wire        rx_aeth_frame_ok  = (rx_byte_cnt >= 16'd62);
+    wire [15:0] rx_aeth_pad_bytes = rx_byte_cnt - 16'd62;
+    wire        rx_ack_len_ok     = (rx_byte_cnt == 16'd62) && (rx_bth_padcnt == 2'd0);
+    wire        rx_rresp_len_ok   = rx_aeth_frame_ok &&
+                                    (rx_aeth_pad_bytes[1:0] == 2'b00) &&
+                                    (rx_aeth_pad_bytes >= {14'd0, rx_bth_padcnt}) &&
+                                    ((rx_aeth_pad_bytes - {14'd0, rx_bth_padcnt}) == rx_eff_dmalen);
+
+    wire        rx_desc_is_valid_write = desc_rdata[191] &&
+                                         (desc_rdata[182:159] == rx_scan_psn) &&
+                                         (desc_rdata[190:183] == OP_RDMA_WRITE_ONLY);
 
     // RX Stage write controls (combinational during RX_RECV)
     wire rx_is_write_op = (rx_bth_opcode == OP_RDMA_WRITE_ONLY);
@@ -2667,12 +2789,19 @@ module rdma_roce_engine #(
             rx_crc_reg          <= ICRC_INIT_8XFF;
             rx_ip_csum_acc      <= 20'd0;
             rx_beat_cnt         <= 10'd0;
+            rx_byte_cnt         <= 16'd0;
             rx_hdr_ok           <= 1'b1;
             rx_icrc_ok          <= 1'b0;
+            rx_is_dup_read      <= 1'b0;
             rx_eff_dmalen       <= 16'd0;
             rx_words_needed     <= 10'd0;
             rx_words_written    <= 10'd0;
+            rx_scan_psn         <= 24'd0;
             rx_ack_clr_psn      <= 24'd0;
+            rx_ack_end_psn      <= 24'd0;
+            rx_ack_ok_wr_id     <= 24'd0;
+            rx_ack_ok_len       <= 16'd0;
+            rx_ack_ok_valid     <= 1'b0;
             rx_pay_hold         <= 48'd0;
             rx_commit_dma_addr  <= 16'd0;
             rx_commit_word_idx  <= 9'd0;
@@ -2682,18 +2811,22 @@ module rdma_roce_engine #(
             rx_qp_pd            <= 16'd0;
             rx_qp_state         <= QP_RESET;
             rx_qp_max_retry     <= 4'd3;
-            rx_sq_psn           <= 24'd0;
             rx_sq_una_psn       <= 24'd0;
-            rx_credit_win       <= 8'd8;
             rx_retry_cnt        <= 4'd0;
             rx_rq_epsn          <= 24'd0;
             rx_rq_msn           <= 24'd0;
             rx_qp_cfg1_err_wr   <= 1'b0;
             rx_qp_cfg0_lat      <= 64'd0;
             rx_qp_cfg1_lat      <= 64'd0;
-            rx_sq_upd_req       <= 1'b0;
-            rx_sq_upd_qp        <= 10'd0;
-            rx_sq_upd_data      <= 64'd0;
+            rx_una_upd_req      <= 1'b0;
+            rx_una_upd_qp       <= 10'd0;
+            rx_una_upd_psn      <= 24'd0;
+            rx_una_upd_req_d1   <= 1'b0;
+            rx_una_upd_qp_d1    <= 10'd0;
+            rx_una_upd_psn_d1   <= 24'd0;
+            rx_retry_upd_req    <= 1'b0;
+            rx_retry_upd_qp     <= 10'd0;
+            rx_retry_upd_val    <= 4'd0;
             rx_rq_upd_req       <= 1'b0;
             rx_rq_upd_qp        <= 10'd0;
             rx_rq_upd_data      <= 64'd0;
@@ -2720,9 +2853,15 @@ module rdma_roce_engine #(
             cnt_dup_pkts        <= 16'd0;
             cnt_qp_err          <= 16'd0;
         end else begin
+            // Track 1-cycle delayed UNA write for TX live-forwarding
+            rx_una_upd_req_d1 <= rx_una_upd_req && !db_qp_cfg;
+            rx_una_upd_qp_d1  <= rx_una_upd_qp;
+            rx_una_upd_psn_d1 <= rx_una_upd_psn;
+
             // Default 1-cycle pulses
             rx_qp_cfg1_err_wr <= 1'b0;
-            rx_sq_upd_req     <= 1'b0;
+            rx_una_upd_req    <= 1'b0;
+            rx_retry_upd_req  <= 1'b0;
             rx_rq_upd_req     <= 1'b0;
             mr_lkp_req        <= 1'b0;
             resp_wr_en        <= 1'b0;
@@ -2745,10 +2884,12 @@ module rdma_roce_engine #(
                     if (rx_fire) begin
                         // Beat 0 received
                         rx_beat_cnt      <= 10'd1;
+                        rx_byte_cnt      <= {12'd0, rx_beat_nbytes};
                         rx_crc_reg       <= ICRC_INIT_8XFF;
                         rx_ip_csum_acc   <= 20'd0;
                         rx_hdr_ok        <= 1'b1;
                         rx_icrc_ok       <= 1'b0;
+                        rx_is_dup_read   <= 1'b0;
                         rx_words_needed  <= 10'd0;
                         rx_words_written <= 10'd0;
                         rx_eff_dmalen    <= 16'd0;
@@ -2767,6 +2908,7 @@ module rdma_roce_engine #(
                         if (rx_crc_nbytes != 4'd0)
                             rx_crc_reg <= rx_crc_next;
                         rx_beat_cnt <= rx_beat_cnt + 10'd1;
+                        rx_byte_cnt <= rx_total_bytes_next;
 
                         case (rx_beat_cnt)
                             10'd1: begin
@@ -2871,8 +3013,8 @@ module rdma_roce_engine #(
                                 // Too short to even contain BTH+AETH+ICRC
                                 cnt_icrc_err <= cnt_icrc_err + 16'd1;
                                 rx_state     <= RX_IDLE;
-                            end else if (!rx_hdr_ok || (rx_crc_next != ICRC_RESIDUE)) begin
-                                // Failed IPv4 checksum, non-RoCEv2, or ICRC-32 mismatch -> drop silently!
+                            end else if (!rx_hdr_ok || !rx_ip_udp_len_ok || (rx_crc_next != ICRC_RESIDUE)) begin
+                                // Failed IPv4 checksum, IP/UDP framing length, non-RoCEv2, or ICRC-32 mismatch -> drop silently!
                                 cnt_icrc_err <= cnt_icrc_err + 16'd1;
                                 rx_state     <= RX_IDLE;
                             end else begin
@@ -2884,8 +3026,9 @@ module rdma_roce_engine #(
                 end
 
                 RX_LKP_QP: begin
-                    // Wait 1 cycle for QP BRAM synchronous read (unless CSR QP read took port)
-                    if (!pend_csr_qp_rd)
+                    // Wait 1 cycle for QP BRAM synchronous read (and stall if TX is updating this QP)
+                    if (!((tx_psn_upd_req   && (tx_psn_upd_qp   == rx_bth_dst_qp[9:0])) ||
+                          (tx_retry_upd_req && (tx_retry_upd_qp == rx_bth_dst_qp[9:0]))))
                         rx_state <= RX_LKP_QP2;
                 end
 
@@ -2905,10 +3048,8 @@ module rdma_roce_engine #(
                         rx_qp_cfg1_lat  <= qp_cfg1_rx_q;
                     end
 
-                    rx_sq_psn     <= qp_sq_rx_q[63:40];
-                    rx_sq_una_psn <= qp_sq_rx_q[39:16];
-                    rx_credit_win <= qp_sq_rx_q[15:8];
-                    rx_retry_cnt  <= qp_sq_rx_q[7:4];
+                    rx_sq_una_psn <= qp_sq_una_rx_q;
+                    rx_retry_cnt  <= qp_retry_rx_q;
                     rx_rq_epsn    <= qp_rq_rx_q[63:40];
                     rx_rq_msn     <= qp_rq_rx_q[39:16];
 
@@ -2924,8 +3065,8 @@ module rdma_roce_engine #(
                             OP_RDMA_WRITE_ONLY, OP_RDMA_READ_REQ: begin
                                 // Check 24-bit wrap-safe PSN against rq_epsn
                                 if ((rx_bth_psn - qp_rq_rx_q[63:40]) == 24'd0) begin
-                                    if (rx_reth_dmalen > 32'd4096) begin
-                                        // Exceeds 4KB single-packet MTU -> NAK Invalid Request
+                                    if (!rx_req_len_ok) begin
+                                        // DMALen > 4KB MTU, payload != DMALen, bad padcnt, or unexpected READ payload -> NAK Invalid Request
                                         cnt_mr_err   <= cnt_mr_err + 16'd1;
                                         resp_wr_en   <= 1'b1;
                                         resp_wr_data <= {rx_bth_dst_qp[9:0], OP_ACK, SYN_NAK_INV,
@@ -2933,21 +3074,51 @@ module rdma_roce_engine #(
                                         rx_state     <= RX_IDLE;
                                     end else begin
                                         // Exact PSN match! Launch 4-way MR Protection lookup
-                                        mr_lkp_req  <= 1'b1;
-                                        mr_lkp_rkey <= rx_reth_rkey;
-                                        mr_lkp_pd   <= qpc_b_hit ? qpc_b_cfg0[15:0] : qp_cfg0_rx_q[15:0];
-                                        mr_lkp_perm <= (rx_bth_opcode == OP_RDMA_WRITE_ONLY) ? 4'b1000 : 4'b0100;
-                                        mr_lkp_va   <= rx_reth_va;
-                                        mr_lkp_len  <= rx_reth_dmalen;
-                                        rx_state    <= RX_WAIT_MR;
+                                        rx_is_dup_read <= 1'b0;
+                                        mr_lkp_req     <= 1'b1;
+                                        mr_lkp_rkey    <= rx_reth_rkey;
+                                        mr_lkp_pd      <= qpc_b_hit ? qpc_b_cfg0[15:0] : qp_cfg0_rx_q[15:0];
+                                        mr_lkp_perm    <= (rx_bth_opcode == OP_RDMA_WRITE_ONLY) ? 4'b1000 : 4'b0100;
+                                        mr_lkp_va      <= rx_reth_va;
+                                        mr_lkp_len     <= rx_reth_dmalen;
+                                        rx_state       <= RX_WAIT_MR;
                                     end
                                 end else if ((rx_bth_psn[23:0] - qp_rq_rx_q[63:40]) >= 24'h800000) begin
-                                    // Duplicate PSN (< rq_epsn mod 2^24): do not re-commit, re-send ACK
+                                    // Duplicate PSN (< rq_epsn mod 2^24)
                                     cnt_dup_pkts <= cnt_dup_pkts + 16'd1;
-                                    resp_wr_en   <= 1'b1;
-                                    resp_wr_data <= {rx_bth_dst_qp[9:0], OP_ACK, SYN_ACK_UNLIM,
-                                                     (qp_rq_rx_q[63:40] - 24'd1), qp_rq_rx_q[39:16]};
-                                    rx_state     <= RX_IDLE;
+                                    if (rx_bth_opcode == OP_RDMA_READ_REQ) begin
+                                        if (!rx_rreq_len_ok) begin
+                                            cnt_mr_err   <= cnt_mr_err + 16'd1;
+                                            resp_wr_en   <= 1'b1;
+                                            resp_wr_data <= {rx_bth_dst_qp[9:0], OP_ACK, SYN_NAK_INV,
+                                                             qp_rq_rx_q[63:40], qp_rq_rx_q[39:16]};
+                                            rx_state     <= RX_IDLE;
+                                        end else begin
+                                            // Duplicate RDMA_READ_REQ: re-read from MR and re-send RDMA_READ_RESP with original PSN!
+                                            rx_is_dup_read <= 1'b1;
+                                            mr_lkp_req     <= 1'b1;
+                                            mr_lkp_rkey    <= rx_reth_rkey;
+                                            mr_lkp_pd      <= qpc_b_hit ? qpc_b_cfg0[15:0] : qp_cfg0_rx_q[15:0];
+                                            mr_lkp_perm    <= 4'b0100;
+                                            mr_lkp_va      <= rx_reth_va;
+                                            mr_lkp_len     <= rx_reth_dmalen;
+                                            rx_state       <= RX_WAIT_MR;
+                                        end
+                                    end else begin
+                                        if (!rx_write_len_ok) begin
+                                            cnt_mr_err   <= cnt_mr_err + 16'd1;
+                                            resp_wr_en   <= 1'b1;
+                                            resp_wr_data <= {rx_bth_dst_qp[9:0], OP_ACK, SYN_NAK_INV,
+                                                             qp_rq_rx_q[63:40], qp_rq_rx_q[39:16]};
+                                            rx_state     <= RX_IDLE;
+                                        end else begin
+                                            // Duplicate RDMA_WRITE_ONLY: do not re-commit, re-send ACK
+                                            resp_wr_en   <= 1'b1;
+                                            resp_wr_data <= {rx_bth_dst_qp[9:0], OP_ACK, SYN_ACK_UNLIM,
+                                                             (qp_rq_rx_q[63:40] - 24'd1), qp_rq_rx_q[39:16]};
+                                            rx_state     <= RX_IDLE;
+                                        end
+                                    end
                                 end else begin
                                     // Out-of-sequence PSN (> rq_epsn mod 2^24): send NAK_SEQ with rq_epsn!
                                     cnt_seq_err  <= cnt_seq_err + 16'd1;
@@ -2958,9 +3129,27 @@ module rdma_roce_engine #(
                                 end
                             end
 
-                            OP_ACK, OP_RDMA_READ_RESP: begin
-                                // Look up matching in-flight SQ descriptor for wr_id / local_dma_addr
-                                rx_state <= RX_RD_DESC;
+                            OP_ACK: begin
+                                if (!rx_ack_len_ok) begin
+                                    cnt_qp_err <= cnt_qp_err + 16'd1;
+                                    rx_state   <= RX_IDLE;
+                                end else begin
+                                    rx_scan_psn     <= qp_sq_una_rx_q;
+                                    rx_ack_end_psn  <= qp_sq_una_rx_q;
+                                    rx_ack_ok_wr_id <= 24'd0;
+                                    rx_ack_ok_len   <= 16'd0;
+                                    rx_ack_ok_valid <= 1'b0;
+                                    rx_state        <= RX_RD_DESC;
+                                end
+                            end
+
+                            OP_RDMA_READ_RESP: begin
+                                if (!rx_rresp_len_ok) begin
+                                    cnt_qp_err <= cnt_qp_err + 16'd1;
+                                    rx_state   <= RX_IDLE;
+                                end else begin
+                                    rx_state <= RX_RD_DESC;
+                                end
                             end
 
                             default: begin
@@ -2981,14 +3170,22 @@ module rdma_roce_engine #(
                                              rx_rq_epsn, rx_rq_msn};
                             rx_state     <= RX_IDLE;
                         end else if (rx_bth_opcode == OP_RDMA_READ_REQ) begin
-                            // Valid Read Request -> advance rq_epsn & msn, enqueue Read Response
-                            rx_rq_upd_req  <= 1'b1;
-                            rx_rq_upd_qp   <= rx_bth_dst_qp[9:0];
-                            rx_rq_upd_data <= {rx_new_rq_epsn, rx_new_rq_msn, 1'b0, 5'd31, 10'd0};
-                            rresp_wr_en    <= 1'b1;
-                            rresp_wr_data  <= {rx_bth_dst_qp[9:0], rx_bth_psn, rx_new_rq_msn,
-                                               mr_lkp_dma_addr, rx_reth_dmalen[15:0]};
-                            rx_state       <= RX_IDLE;
+                            if (rx_is_dup_read) begin
+                                // Duplicate/retried Read Request: re-send Read Response with original PSN
+                                // without advancing rq_epsn or rq_msn
+                                rresp_wr_en   <= 1'b1;
+                                rresp_wr_data <= {rx_bth_dst_qp[9:0], rx_bth_psn, rx_rq_msn,
+                                                  mr_lkp_dma_addr, rx_reth_dmalen[15:0]};
+                            end else begin
+                                // New Read Request -> advance rq_epsn & msn, enqueue Read Response
+                                rx_rq_upd_req  <= 1'b1;
+                                rx_rq_upd_qp   <= rx_bth_dst_qp[9:0];
+                                rx_rq_upd_data <= {rx_new_rq_epsn, rx_new_rq_msn, 1'b0, 5'd31, 10'd0};
+                                rresp_wr_en    <= 1'b1;
+                                rresp_wr_data  <= {rx_bth_dst_qp[9:0], rx_bth_psn, rx_new_rq_msn,
+                                                   mr_lkp_dma_addr, rx_reth_dmalen[15:0]};
+                            end
+                            rx_state <= RX_IDLE;
                         end else begin
                             // Valid RDMA_WRITE_ONLY -> burst-commit staged payload into Host DMA BRAM!
                             rx_commit_dma_addr  <= mr_lkp_dma_addr;
@@ -3016,12 +3213,16 @@ module rdma_roce_engine #(
                                                rx_bth_psn, rx_new_rq_msn};
                             rx_state       <= RX_IDLE;
                         end else begin
-                            // Finished RDMA_READ_RESP commit -> advance SQ UNA, cancel/rearm timer, CQE
-                            rx_sq_upd_req  <= 1'b1;
-                            rx_sq_upd_qp   <= rx_bth_dst_qp[9:0];
-                            rx_sq_upd_data <= {rx_sq_psn, rx_new_una_psn, rx_credit_win, 4'd0, 1'b0, 3'd0};
-                            rx_tmr_req     <= 1'b1;
-                            if (rx_new_una_psn == rx_sq_psn)
+                            // Finished RDMA_READ_RESP commit -> advance RX-owned SQ UNA & reset retry_cnt
+                            // (never touches TX-owned sq_psn; uses live sq_psn for timer cancel/rearm!)
+                            rx_una_upd_req   <= 1'b1;
+                            rx_una_upd_qp    <= rx_bth_dst_qp[9:0];
+                            rx_una_upd_psn   <= rx_new_una_psn;
+                            rx_retry_upd_req <= 1'b1;
+                            rx_retry_upd_qp  <= rx_bth_dst_qp[9:0];
+                            rx_retry_upd_val <= 4'd0;
+                            rx_tmr_req       <= 1'b1;
+                            if (rx_new_una_psn == rx_live_sq_psn)
                                 rx_tmr_data <= {1'b0, rx_bth_dst_qp[9:0], 8'd0}; // cancel timer
                             else
                                 rx_tmr_data <= {1'b1, rx_bth_dst_qp[9:0], rtx_timeout_ticks};
@@ -3029,6 +3230,7 @@ module rdma_roce_engine #(
                             rx_cqe_data    <= {rx_bth_dst_qp[9:0], CQE_OK, OP_RDMA_READ_REQ,
                                                rx_aeth_syndrome, rx_bth_psn, rx_commit_wr_id, rx_eff_dmalen};
                             rx_ack_clr_psn <= rx_bth_psn;
+                            rx_ack_end_psn <= rx_bth_psn;
                             rx_state       <= RX_ACK_DONE;
                         end
                     end else begin
@@ -3048,10 +3250,12 @@ module rdma_roce_engine #(
                 end
 
                 RX_RD_DESC2: begin
-                    // Validate in-flight PSN window: Read Resp must match oldest unacked PSN
+                    // Validate in-flight PSN window: Read Resp must match oldest unacked READ_REQ & length
                     if (rx_bth_opcode == OP_RDMA_READ_RESP) begin
                         if ((rx_sq_inflight != 24'd0) && (rx_ack_diff == 24'd0) &&
-                            desc_rdata[191] && (desc_rdata[182:159] == rx_bth_psn)) begin
+                            desc_rdata[191] && (desc_rdata[182:159] == rx_bth_psn) &&
+                            (desc_rdata[190:183] == OP_RDMA_READ_REQ) &&
+                            (rx_eff_dmalen == desc_rdata[126:111])) begin
                             rx_commit_dma_addr  <= desc_rdata[158:143];
                             rx_commit_word_idx  <= 9'd0;
                             rx_commit_rem_bytes <= rx_eff_dmalen;
@@ -3064,22 +3268,58 @@ module rdma_roce_engine #(
                     end else begin
                         // OP_ACK: decode AETH syndrome[6:5]
                         if (rx_aeth_syndrome[6:5] == 2'b00) begin
-                            // Positive (possibly cumulative) ACK
+                            // Positive (possibly cumulative) ACK: may ONLY complete RDMA_WRITE_ONLY WQEs!
+                            // Never complete an OP_RDMA_READ_REQ on a plain ACK.
                             if ((rx_sq_inflight != 24'd0) && !rx_ack_diff[23] && (rx_ack_diff < rx_sq_inflight)) begin
-                                rx_sq_upd_req  <= 1'b1;
-                                rx_sq_upd_qp   <= rx_bth_dst_qp[9:0];
-                                rx_sq_upd_data <= {rx_sq_psn, rx_new_una_psn, rx_credit_win, 4'd0, 1'b0, 3'd0};
-                                rx_tmr_req     <= 1'b1;
-                                if (rx_new_una_psn == rx_sq_psn)
-                                    rx_tmr_data <= {1'b0, rx_bth_dst_qp[9:0], 8'd0}; // cancel timer!
-                                else
-                                    rx_tmr_data <= {1'b1, rx_bth_dst_qp[9:0], rtx_timeout_ticks};
-                                rx_cqe_req     <= 1'b1;
-                                rx_cqe_data    <= {rx_bth_dst_qp[9:0], CQE_OK, desc_rdata[190:183],
-                                                   rx_aeth_syndrome, rx_bth_psn, desc_rdata[30:7],
-                                                   desc_rdata[126:111]};
-                                rx_ack_clr_psn <= rx_sq_una_psn;
-                                rx_state       <= RX_ACK_DONE;
+                                if (rx_desc_is_valid_write) begin
+                                    if (rx_scan_psn == rx_bth_psn) begin
+                                        rx_una_upd_req   <= 1'b1;
+                                        rx_una_upd_qp    <= rx_bth_dst_qp[9:0];
+                                        rx_una_upd_psn   <= rx_new_una_psn;
+                                        rx_retry_upd_req <= 1'b1;
+                                        rx_retry_upd_qp  <= rx_bth_dst_qp[9:0];
+                                        rx_retry_upd_val <= 4'd0;
+                                        rx_tmr_req       <= 1'b1;
+                                        if (rx_new_una_psn == rx_live_sq_psn)
+                                            rx_tmr_data <= {1'b0, rx_bth_dst_qp[9:0], 8'd0}; // cancel timer!
+                                        else
+                                            rx_tmr_data <= {1'b1, rx_bth_dst_qp[9:0], rtx_timeout_ticks};
+                                        rx_cqe_req     <= 1'b1;
+                                        rx_cqe_data    <= {rx_bth_dst_qp[9:0], CQE_OK, OP_RDMA_WRITE_ONLY,
+                                                           rx_aeth_syndrome, rx_bth_psn, desc_rdata[30:7],
+                                                           desc_rdata[126:111]};
+                                        rx_ack_clr_psn <= rx_sq_una_psn;
+                                        rx_ack_end_psn <= rx_bth_psn;
+                                        rx_state       <= RX_ACK_DONE;
+                                    end else begin
+                                        // Advance scan to verify remaining descriptors up to rx_bth_psn
+                                        rx_ack_ok_valid <= 1'b1;
+                                        rx_ack_end_psn  <= rx_scan_psn;
+                                        rx_ack_ok_wr_id <= desc_rdata[30:7];
+                                        rx_ack_ok_len   <= desc_rdata[126:111];
+                                        rx_scan_psn     <= rx_scan_psn + 24'd1;
+                                        rx_state        <= RX_RD_DESC;
+                                    end
+                                end else if (rx_ack_ok_valid) begin
+                                    // Stopped before an OP_RDMA_READ_REQ: acknowledge only preceding writes!
+                                    rx_una_upd_req   <= 1'b1;
+                                    rx_una_upd_qp    <= rx_bth_dst_qp[9:0];
+                                    rx_una_upd_psn   <= rx_ack_end_psn + 24'd1;
+                                    rx_retry_upd_req <= 1'b1;
+                                    rx_retry_upd_qp  <= rx_bth_dst_qp[9:0];
+                                    rx_retry_upd_val <= 4'd0;
+                                    rx_tmr_req       <= 1'b1;
+                                    rx_tmr_data      <= {1'b1, rx_bth_dst_qp[9:0], rtx_timeout_ticks};
+                                    rx_cqe_req       <= 1'b1;
+                                    rx_cqe_data      <= {rx_bth_dst_qp[9:0], CQE_OK, OP_RDMA_WRITE_ONLY,
+                                                         rx_aeth_syndrome, rx_ack_end_psn, rx_ack_ok_wr_id,
+                                                         rx_ack_ok_len};
+                                    rx_ack_clr_psn   <= rx_sq_una_psn;
+                                    rx_state         <= RX_ACK_DONE;
+                                end else begin
+                                    // Oldest unacked WQE is an RDMA_READ_REQ (not a write): ignore plain ACK!
+                                    rx_state <= RX_IDLE;
+                                end
                             end else begin
                                 rx_state <= RX_IDLE;
                             end
@@ -3092,10 +3332,12 @@ module rdma_roce_engine #(
                                     rx_cqe_data       <= {rx_bth_dst_qp[9:0], CQE_RETRY_EXC, OP_ACK,
                                                           rx_aeth_syndrome, rx_bth_psn, desc_rdata[30:7], 16'd0};
                                 end else begin
-                                    rx_sq_upd_req    <= 1'b1;
-                                    rx_sq_upd_qp     <= rx_bth_dst_qp[9:0];
-                                    rx_sq_upd_data   <= {rx_sq_psn, rx_bth_psn, rx_credit_win,
-                                                         (rx_retry_cnt + 4'd1), 1'b0, 3'd0};
+                                    rx_una_upd_req   <= 1'b1;
+                                    rx_una_upd_qp    <= rx_bth_dst_qp[9:0];
+                                    rx_una_upd_psn   <= rx_bth_psn;
+                                    rx_retry_upd_req <= 1'b1;
+                                    rx_retry_upd_qp  <= rx_bth_dst_qp[9:0];
+                                    rx_retry_upd_val <= rx_retry_cnt + 4'd1;
                                     rx_tmr_req       <= 1'b1;
                                     rx_tmr_data      <= {1'b1, rx_bth_dst_qp[9:0], rtx_timeout_ticks};
                                     rx_rtx_trig_req  <= 1'b1;
@@ -3123,9 +3365,9 @@ module rdma_roce_engine #(
                 end
 
                 RX_ACK_DONE: begin
-                    // Clear all descriptors in [rx_sq_una_psn .. rx_bth_psn] without colliding with TX
+                    // Clear all descriptors in [rx_sq_una_psn .. rx_ack_end_psn] without colliding with TX
                     if (!((tx_state == TX_PREP) && (tx_src == 2'd3))) begin
-                        if (rx_ack_clr_psn == rx_bth_psn)
+                        if (rx_ack_clr_psn == rx_ack_end_psn)
                             rx_state <= RX_IDLE;
                         else
                             rx_ack_clr_psn <= rx_ack_clr_psn + 24'd1;

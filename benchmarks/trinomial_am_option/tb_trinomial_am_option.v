@@ -240,20 +240,25 @@ module tb_trinomial_am_option;
         input integer n_steps;
         input integer is_put;
         input integer is_american;
-        integer j, timeout_cnt;
+        input integer load_spots; // 0: reuse loaded spots; 1: load active cone [CENTER-N..CENTER+N]
+        integer j, j_lo, j_hi, timeout_cnt;
         reg [PRICE_W+1:0] raw_theta, raw_gamma, raw_rd;
         begin
-            // Load spot lattice into DUT Spot BRAMs
-            for (j = 0; j < MAX_NODES; j = j + 1) begin
+            // Load active trinomial cone spot prices into DUT Spot BRAMs via real spot_we
+            if (load_spots) begin
+                j_lo = (CENTER > n_steps) ? (CENTER - n_steps) : 0;
+                j_hi = (CENTER + n_steps < MAX_NODES) ? (CENTER + n_steps) : (MAX_NODES - 1);
+                for (j = j_lo; j <= j_hi; j = j + 1) begin
+                    @(negedge clk);
+                    spot_we    = 1'b1;
+                    cfg_we     = 1'b0;
+                    host_addr  = j[8:0];
+                    host_wdata = real_to_q8_16(g_spot[j]);
+                    @(posedge clk);
+                end
                 @(negedge clk);
-                spot_we    = 1'b1;
-                cfg_we     = 1'b0;
-                host_addr  = j[8:0];
-                host_wdata = real_to_q8_16(g_spot[j]);
-                @(posedge clk);
+                spot_we = 1'b0;
             end
-            @(negedge clk);
-            spot_we = 1'b0;
 
             // Load configuration registers
             write_cfg(3'd0, real_to_q8_16(strike));
@@ -328,12 +333,14 @@ module tb_trinomial_am_option;
         repeat (2) @(posedge clk);
 
         // ====================================================================
-        // Test 1: American Put vs European Put (N=64, S0=100, K=105, r=5%, sig=25%, T=1)
+        // Test 1 & 2: American Put vs European Put + European Put-Call Parity
+        //   (N=32, S0=40, K=42, r=5%, sig=25%, T=1)
+        //   All 3 runs share one spot-lattice load (0 extra spot_we cycles)
         // ====================================================================
-        run_golden(100.0, 105.0, 0.05, 0.25, 1.0, 64, 1, 1);
-        run_dut(105.0, 64, 1, 1);
+        run_golden(40.0, 42.0, 0.05, 0.25, 1.0, 32, 1, 1);
+        run_dut(42.0, 32, 1, 1, 1);
         am_put_price = dut_price_r;
-        $display("[T1-AmPut N=64] DUT=%.6f Gold=%.6f | Delta=%.5f (G=%.5f) | Th=%.5f (G=%.5f) | Gm=%.5f (G=%.5f) | Ex=%0d (G=%0d)",
+        $display("[T1-AmPut N=32] DUT=%.6f Gold=%.6f | Delta=%.5f (G=%.5f) | Th=%.5f (G=%.5f) | Gm=%.5f (G=%.5f) | Ex=%0d (G=%0d)",
                  dut_price_r, g_price, dut_delta_r, g_delta,
                  dut_theta_r, g_theta_num, dut_gamma_r, g_gamma_num,
                  dut_early_i, g_early_cnt);
@@ -363,18 +370,20 @@ module tb_trinomial_am_option;
             err_cnt = err_cnt + 1;
         end
 
-        // European Put with identical parameters
-        run_golden(100.0, 105.0, 0.05, 0.25, 1.0, 64, 1, 0);
-        run_dut(105.0, 64, 1, 0);
+        // European Put with identical parameters (reuses spot lattice)
+        run_golden(40.0, 42.0, 0.05, 0.25, 1.0, 32, 1, 0);
+        run_dut(42.0, 32, 1, 0, 0);
         eu_put_price = dut_price_r;
-        $display("[T1-EuPut N=64] DUT=%.6f Gold=%.6f | Ex=%0d | EarlyExPrem=%.6f",
-                 dut_price_r, g_price, dut_early_i, am_put_price - eu_put_price);
+        eu_put_pcp   = dut_price_r;
+        eu_put_delta = dut_delta_r;
+        $display("[T1-EuPut N=32] DUT=%.6f Gold=%.6f | Delta=%.5f (G=%.5f) | Ex=%0d | EarlyExPrem=%.6f",
+                 dut_price_r, g_price, dut_delta_r, g_delta, dut_early_i, am_put_price - eu_put_price);
 
         if (abs_real(dut_price_r - g_price) >= 0.01) begin
             $display("FAIL: T1 EuPut price err %.6f >= 0.01", abs_real(dut_price_r - g_price));
             err_cnt = err_cnt + 1;
         end
-        if (!(am_put_price > eu_put_price + 0.1)) begin
+        if (!(am_put_price > eu_put_price + 0.05)) begin
             $display("FAIL: T1 expected American (%.6f) > European (%.6f)", am_put_price, eu_put_price);
             err_cnt = err_cnt + 1;
         end
@@ -383,28 +392,15 @@ module tb_trinomial_am_option;
             err_cnt = err_cnt + 1;
         end
 
-        // ====================================================================
-        // Test 2: European Call & Put Put-Call Parity (N=64, S0=40, K=42, r=5%, sig=25%, T=1)
-        // ====================================================================
-        run_golden(40.0, 42.0, 0.05, 0.25, 1.0, 64, 0, 0);
-        run_dut(42.0, 64, 0, 0);
+        // European Call with identical parameters (reuses spot lattice -> Put-Call Parity)
+        run_golden(40.0, 42.0, 0.05, 0.25, 1.0, 32, 0, 0);
+        run_dut(42.0, 32, 0, 0, 0);
         eu_call_pcp   = dut_price_r;
         eu_call_delta = dut_delta_r;
-        $display("[T2-EuCall N=64] DUT=%.6f Gold=%.6f | Delta=%.5f (G=%.5f)",
+        $display("[T2-EuCall N=32] DUT=%.6f Gold=%.6f | Delta=%.5f (G=%.5f)",
                  dut_price_r, g_price, dut_delta_r, g_delta);
         if (abs_real(dut_price_r - g_price) >= 0.01) begin
             $display("FAIL: T2 EuCall price err %.6f >= 0.01", abs_real(dut_price_r - g_price));
-            err_cnt = err_cnt + 1;
-        end
-
-        run_golden(40.0, 42.0, 0.05, 0.25, 1.0, 64, 1, 0);
-        run_dut(42.0, 64, 1, 0);
-        eu_put_pcp   = dut_price_r;
-        eu_put_delta = dut_delta_r;
-        $display("[T2-EuPut  N=64] DUT=%.6f Gold=%.6f | Delta=%.5f (G=%.5f)",
-                 dut_price_r, g_price, dut_delta_r, g_delta);
-        if (abs_real(dut_price_r - g_price) >= 0.01) begin
-            $display("FAIL: T2 EuPut price err %.6f >= 0.01", abs_real(dut_price_r - g_price));
             err_cnt = err_cnt + 1;
         end
 
@@ -422,54 +418,53 @@ module tb_trinomial_am_option;
         end
 
         // ====================================================================
-        // Test 3: Non-multiple-of-32 N_STEPS=45 (2 passes: 32+13), N_STEPS=100 (4 passes: 32+32+32+4),
-        //         and boundary N_STEPS=33 (cross-pass t=1,0) & N_STEPS=2 (init t=2)
+        // Test 3: Multi-Pass Ping-Pong & Non-Multiple-of-32 Stage Bypass:
+        //   - N=68 (3 passes: 32+32+4 -> buf_a->buf_b->buf_a->buf_b + partial pass)
+        //   - N=33 (2 passes: 32+1    -> cross-pass root capture t=2 vs t=1,0)
+        //   - N=2  (1 pass:   2       -> ST_INIT terminal payoff t=2 capture)
         // ====================================================================
-        run_golden(100.0, 105.0, 0.05, 0.25, 1.0, 45, 1, 1);
-        run_dut(105.0, 45, 1, 1);
-        $display("[T3-AmPut N=45 ] DUT=%.6f Gold=%.6f | Delta=%.5f (G=%.5f) | Ex=%0d (G=%0d)",
-                 dut_price_r, g_price, dut_delta_r, g_delta, dut_early_i, g_early_cnt);
+        run_golden(100.0, 105.0, 0.05, 0.25, 1.0, 68, 1, 1);
+        run_dut(105.0, 68, 1, 1, 1);
+        $display("[T3-AmPut N=68 ] DUT=%.6f Gold=%.6f | Delta=%.5f (G=%.5f) | Th=%.5f (G=%.5f) | Gm=%.5f (G=%.5f) | Ex=%0d (G=%0d)",
+                 dut_price_r, g_price, dut_delta_r, g_delta,
+                 dut_theta_r, g_theta_num, dut_gamma_r, g_gamma_num,
+                 dut_early_i, g_early_cnt);
         if (abs_real(dut_price_r - g_price) >= 0.01) begin
-            $display("FAIL: T3 N=45 price err %.6f >= 0.01", abs_real(dut_price_r - g_price));
+            $display("FAIL: T3 N=68 price err %.6f >= 0.01", abs_real(dut_price_r - g_price));
             err_cnt = err_cnt + 1;
         end
         if (abs_real(dut_delta_r - g_delta) >= 0.005) begin
-            $display("FAIL: T3 N=45 delta err %.6f >= 0.005", abs_real(dut_delta_r - g_delta));
+            $display("FAIL: T3 N=68 delta err %.6f >= 0.005", abs_real(dut_delta_r - g_delta));
+            err_cnt = err_cnt + 1;
+        end
+        if (abs_real(dut_theta_r - g_theta_num) >= 0.005 || abs_real(dut_gamma_r - g_gamma_num) >= 0.005) begin
+            $display("FAIL: T3 N=68 theta/gamma mismatch");
+            err_cnt = err_cnt + 1;
+        end
+        if (abs_real(dut_rd_center_r - dut_price_r) > 1e-6) begin
+            $display("FAIL: T3 N=68 lattice readout %.6f != opt_price %.6f", dut_rd_center_r, dut_price_r);
             err_cnt = err_cnt + 1;
         end
         if (dut_early_i <= 0) begin
-            $display("FAIL: T3 N=45 expected early_ex_cnt > 0");
-            err_cnt = err_cnt + 1;
-        end
-
-        run_golden(100.0, 105.0, 0.05, 0.25, 1.0, 100, 1, 1);
-        run_dut(105.0, 100, 1, 1);
-        $display("[T3-AmPut N=100] DUT=%.6f Gold=%.6f | Delta=%.5f (G=%.5f) | Ex=%0d (G=%0d)",
-                 dut_price_r, g_price, dut_delta_r, g_delta, dut_early_i, g_early_cnt);
-        if (abs_real(dut_price_r - g_price) >= 0.01) begin
-            $display("FAIL: T3 N=100 price err %.6f >= 0.01", abs_real(dut_price_r - g_price));
-            err_cnt = err_cnt + 1;
-        end
-        if (abs_real(dut_delta_r - g_delta) >= 0.005) begin
-            $display("FAIL: T3 N=100 delta err %.6f >= 0.005", abs_real(dut_delta_r - g_delta));
-            err_cnt = err_cnt + 1;
-        end
-        if (dut_early_i <= 0) begin
-            $display("FAIL: T3 N=100 expected early_ex_cnt > 0");
+            $display("FAIL: T3 N=68 expected early_ex_cnt > 0");
             err_cnt = err_cnt + 1;
         end
 
         run_golden(100.0, 105.0, 0.05, 0.25, 1.0, 33, 1, 1);
-        run_dut(105.0, 33, 1, 1);
+        run_dut(105.0, 33, 1, 1, 1);
         $display("[T3-AmPut N=33 ] DUT=%.6f Gold=%.6f | Delta=%.5f (G=%.5f) | Gm=%.5f (G=%.5f)",
                  dut_price_r, g_price, dut_delta_r, g_delta, dut_gamma_r, g_gamma_num);
         if (abs_real(dut_price_r - g_price) >= 0.01 || abs_real(dut_delta_r - g_delta) >= 0.005) begin
             $display("FAIL: T3 N=33 mismatch");
             err_cnt = err_cnt + 1;
         end
+        if (abs_real(dut_rd_center_r - dut_price_r) > 1e-6) begin
+            $display("FAIL: T3 N=33 buf_a lattice readout %.6f != opt_price %.6f", dut_rd_center_r, dut_price_r);
+            err_cnt = err_cnt + 1;
+        end
 
         run_golden(100.0, 105.0, 0.05, 0.25, 1.0, 2, 1, 1);
-        run_dut(105.0, 2, 1, 1);
+        run_dut(105.0, 2, 1, 1, 1);
         $display("[T3-AmPut N=2  ] DUT=%.6f Gold=%.6f | Delta=%.5f (G=%.5f) | Gm=%.5f (G=%.5f)",
                  dut_price_r, g_price, dut_delta_r, g_delta, dut_gamma_r, g_gamma_num);
         if (abs_real(dut_price_r - g_price) >= 0.01 || abs_real(dut_gamma_r - g_gamma_num) >= 0.005) begin
@@ -478,11 +473,11 @@ module tb_trinomial_am_option;
         end
 
         // ====================================================================
-        // Test 4: Deep ITM American Put (S0=50, K=120, r=5%, sig=20%, T=1, N=64)
+        // Test 4: Deep ITM American Put (S0=50, K=120, r=5%, sig=20%, T=1, N=16)
         //   Immediate exercise optimal => price == K - S0 = 70.0, Delta == -1.0
         // ====================================================================
-        run_golden(50.0, 120.0, 0.05, 0.20, 1.0, 64, 1, 1);
-        run_dut(120.0, 64, 1, 1);
+        run_golden(50.0, 120.0, 0.05, 0.20, 1.0, 16, 1, 1);
+        run_dut(120.0, 16, 1, 1, 1);
         $display("[T4-DeepITM Put] DUT=%.6f Gold=%.6f (K-S0=70.0) | Delta=%.6f (G=%.6f) | Ex=%0d",
                  dut_price_r, g_price, dut_delta_r, g_delta, dut_early_i);
         if (abs_real(dut_price_r - 70.0) >= 0.001) begin

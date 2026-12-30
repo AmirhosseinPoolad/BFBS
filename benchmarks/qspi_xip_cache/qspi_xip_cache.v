@@ -139,6 +139,7 @@ module qspi_xip_cache #(
     reg        is_erase;
     reg        is_cmd_inv_line;
     reg        cmd_resp_pending;
+    reg        poll_timed_out;
     reg [7:0]  last_status;
     reg [15:0] poll_cnt;
 
@@ -150,7 +151,6 @@ module qspi_xip_cache #(
     reg [SET_BITS-1:0]    scan_idx;
     reg [23:0]            inv_addr_r;
     reg [23:0]            inv_addr_end;
-    reg                   inv_second_line;
 
     // LRU register vector (1 bit per set: 0 => way 0 is LRU victim, 1 => way 1 is LRU)
     reg [SETS-1:0] lru_vec;
@@ -269,7 +269,9 @@ module qspi_xip_cache #(
     wire        sec_hit_w0   = tag_rd_w0[TAG_BITS] && (scan_addr_w0[23:12] == prog_addr[23:12]);
     wire        sec_hit_w1   = tag_rd_w1[TAG_BITS] && (scan_addr_w1[23:12] == prog_addr[23:12]);
 
-    wire [23:0] prog_end_addr = prog_addr + {19'd0, prog_len} - 24'd1;
+    // JEDEC Page Program wraps within the 256-byte page boundary
+    wire [7:0]  prog_end_off  = prog_addr[7:0] + {3'd0, prog_len} - 8'd1;
+    wire [23:0] prog_end_addr = {prog_addr[23:8], prog_end_off};
 
     assign req_ready = (state == ST_IDLE);
 
@@ -376,6 +378,7 @@ module qspi_xip_cache #(
             is_erase         <= 1'b0;
             is_cmd_inv_line  <= 1'b0;
             cmd_resp_pending <= 1'b0;
+            poll_timed_out   <= 1'b0;
             last_status      <= 8'd0;
             poll_cnt         <= 16'd0;
 
@@ -386,7 +389,6 @@ module qspi_xip_cache #(
             scan_idx         <= {SET_BITS{1'b0}};
             inv_addr_r       <= 24'd0;
             inv_addr_end     <= 24'd0;
-            inv_second_line  <= 1'b0;
             lru_vec          <= {SETS{1'b0}};
 
             qspi_start       <= 1'b0;
@@ -590,7 +592,8 @@ module qspi_xip_cache #(
 
                                         CMD_INV_LINE: begin
                                             inv_addr_r      <= prog_addr;
-                                            inv_second_line <= 1'b0;
+                                            inv_addr_end    <= prog_addr;
+                                            poll_timed_out  <= 1'b0;
                                             is_cmd_inv_line <= 1'b1;
                                             state           <= ST_INV_LINE_RD;
                                         end
@@ -804,6 +807,7 @@ module qspi_xip_cache #(
                     qspi_skip_cmd  <= 1'b0;
                     qspi_len       <= 8'd0;
                     poll_cnt       <= 16'd0;
+                    poll_timed_out <= 1'b0;
                     state          <= ST_WREN_WAIT;
                 end
 
@@ -851,22 +855,18 @@ module qspi_xip_cache #(
                 ST_WIP_POLL_WAIT: begin
                     if (qspi_done) begin
                         last_status <= qspi_rx_last_word[7:0];
-                        if (!qspi_rx_last_word[0]) begin
-                            // WIP cleared: invalidate affected cache entries
+                        if (!qspi_rx_last_word[0] || (poll_cnt >= cfg_poll_timeout)) begin
+                            // WIP cleared or poll timeout: always invalidate affected cache entries
+                            // since flash contents may already have been modified.
+                            poll_timed_out <= qspi_rx_last_word[0];
                             if (is_erase) begin
                                 scan_idx <= {SET_BITS{1'b0}};
                                 state    <= ST_INV_SECTOR_RD;
                             end else begin
-                                inv_addr_r      <= prog_addr;
-                                inv_addr_end    <= prog_end_addr;
-                                inv_second_line <= (prog_end_addr[23:BYTE_OFF_W] != prog_addr[23:BYTE_OFF_W]);
-                                state           <= ST_INV_LINE_RD;
+                                inv_addr_r   <= {prog_addr[23:BYTE_OFF_W], {BYTE_OFF_W{1'b0}}};
+                                inv_addr_end <= prog_end_addr;
+                                state        <= ST_INV_LINE_RD;
                             end
-                        end else if (poll_cnt >= cfg_poll_timeout) begin
-                            rdata      <= {24'd0, qspi_rx_last_word[7:0]};
-                            resp_valid <= 1'b1;
-                            resp_err   <= 1'b1;
-                            state      <= ST_IDLE;
                         end else begin
                             poll_cnt <= poll_cnt + 16'd1;
                             state    <= ST_WIP_POLL_START;
@@ -875,22 +875,22 @@ module qspi_xip_cache #(
                 end
 
                 // -------------------------------------------------------------
-                // Selective Cache Line Invalidation (1 or 2 lines)
+                // Selective Cache Line Invalidation (handles 256B page wrap)
                 // -------------------------------------------------------------
                 ST_INV_LINE_RD: begin
                     state <= ST_INV_LINE_WR;
                 end
 
                 ST_INV_LINE_WR: begin
-                    if (inv_second_line) begin
-                        inv_addr_r      <= inv_addr_end;
-                        inv_second_line <= 1'b0;
-                        state           <= ST_INV_LINE_RD;
+                    if (!is_cmd_inv_line && (inv_addr_r[23:BYTE_OFF_W] != inv_addr_end[23:BYTE_OFF_W])) begin
+                        inv_addr_r <= {inv_addr_r[23:8], inv_addr_r[7:0] + LINE_BYTES[7:0]};
+                        state      <= ST_INV_LINE_RD;
                     end else begin
-                        rdata      <= is_cmd_inv_line ? 32'd0 : {24'd0, last_status};
-                        resp_valid <= 1'b1;
-                        resp_err   <= 1'b0;
-                        state      <= ST_IDLE;
+                        rdata          <= is_cmd_inv_line ? 32'd0 : {24'd0, last_status};
+                        resp_valid     <= 1'b1;
+                        resp_err       <= is_cmd_inv_line ? 1'b0 : poll_timed_out;
+                        poll_timed_out <= 1'b0;
+                        state          <= ST_IDLE;
                     end
                 end
 
@@ -903,11 +903,12 @@ module qspi_xip_cache #(
 
                 ST_INV_SECTOR_WR: begin
                     if (scan_idx == (SETS - 1)) begin
-                        scan_idx   <= {SET_BITS{1'b0}};
-                        rdata      <= {24'd0, last_status};
-                        resp_valid <= 1'b1;
-                        resp_err   <= 1'b0;
-                        state      <= ST_IDLE;
+                        scan_idx       <= {SET_BITS{1'b0}};
+                        rdata          <= {24'd0, last_status};
+                        resp_valid     <= 1'b1;
+                        resp_err       <= poll_timed_out;
+                        poll_timed_out <= 1'b0;
+                        state          <= ST_IDLE;
                     end else begin
                         scan_idx <= scan_idx + {{(SET_BITS-1){1'b0}}, 1'b1};
                         state    <= ST_INV_SECTOR_RD;

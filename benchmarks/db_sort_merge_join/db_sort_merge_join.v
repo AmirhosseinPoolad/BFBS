@@ -7,7 +7,9 @@
 //   1. Dual 64-way pipelined binary merge trees (R-Merger & S-Merger) backed by
 //      128 banked synchronous run BRAMs (64 runs x 512 tuples x 64b per relation).
 //   2. Two-pointer streaming Sort-Merge Join FSM (INNER & LEFT OUTER) with a
-//      1024 x 64b synchronous duplicate-key Replay BRAM for arbitrary m x n bursts.
+//      REPLAY_DEPTH x 64b (default 1024) synchronous duplicate-key Replay BRAM
+//      for m x n bursts (exact for any 1 x n or m x (<=REPLAY_DEPTH) burst,
+//      with latched replay_overflow error detection when m >= 2 and n > REPLAY_DEPTH).
 //   3. Pipelined SQL Sliding-Window Aggregator:
 //        OVER (PARTITION BY key ROWS BETWEEN W-1 PRECEDING AND CURRENT ROW)
 //      computing exact 40b win_sum, 16b win_cnt, and 33b win_min/win_max of
@@ -288,7 +290,8 @@ module smj_join_fsm #(
     output reg  [31:0] j_val_r,
     output reg  [31:0] j_val_s,
     output reg         j_s_null,
-    input  wire        j_ready
+    input  wire        j_ready,
+    output reg         replay_overflow
 );
     localparam [2:0] J_IDLE        = 3'd0;
     localparam [2:0] J_COMPARE     = 3'd1;
@@ -307,6 +310,7 @@ module smj_join_fsm #(
     reg [31:0]        cur_r_val;
     reg [31:0]        grp_key;
     reg               grp_valid;
+    reg               grp_truncated;
     reg [REPLAY_AW:0] grp_len;
     reg [REPLAY_AW-1:0] replay_idx;
 
@@ -439,29 +443,34 @@ module smj_join_fsm #(
     // Sequential FSM transitions
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            state        <= J_IDLE;
-            left_outer_r <= 1'b0;
-            cur_r_key    <= 32'd0;
-            cur_r_val    <= 32'd0;
-            grp_key      <= 32'd0;
-            grp_valid    <= 1'b0;
-            grp_len      <= {(REPLAY_AW+1){1'b0}};
-            replay_idx   <= {REPLAY_AW{1'b0}};
+            state           <= J_IDLE;
+            left_outer_r    <= 1'b0;
+            cur_r_key       <= 32'd0;
+            cur_r_val       <= 32'd0;
+            grp_key         <= 32'd0;
+            grp_valid       <= 1'b0;
+            grp_truncated   <= 1'b0;
+            grp_len         <= {(REPLAY_AW+1){1'b0}};
+            replay_idx      <= {REPLAY_AW{1'b0}};
+            replay_overflow <= 1'b0;
         end else if (start) begin
-            state        <= J_COMPARE;
-            left_outer_r <= cfg_left_outer;
-            cur_r_key    <= 32'd0;
-            cur_r_val    <= 32'd0;
-            grp_key      <= 32'd0;
-            grp_valid    <= 1'b0;
-            grp_len      <= {(REPLAY_AW+1){1'b0}};
-            replay_idx   <= {REPLAY_AW{1'b0}};
+            state           <= J_COMPARE;
+            left_outer_r    <= cfg_left_outer;
+            cur_r_key       <= 32'd0;
+            cur_r_val       <= 32'd0;
+            grp_key         <= 32'd0;
+            grp_valid       <= 1'b0;
+            grp_truncated   <= 1'b0;
+            grp_len         <= {(REPLAY_AW+1){1'b0}};
+            replay_idx      <= {REPLAY_AW{1'b0}};
+            replay_overflow <= 1'b0;
         end else begin
             case (state)
                 J_COMPARE: begin
                     if (r_valid && s_valid) begin
                         if (r_eos) begin
-                            grp_valid <= 1'b0;
+                            grp_valid     <= 1'b0;
+                            grp_truncated <= 1'b0;
                             if (s_eos)
                                 state <= J_EMIT_EOS;
                             else
@@ -470,22 +479,30 @@ module smj_join_fsm #(
                             cur_r_key  <= r_key;
                             cur_r_val  <= r_val;
                             replay_idx <= {REPLAY_AW{1'b0}};
+                            if (grp_truncated)
+                                replay_overflow <= 1'b1;
                             state      <= J_REPLAY_EMIT;
                         end else if (s_eos) begin
-                            if (!left_outer_r || j_ready)
-                                grp_valid <= 1'b0;
+                            if (!left_outer_r || j_ready) begin
+                                grp_valid     <= 1'b0;
+                                grp_truncated <= 1'b0;
+                            end
                         end else if (r_key < s_key) begin
-                            if (!left_outer_r || j_ready)
-                                grp_valid <= 1'b0;
+                            if (!left_outer_r || j_ready) begin
+                                grp_valid     <= 1'b0;
+                                grp_truncated <= 1'b0;
+                            end
                         end else if (r_key > s_key) begin
-                            grp_valid <= 1'b0;
+                            grp_valid     <= 1'b0;
+                            grp_truncated <= 1'b0;
                         end else begin
-                            cur_r_key <= r_key;
-                            cur_r_val <= r_val;
-                            grp_key   <= r_key;
-                            grp_valid <= 1'b1;
-                            grp_len   <= {(REPLAY_AW+1){1'b0}};
-                            state     <= J_MATCH_SCAN;
+                            cur_r_key     <= r_key;
+                            cur_r_val     <= r_val;
+                            grp_key       <= r_key;
+                            grp_valid     <= 1'b1;
+                            grp_truncated <= 1'b0;
+                            grp_len       <= {(REPLAY_AW+1){1'b0}};
+                            state         <= J_MATCH_SCAN;
                         end
                     end
                 end
@@ -493,8 +510,12 @@ module smj_join_fsm #(
                 J_MATCH_SCAN: begin
                     if (s_valid) begin
                         if (!s_eos && (s_key == cur_r_key)) begin
-                            if (j_ready && (grp_len < REPLAY_DEPTH[REPLAY_AW:0]))
-                                grp_len <= grp_len + {{REPLAY_AW{1'b0}}, 1'b1};
+                            if (j_ready) begin
+                                if (grp_len < REPLAY_DEPTH[REPLAY_AW:0])
+                                    grp_len <= grp_len + {{REPLAY_AW{1'b0}}, 1'b1};
+                                else
+                                    grp_truncated <= 1'b1;
+                            end
                         end else begin
                             state <= J_COMPARE;
                         end
@@ -868,6 +889,7 @@ module db_sort_merge_join #(
     input  wire              start,
     output reg               busy,
     output reg               done,
+    output wire              replay_overflow,
     output wire [19:0]       join_emit_cnt,
     // 4-beat 64-bit streaming output
     output wire              out_valid,
@@ -968,8 +990,9 @@ module db_sort_merge_join #(
         .j_key          (j_key),
         .j_val_r        (j_val_r),
         .j_val_s        (j_val_s),
-        .j_s_null       (j_s_null),
-        .j_ready        (j_ready)
+        .j_s_null        (j_s_null),
+        .j_ready         (j_ready),
+        .replay_overflow (replay_overflow)
     );
 
     // Pipelined SQL Sliding-Window Aggregator & 4-Beat Output Serializer

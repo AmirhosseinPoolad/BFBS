@@ -1,13 +1,13 @@
 // =============================================================================
 // tb_ssm_mamba_scan.v
-// Self-checking testbench for ssm_mamba_scan (full default SEQ_LEN=32,
-// D_MODEL=16, N_STATE=4).
+// Self-checking testbench for ssm_mamba_scan parameterized at SEQ_LEN=16,
+// D_MODEL=4, N_STATE=4 (exercising 4-stage Kogge-Stone prefix scan, 2-pass
+// channel scheduling gen_y_lo/hi & gen_hc_lo/hi, and all 5 subsystems).
 //
 // Independent double-precision (real) SEQUENTIAL Mamba recurrence golden model
 // (no prefix-scan tree, exact floating-point exp & SiLU) verifying:
-//   1. Multi-Chunk Streaming Equivalence (2 x 32 = 64 continuous tokens across
-//      conv-history and hidden-state checkpoint boundary, all 1,024 outputs +
-//      128 checkpoint states).
+//   1. Multi-Chunk Streaming Equivalence (2 x 16 = 32 continuous tokens across
+//      conv-history and hidden-state checkpoint boundary).
 //   2. Impulse & Exponential Decay-Rate Physics Test (exact exp(-t * dt * A)).
 //   3. reset_state Isolation Test (bit-exact match after dirty state).
 // =============================================================================
@@ -16,10 +16,10 @@
 
 module tb_ssm_mamba_scan;
 
-    localparam SEQ_LEN = 32;
-    localparam LOG_L   = 5;
-    localparam D_MODEL = 16;
-    localparam LOG_D   = 4;
+    localparam SEQ_LEN = 16;
+    localparam LOG_L   = 4;
+    localparam D_MODEL = 4;
+    localparam LOG_D   = 2;
     localparam N_STATE = 4;
     localparam LOG_N   = 2;
     localparam DATA_W  = 16;
@@ -450,13 +450,13 @@ module tb_ssm_mamba_scan;
             end
         end
 
-        $display("Test 1 (64-tok 2-chunk streaming): max_err Y_c0=%0.5f H_c0=%0.5f Y_c1=%0.5f H_c1=%0.5f",
-                 max_err_y_c0, max_err_h_c0, max_err_y_c1, max_err_h_c1);
+        $display("Test 1 (%0d-tok 2-chunk streaming): max_err Y_c0=%0.5f H_c0=%0.5f Y_c1=%0.5f H_c1=%0.5f",
+                 TOT_T, max_err_y_c0, max_err_h_c0, max_err_y_c1, max_err_h_c1);
 
         // =====================================================================
         // TEST 2: Impulse & Exponential Decay-Rate Physics Test
         //   conv_w = [1, 0, 0, 0], D_skip = 0, DT = 0.25, B = 1, C = 0.5, Z = 2.0
-        //   x[0] = 2.0, x[1..31] = 0.0
+        //   x[0] = 2.0, x[1..SEQ_LEN-1] = 0.0
         //   Exact physics: h[t][d][n] = exp(-t * dt * A[d][n]) * (dt * SiLU(2.0))
         // =====================================================================
         dt_const = 0.25;
@@ -470,9 +470,9 @@ module tb_ssm_mamba_scan;
             host_write(3'd5, (d << 2) | 3, real_to_q412(0.0));
             host_write(3'd7, d[ADDR_W-1:0], real_to_q412(0.0));
             for (n = 0; n < N_STATE; n = n + 1) begin
-                // Distinct decay rates spanning [0.25, 4.0] across (d, n)
+                // Distinct decay rates spanning [0.25, 3.25] across (d, n)
                 host_write(3'd6, (d << LOG_N) | n,
-                           real_to_q412(0.25 + 0.125 * d + 0.5 * n));
+                           real_to_q412(0.25 + 0.5 * d + 0.5 * n));
             end
         end
 
@@ -495,7 +495,7 @@ module tb_ssm_mamba_scan;
             for (d = 0; d < D_MODEL; d = d + 1) begin
                 exp_y = 0.0;
                 for (n = 0; n < N_STATE; n = n + 1) begin
-                    exp_h = real_exp(-$itor(t) * dt_const * (0.25 + 0.125 * d + 0.5 * n))
+                    exp_h = real_exp(-$itor(t) * dt_const * (0.25 + 0.5 * d + 0.5 * n))
                             * (dt_const * x0_silu);
                     exp_y = exp_y + 0.5 * exp_h;
                 end
@@ -515,21 +515,21 @@ module tb_ssm_mamba_scan;
         max_err_imp_h = 0.0;
         for (d = 0; d < D_MODEL; d = d + 1) begin
             for (n = 0; n < N_STATE; n = n + 1) begin
-                exp_h = real_exp(-$itor(SEQ_LEN - 1) * dt_const * (0.25 + 0.125 * d + 0.5 * n))
+                exp_h = real_exp(-$itor(SEQ_LEN - 1) * dt_const * (0.25 + 0.5 * d + 0.5 * n))
                         * (dt_const * x0_silu);
                 host_read(1'b1, (d << LOG_N) | n, got_q);
                 got_r = q412_to_real(got_q);
                 err   = real_abs(got_r - exp_h);
                 if (err > max_err_imp_h) max_err_imp_h = err;
                 if (err > 0.008) begin
-                    $display("FAIL T2-Impulse H31[d=%0d][n=%0d]: got=%f exp=%f err=%f",
+                    $display("FAIL T2-Impulse Hlast[d=%0d][n=%0d]: got=%f exp=%f err=%f",
                              d, n, got_r, exp_h, err);
                     fail_cnt = fail_cnt + 1;
                 end
             end
         end
 
-        $display("Test 2 (Impulse & exp(-t*dt*A) physics): max_err Y=%0.5f H31=%0.5f",
+        $display("Test 2 (Impulse & exp(-t*dt*A) physics): max_err Y=%0.5f Hlast=%0.5f",
                  max_err_imp_y, max_err_imp_h);
 
         // =====================================================================

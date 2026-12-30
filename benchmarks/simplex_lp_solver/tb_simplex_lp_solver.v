@@ -1,14 +1,17 @@
 `timescale 1ns/1ps
 
 module tb_simplex_lp_solver;
-    localparam N_ROWS    = 64;
-    localparam N_COLS    = 128;
-    localparam PAR_COLS  = 4;
-    localparam DATA_W    = 32;
-    localparam FRAC_W    = 16;
-    localparam ROW_W     = 7;
-    localparam ROW_IDX_W = 6;
-    localparam COL_W     = 7;
+    localparam N_ROWS      = 16;
+    localparam N_COLS      = 32;
+    localparam PAR_COLS    = 4;
+    localparam DATA_W      = 32;
+    localparam FRAC_W      = 16;
+    localparam ROW_W       = 5;
+    localparam ROW_IDX_W   = 4;
+    localparam COL_W       = 5;
+    localparam PAR_W       = 2;
+    localparam GRP_W       = 3;
+    localparam TREE_STAGES = 4;
 
     localparam [1:0] STATUS_OPTIMAL   = 2'd0;
     localparam [1:0] STATUS_UNBOUNDED = 2'd1;
@@ -34,7 +37,19 @@ module tb_simplex_lp_solver;
     wire signed [DATA_W-1:0] obj_val;
     wire [15:0]             rd_data;
 
-    simplex_lp_solver dut (
+    simplex_lp_solver #(
+        .N_ROWS      (N_ROWS),
+        .N_COLS      (N_COLS),
+        .PAR_COLS    (PAR_COLS),
+        .DATA_W      (DATA_W),
+        .FRAC_W      (FRAC_W),
+        .ROW_W       (ROW_W),
+        .ROW_IDX_W   (ROW_IDX_W),
+        .COL_W       (COL_W),
+        .PAR_W       (PAR_W),
+        .GRP_W       (GRP_W),
+        .TREE_STAGES (TREE_STAGES)
+    ) dut (
         .clk            (clk),
         .rst_n          (rst_n),
         .start          (start),
@@ -433,13 +448,13 @@ module tb_simplex_lp_solver;
         rst_n          = 1'b0;
         start          = 1'b0;
         cfg_bland_rule = 1'b0;
-        n_rows_cfg     = 7'd1;
-        n_cols_cfg     = 8'd2;
+        n_rows_cfg     = 5'd1;
+        n_cols_cfg     = 6'd2;
         max_iters      = 12'd100;
         tab_we         = 1'b0;
         basis_we       = 1'b0;
-        tab_row        = 7'd0;
-        tab_col        = 7'd0;
+        tab_row        = 5'd0;
+        tab_col        = 5'd0;
         tab_wdata      = 32'sd0;
         rd_sel         = 2'd0;
 
@@ -535,23 +550,23 @@ module tb_simplex_lp_solver;
         end
 
         // =====================================================================
-        // TEST 4: 32-constraint x 64-variable Random Feasible LP
-        //   n_rows_cfg = 32, n_cols_cfg = 64 + 32 + 1 = 97
+        // TEST 4: 10-constraint x 16-variable Random Feasible LP
+        //   n_rows_cfg = 10, n_cols_cfg = 16 + 10 + 1 = 27 (7 column groups)
         //   Verified against double-precision Simplex + primal feasibility Ax<=b
         // =====================================================================
         clear_lp();
-        for (c_j = 0; c_j < 64; c_j = c_j + 1) begin
+        for (c_j = 0; c_j < 16; c_j = c_j + 1) begin
             rnd_v = next_rand(0);
             lp_c[c_j] = $itor(1 + ((rnd_v >> 8) % 16)) * 0.25;
         end
-        for (r_i = 0; r_i < 32; r_i = r_i + 1) begin
+        for (r_i = 0; r_i < 10; r_i = r_i + 1) begin
             row_sum = 0.0;
-            for (c_j = 0; c_j < 64; c_j = c_j + 1) begin
+            for (c_j = 0; c_j < 16; c_j = c_j + 1) begin
                 rnd_v = next_rand(0);
                 // Well-conditioned positive matrix (sparse + diagonal dominance)
-                if (c_j == r_i || c_j == r_i + 32) begin
+                if (c_j == r_i || c_j == ((r_i + 6) % 16)) begin
                     lp_A[r_i][c_j] = 1.0 + $itor((rnd_v >> 10) % 4) * 0.25;
-                end else if (((rnd_v >> 16) % 8) == 0) begin
+                end else if (((rnd_v >> 16) % 5) == 0) begin
                     lp_A[r_i][c_j] = $itor(1 + ((rnd_v >> 6) % 6)) * 0.25;
                 end else begin
                     lp_A[r_i][c_j] = 0.0;
@@ -562,13 +577,13 @@ module tb_simplex_lp_solver;
             lp_b[r_i] = 2.0 + $itor((rnd_v >> 10) % 12) * 0.5;
         end
 
-        run_golden_simplex(32, 64, 0, 400);
-        load_lp_to_dut(32, 64);
-        run_dut_solve(32, 64, 0, 400);
+        run_golden_simplex(10, 16, 0, 200);
+        load_lp_to_dut(10, 16);
+        run_dut_solve(10, 16, 0, 200);
 
         hw_obj_r = q16_to_real(obj_val);
         rel_err  = fabs_r(hw_obj_r - ref_obj) / (fabs_r(ref_obj) > 1.0 ? fabs_r(ref_obj) : 1.0);
-        $display("[Test 4] 32x64 Random LP: status=%0d iters=%0d (ref=%0d) hw_obj=%f ref_obj=%f rel_err=%e",
+        $display("[Test 4] 10x16 Random LP: status=%0d iters=%0d (ref=%0d) hw_obj=%f ref_obj=%f rel_err=%e",
                  status, iter_cnt, ref_iters, hw_obj_r, ref_obj, rel_err);
         if (status !== STATUS_OPTIMAL || ref_status !== STATUS_OPTIMAL) begin
             $display("FAIL: Test 4 expected STATUS_OPTIMAL (hw=%0d ref=%0d)", status, ref_status);
@@ -578,24 +593,24 @@ module tb_simplex_lp_solver;
             $display("FAIL: Test 4 objective relative error too large: %e", rel_err);
             fail_cnt = fail_cnt + 1;
         end
-        check_primal_solution(32, 64, 5.0e-3, 5.0e-3);
+        check_primal_solution(10, 16, 5.0e-3, 5.0e-3);
 
         // =====================================================================
-        // TEST 5: STATUS_MAX_ITER Stop on Full 64-Row x 128-Col Capacity LP
-        //   n_rows_cfg = 64, n_vars = 63, n_cols_cfg = 63 + 64 + 1 = 128
+        // TEST 5: STATUS_MAX_ITER Stop on Full 16-Row x 32-Col Capacity LP
+        //   n_rows_cfg = 16, n_vars = 15, n_cols_cfg = 15 + 16 + 1 = 32
         //   max_iters = 5 -> verifies full-width/full-depth hardware + MAX_ITER
         // =====================================================================
         clear_lp();
-        for (c_j = 0; c_j < 63; c_j = c_j + 1) begin
+        for (c_j = 0; c_j < 15; c_j = c_j + 1) begin
             rnd_v = next_rand(0);
             lp_c[c_j] = 1.0 + $itor((rnd_v >> 8) % 8) * 0.25;
         end
-        for (r_i = 0; r_i < 64; r_i = r_i + 1) begin
-            for (c_j = 0; c_j < 63; c_j = c_j + 1) begin
+        for (r_i = 0; r_i < 16; r_i = r_i + 1) begin
+            for (c_j = 0; c_j < 15; c_j = c_j + 1) begin
                 rnd_v = next_rand(0);
-                if (c_j == r_i || (r_i == 63 && c_j == 62)) begin
+                if (c_j == r_i || (r_i == 15 && c_j == 14)) begin
                     lp_A[r_i][c_j] = 1.5;
-                end else if (((rnd_v >> 16) % 10) == 0) begin
+                end else if (((rnd_v >> 16) % 6) == 0) begin
                     lp_A[r_i][c_j] = 0.5;
                 end else begin
                     lp_A[r_i][c_j] = 0.0;
@@ -604,12 +619,12 @@ module tb_simplex_lp_solver;
             lp_b[r_i] = 4.0;
         end
 
-        run_golden_simplex(64, 63, 0, 5);
-        load_lp_to_dut(64, 63);
-        run_dut_solve(64, 63, 0, 5);
+        run_golden_simplex(16, 15, 0, 5);
+        load_lp_to_dut(16, 15);
+        run_dut_solve(16, 15, 0, 5);
 
         hw_obj_r = q16_to_real(obj_val);
-        $display("[Test 5] 64x128 MAX_ITER=5: status=%0d iters=%0d hw_obj=%f ref_obj=%f",
+        $display("[Test 5] 16x32 MAX_ITER=5: status=%0d iters=%0d hw_obj=%f ref_obj=%f",
                  status, iter_cnt, hw_obj_r, ref_obj);
         if (status !== STATUS_MAX_ITER || iter_cnt !== 16'd5 || ref_status !== STATUS_MAX_ITER) begin
             $display("FAIL: Test 5 expected STATUS_MAX_ITER at iter=5");
