@@ -1,0 +1,8 @@
+{
+  "name": "richardson_lucy_deconv",
+  "domain": "Image processing",
+  "language": "Verilog",
+  "description": "Iterative 2D Richardson-Lucy PSF image deconvolution accelerator in Q4.12 fixed-point (64x64, 16 pixels/cycle fused 9x9 forward/adjoint convolution, 16-lane 18-stage pipelined restoring ratio divider, ping-pong BRAMs, L1 convergence monitor)",
+  "verified": true,
+  "notes": "Verified at full default 64x64 PAR_PIX=16 PSF_SZ=9 against independent double-precision golden RL reference: Gaussian 9x9 PSF 6-iteration deconvolution (monotonic L1 decrease and MSE reduction), asymmetric off-center PSF (flipped adjoint H^T), and delta PSF early-stop convergence"
+}

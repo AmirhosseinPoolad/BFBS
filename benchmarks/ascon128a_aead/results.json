@@ -1,0 +1,21 @@
+{
+ "name": "ascon128a_aead",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 5,
+ "atoms": 4008,
+ "luts": 3174,
+ "ffs": 666,
+ "adders": 8,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 160,
+ "atoms_no_io": 3848,
+ "nets": 3929,
+ "avg_fanout": 4.2,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 2
+ }
+}

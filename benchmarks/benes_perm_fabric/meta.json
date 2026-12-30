@@ -1,0 +1,8 @@
+{
+  "name": "benes_perm_fabric",
+  "domain": "On-chip interconnect",
+  "language": "Verilog",
+  "description": "64x64 11-stage pipelined non-blocking Benes permutation and multicast interconnect fabric with double-buffered hitless epoch swap, 128 synchronous BRAM ingress/egress FIFOs, pipeline-aware credit backpressure, and per-stage parity checking",
+  "verified": true,
+  "notes": "Verified at default N_PORTS=64 against an independent iterative Benes looping-algorithm router (identity, bit-reversal, shift+17, 3 random bijections), zero-bubble hitless Bank 0->Bank 1 epoch swap, upper/lower 64-way broadcast, 32-deep egress credit backpressure stall/resume, and 11-stage parity error injection."
+}

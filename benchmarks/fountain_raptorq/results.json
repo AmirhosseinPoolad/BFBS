@@ -1,0 +1,22 @@
+{
+ "name": "fountain_raptorq",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 827,
+ "atoms": 292164,
+ "luts": 232756,
+ "ffs": 56708,
+ "adders": 1496,
+ "mults": 0,
+ "ram_slices": 1040,
+ "ios": 164,
+ "atoms_no_io": 292000,
+ "nets": 291927,
+ "avg_fanout": 4.5,
+ "logic_depth": 14,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 31,
+  "$scopeinfo": 3301
+ }
+}

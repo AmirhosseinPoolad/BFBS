@@ -1,0 +1,4 @@
+{"name": "fountain_raptorq", "domain": "Error correction", "language": "Verilog",
+ "description": "Sparse GF(2^8) LT fountain code encoder (LUT degree table + xorshift32 neighbor generator, no LDPC/HDPC precode) and hybrid belief-propagation peeling + 48x32 parallel inactivation Gauss-Jordan decoder",
+ "verified": true,
+ "notes": "K=64 256-bit symbols, M_MAX=96 equations, GF(2^8) poly 0x11D, zero DSPs; verified against independent golden GF(2^8) reference across hybrid peel+inactivation, pure dense 32-unknown 2-core, underdetermined, and singular-matrix tests"}

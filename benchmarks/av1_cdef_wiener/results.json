@@ -1,0 +1,23 @@
+{
+ "name": "av1_cdef_wiener",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 197,
+ "atoms": 260416,
+ "luts": 131442,
+ "ffs": 53813,
+ "adders": 72540,
+ "mults": 313,
+ "ram_slices": 2019,
+ "ios": 289,
+ "atoms_no_io": 260127,
+ "nets": 279502,
+ "avg_fanout": 2.9,
+ "logic_depth": 10,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 495,
+  "$not": 64,
+  "$scopeinfo": 889
+ }
+}

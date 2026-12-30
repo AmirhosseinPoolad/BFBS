@@ -1,0 +1,8 @@
+{
+  "name": "rdma_roce_engine",
+  "domain": "Networking",
+  "language": "Verilog",
+  "description": "Full-duplex RDMA RoCEv2 (InfiniBand-over-UDP/IPv4) hardware transport offload engine: 1024-entry QP context table with 16-entry L1 hot cache, 1024-entry 4-way set-associative MR protection/translation table with L1 cache, 64-bit AXI-Stream TX packetizer and RX parser with exact RoCEv2 masked ICRC-32 and RFC 1071 IPv4 checksum, 512 KB host DMA and retransmit payload BRAMs, 8192-entry in-flight SQ descriptor table, and 256-slot doubly-linked-list retransmission timer wheel supporting Go-Back-N replay",
+  "verified": true,
+  "notes": "Self-checking testbench verifies exact RoCEv2 wire format, RFC 1071 IPv4 checksum, IBTA Annex A17 masked ICRC-32 (including ToS/TTL invariance), unaligned payload padding/byte-enable masking, TX backpressure, RDMA Write/Read/ACK/NAK_SEQ/dup-ACK, corrupted ICRC drop, MR protection violations (rkey/VA bounds/alignment/perm/PD/L1 eviction coherence), >4KB NAK_INV, 4KB full-MTU write, SQ window credit backpressure + cumulative ACK, 24-bit PSN wrap-around, and timer-wheel Go-Back-N retransmission + max-retry QP error"
+}

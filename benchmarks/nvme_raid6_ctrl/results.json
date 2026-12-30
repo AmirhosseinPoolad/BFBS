@@ -1,0 +1,21 @@
+{
+ "name": "nvme_raid6_ctrl",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 271,
+ "atoms": 135215,
+ "luts": 104378,
+ "ffs": 20185,
+ "adders": 58,
+ "mults": 0,
+ "ram_slices": 10400,
+ "ios": 194,
+ "atoms_no_io": 135021,
+ "nets": 135120,
+ "avg_fanout": 4.1,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 75
+ }
+}

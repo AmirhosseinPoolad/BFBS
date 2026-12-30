@@ -1,0 +1,21 @@
+{
+ "name": "lpc_levinson",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 10,
+ "atoms": 26747,
+ "luts": 13732,
+ "ffs": 6874,
+ "adders": 5918,
+ "mults": 74,
+ "ram_slices": 32,
+ "ios": 117,
+ "atoms_no_io": 26630,
+ "nets": 28260,
+ "avg_fanout": 3.1,
+ "logic_depth": 10,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 2
+ }
+}

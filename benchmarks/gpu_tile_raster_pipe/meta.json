@@ -1,0 +1,8 @@
+{
+  "name": "gpu_tile_raster_pipe",
+  "domain": "Computer graphics",
+  "language": "Verilog",
+  "description": "Tile-based immediate-mode (forward) 3D graphics rasterization and 4-light energy-conserving Blinn-Phong / Schlick-Fresnel shading pipeline for a 64x64 framebuffer (4x4 tiles of 16x16 pixels) in signed 16-bit Q4.12 / Q8.8 fixed-point: 4x4 MVP and 3x3 normal vertex shader with sequential restoring 1/w and 1/area dividers, 16-tile parallel bbox and 4-corner edge trivial-reject binner, 64-lane (8x8 super-quad) top-left affine barycentric rasterizer with Early-Z/8-bit stencil ROP, conflict-free 4-bank 32x32 RGB888 bilinear texture unit, normal renormalization via LUT + Newton-Raphson rsqrt, 4-light HDR fragment shader with depth fog and tone mapping, 4-mode alpha blending, and tile resolve to 64x64 framebuffer BRAM",
+  "verified": true,
+  "notes": "Self-checking 64x64 full-frame testbench verified against an independent double-precision floating-point software reference covering a 4-triangle 3D scene (opaque textured lit near triangle, farther occluded triangle verifying Early-Z rejection and depth fog, backfacing culled triangle, semi-transparent 50% alpha-blended foreground triangle) plus a dedicated second frame testing the top-left fill rule on exact pixel-center horizontal, vertical, and shared diagonal edges."
+}

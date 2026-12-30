@@ -1,0 +1,4 @@
+{"name": "bt2020_chroma422", "domain": "Video processing", "language": "Verilog",
+ "description": "Pipelined ITU-R BT.2020 10-bit RGB 4:4:4 to co-sited YCbCr 4:2:2 studio video color-space converter and 7-tap symmetric horizontal chroma anti-aliasing FIR subsampler with runtime-programmable Q1.14 matrix/filter coefficients, full/studio/SDI legal-range modes, scanline edge replication, and broadcast QC clip counters",
+ "verified": true,
+ "notes": "test vectors: BT.2020 100% color bars (studio & full-range), edge-replication stress (0/1 HBLANK, 2-px lines, valid bubbles), super-white/sub-black clamping & clip counters (studio vs SDI), runtime reconfiguration to ITU-R BT.709 + half-band FIR, and 512 random multi-line pixels verified bit-true and within <=1 LSB against independent double-precision ITU-R equations"}

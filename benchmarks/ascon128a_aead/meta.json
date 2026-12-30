@@ -1,0 +1,4 @@
+{"name": "ascon128a_aead", "domain": "Cryptography", "language": "Verilog",
+ "description": "Ascon-128a v1.2 AEAD core (320-bit state, 128-bit rate, 2-round-per-cycle unrolled permutation, streaming enc/dec with partial-block padding and constant-time tag verify)",
+ "verified": true,
+ "notes": "Verified against independent table-driven Ascon-128a v1.2 reference and Python-checked KAT vectors across empty/aligned/partial AD and PT/CT lengths, tamper rejection, output backpressure, and ROUNDS_PER_CYCLE=1/2/4"}

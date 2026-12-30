@@ -1,0 +1,22 @@
+{
+ "name": "bike_qcmdpc_dec",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 84,
+ "atoms": 110349,
+ "luts": 64018,
+ "ffs": 42241,
+ "adders": 3949,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 141,
+ "atoms_no_io": 110208,
+ "nets": 112923,
+ "avg_fanout": 3.3,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 484,
+  "$scopeinfo": 96
+ }
+}

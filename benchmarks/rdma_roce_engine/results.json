@@ -1,0 +1,23 @@
+{
+ "name": "rdma_roce_engine",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 61,
+ "atoms": 45668,
+ "luts": 27648,
+ "ffs": 9469,
+ "adders": 2053,
+ "mults": 0,
+ "ram_slices": 6303,
+ "ios": 195,
+ "atoms_no_io": 45473,
+ "nets": 41648,
+ "avg_fanout": 3.9,
+ "logic_depth": 19,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 8,
+  "$not": 1,
+  "$scopeinfo": 12
+ }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "cfd_euler_weno5",
+  "domain": "Scientific computing",
+  "language": "Verilog",
+  "description": "2D compressible Euler shock-capturing hydrodynamics solver with 5th-order WENO5-JS reconstruction, HLL Riemann flux, and 3-stage SSP-RK3 time integration in Q8.16 fixed-point",
+  "verified": true,
+  "notes": "Verified against independent double-precision 2D WENO5-JS+HLL+SSP-RK3 golden reference on uniform flow equilibrium (periodic & transmissive), X/Y Sod shock tubes (with rotational symmetry), and 2D periodic vortex+blast perturbation with mass/energy conservation telemetry"
+}

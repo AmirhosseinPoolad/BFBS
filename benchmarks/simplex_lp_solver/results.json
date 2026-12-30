@@ -1,0 +1,21 @@
+{
+ "name": "simplex_lp_solver",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 110,
+ "atoms": 133070,
+ "luts": 55920,
+ "ffs": 36657,
+ "adders": 31574,
+ "mults": 451,
+ "ram_slices": 8320,
+ "ios": 148,
+ "atoms_no_io": 132922,
+ "nets": 156448,
+ "avg_fanout": 2.6,
+ "logic_depth": 16,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 648
+ }
+}
