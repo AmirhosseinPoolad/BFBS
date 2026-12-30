@@ -5,6 +5,9 @@
 //    wire; a wire in the way must have been announced as ripped up just before. The cost added up along the route, the
 //    reported cost and the smallest cost must agree. Which of several cheapest routes is taken is left open.
 //  - Answers of all commands are predicted, legal or not. The number of events is checked at the end of each part.
+//  - Command fields that an operation does not use, and all of them once a command is taken, carry random values.
+//  - What must have happened is counted and required: answers per operation, events that waited, resets per state of the
+//    sequencer, and at the default size every column, row and layer, every net number, a full queue.
 `timescale 1ns/1ns
 
 module mr_harness #(parameter int NX = 8, NY = 8, NL = 3, NW = 4) ();
@@ -42,6 +45,7 @@ module mr_harness #(parameter int NX = 8, NY = 8, NL = 3, NW = 4) ();
   integer        q_time [0:4095];
   integer        ew = 0, er = 0, clocks = 0;
   logic          held = 0;
+  integer        hold = 0, n_held = 0;
   logic [AW+NW+18:0] was;
   always @(posedge clk) begin
     clocks <= clocks + 1;
@@ -52,18 +56,29 @@ module mr_harness #(parameter int NX = 8, NY = 8, NL = 3, NW = 4) ();
     if (held && (!ev_valid || {ev_kind, ev_net, ev_cell, ev_cost} !== was)) fail("event changed while waiting", 0, 0);
     held <= ev_valid && !ev_ready && !rst;
     was  <= {ev_kind, ev_net, ev_cell, ev_cost};
-    ev_ready <= (stall == 0) || rnd(100) >= stall;
+    // ready at once, at random, or (hold) a fixed number of clocks after the event has come
+    n_held <= (ev_valid && !ev_ready && !rst) ? n_held + 1 : 0;
+    if (hold != 0) ev_ready <= ev_valid && !ev_ready && n_held >= hold;
+    else ev_ready <= (stall == 0) || rnd(100) >= stall;
   end
   // clocks in which an event of each kind was ready inside the design and the output register was not free (coverage only)
   integer waits [0:7];
   initial for (int i = 0; i < 8; i++) waits[i] = 0;
   always @(posedge clk) if (!rst && dut.e && !dut.room) waits[dut.ek] = waits[dut.ek] + 1;
+  // resets per state of the sequencer, with an event waiting, with nets in the queue
+  integer in_reset [0:31], r_event = 0, r_queue = 0;
+  initial for (int i = 0; i < 32; i++) in_reset[i] = 0;
+  always @(posedge clk) if (rst && !$isunknown(dut.state)) begin
+    in_reset[dut.state] = in_reset[dut.state] + 1;
+    if (ev_valid && !ev_ready) r_event = r_event + 1;
+    if (dut.wp != dut.rp) r_queue = r_queue + 1;
+  end
   integer k_kind, k_net, k_cell, k_cost, k_time;
   task get;                                      // next event
     integer w;
     begin
       w = 0;
-      while (er == ew && w < 100000) begin @(posedge clk); #1; w = w + 1; end
+      while (er == ew && w < 20000) begin @(posedge clk); #1; w = w + 1; end
       if (er == ew) begin fail("no event", 0, 1); $display("FAIL stuck"); $finish; end
       k_kind = q_kind[er % 4096]; k_net = q_net[er % 4096]; k_cell = q_cell[er % 4096]; k_cost = q_cost[er % 4096]; k_time = q_time[er % 4096];
       er = er + 1;
@@ -72,10 +87,10 @@ module mr_harness #(parameter int NX = 8, NY = 8, NL = 3, NW = 4) ();
   task expect_event(input integer kind, net, cost);
     begin
       get;
-      if (k_kind != kind) fail("kind of event", k_kind, kind);
-      if (k_net != net)   fail("net of event", k_net, net);
-      if (k_cost != cost) fail("cost of event", k_cost, cost);
-      if (k_cell != 0)    fail("cell of event", k_cell, 0);
+      if (k_kind !== kind) fail("kind of event", k_kind, kind);
+      if (k_net !== net)   fail("net of event", k_net, net);
+      if (k_cost !== cost) fail("cost of event", k_cost, cost);
+      if (k_cell !== 0)    fail("cell of event", k_cell, 0);
     end
   endtask
 
@@ -159,11 +174,23 @@ module mr_harness #(parameter int NX = 8, NY = 8, NL = 3, NW = 4) ();
   endtask
 
   // ---------------------------------------------------------------- commands
+  integer junk = 77, last_op = 0;
+  integer n_code [0:7][0:4];                     // answers per operation and code
+  initial for (int i = 0; i < 8; i++) for (int j = 0; j < 5; j++) n_code[i][j] = 0;
   task cmd(input integer op, net, input [DW-1:0] data);
+    logic [DW-1:0] m;
     begin
-      cmd_valid <= 1; cmd_op <= op; cmd_net <= net; cmd_data <= data;
+      case (op)                                  // bits of cmd_data that count
+        0:       m = DW'((64'd1 << (10 + 2*NL)) - 1);
+        1, 2:    m = DW'((64'd1 << AW) - 1);
+        3:       m = DW'((64'd1 << 2*AW) - 1);
+        default: m = '0;
+      endcase
+      cmd_valid <= 1; cmd_op <= op; cmd_net <= (op == 3 || op == 4) ? NW'(net) : NW'($random(junk));
+      cmd_data <= (data & m) | (DW'($random(junk)) & ~m);
       @(posedge clk); while (!cmd_ready) @(posedge clk);
-      cmd_valid <= 0; #1;
+      cmd_valid <= 0; cmd_op <= 3'($random(junk)); cmd_net <= NW'($random(junk)); cmd_data <= DW'($random(junk)); #1;
+      last_op = op;
     end
   endtask
   // With defer set the commands follow each other without waiting for the answers, which are compared by settle
@@ -176,6 +203,7 @@ module mr_harness #(parameter int NX = 8, NY = 8, NL = 3, NW = 4) ();
         if (nd == 1024) settle;
       end else expect_event(0, 0, code);
       if (code != 0) n_refused = n_refused + 1;
+      n_code[last_op][code] = n_code[last_op][code] + 1;
     end
   endtask
   task settle;
@@ -243,15 +271,15 @@ module mr_harness #(parameter int NX = 8, NY = 8, NL = 3, NW = 4) ();
           if (k_kind == 2) begin                 // the wires of net k_net go; the next cell must have been one of them
             if (victim >= 0) fail("ripped up without need", victim, -1);
             victim = k_net;
-            if (k_cell != 0) fail("cell of event", k_cell, 0);
+            if (k_cell !== 0) fail("cell of event", k_cell, 0);
             if (!nr[victim] || nlock[victim] || victim == n) fail("this net cannot be ripped up", victim, -1);
             nrip[victim] = nrip[victim] + 1; n_rip = n_rip + 1; if (nrip[victim] > max_rips) max_rips = nrip[victim];
-            if (k_cost != nrip[victim]) fail("times ripped up", k_cost, nrip[victim]);
+            if (k_cost !== nrip[victim]) fail("times ripped up", k_cost, nrip[victim]);
             fifo[fw % 65536] = victim; fw = fw + 1;
           end else if (k_kind == 1) begin
             c = cell_of(k_cell);
-            if (k_net != n) fail("net of cell", k_net, n);
-            if (k_cost != 0) fail("cost of cell", k_cost, 0);
+            if (k_net !== n) fail("net of cell", k_net, n);
+            if (k_cost !== 0) fail("cost of cell", k_cost, 0);
             if (c < 0) begin fail("cell outside the grid", k_cell, 0); c = 0; end
             if (victim >= 0) begin
               if (kind[c] != M_WIRE || who[c] != victim) fail("cell was not of the net ripped up", who[c], victim);
@@ -275,7 +303,7 @@ module mr_harness #(parameter int NX = 8, NY = 8, NL = 3, NW = 4) ();
         if (victim >= 0) fail("ripped up without need", victim, -1);
         if (cost != best[nt[n]]) fail("cost along the route", cost, best[nt[n]]);
         expect_event(3, n, best[nt[n]] + late);
-        if (stall == 0 && t_last >= 0) begin
+        if (stall == 0 && hold == 0 && t_last >= 0) begin
           if (k_time - t_last != cost + 3*np + 12 + extra) fail("clocks", k_time - t_last, cost + 3*np + 12 + extra);
           n_timed = n_timed + 1;
         end
@@ -407,6 +435,18 @@ module mr_harness #(parameter int NX = 8, NY = 8, NL = 3, NW = 4) ();
     end
   endtask
 
+  // Every event is held for 40 clocks, longer than the router needs to the next one on this grid, while commands follow
+  // without waiting for their answers: so each kind of event has to wait inside, whatever the random numbers are.
+  task held_events(input integer r);
+    begin
+      for (int i = 0; i < 8; i++) waits[i] = 0;
+      hold = 40; defer = 1; duel(r); defer = 0; hold = 0; repeat (3) @(posedge clk);
+      for (int i = 0; i < 6; i++) if (waits[i] == 0) fail("no event of this kind waited", i, 0);
+      $display("%m: clocks waited by answer %0d, cell %0d, ripped up %0d, routed %0d, no route %0d, end %0d",
+               waits[0], waits[1], waits[2], waits[3], waits[4], waits[5]);
+    end
+  endtask
+
   // As many nets as there are numbers, taken off again; then every cell must be free: all but a few can be blocked,
   // and a net between two of these few finds no way
   task all_free;
@@ -450,6 +490,30 @@ module mr_harness #(parameter int NX = 8, NY = 8, NL = 3, NW = 4) ();
       quiet;
     end
   endtask
+  // One reset in each state of the sequencer, reached by a fixed command on a fixed grid with two nets that cross
+  task state_resets;
+    integer w, op;
+    begin
+      for (int s = 0; s < 32; s++) begin
+        clear_all; config_(3, 1, 3, '1, '1);
+        for (int l = 0; l < NL; l++) for (int y = 0; y < NY; y++) for (int x = 0; x < NX; x++)
+          if (!(l == 0 && (x == 1 || y == 2))) block(code_of(at(x, y, l)), 1);
+        add(NN - 1, code_of(at(0, 2, 0)), code_of(at(NX - 1, 2, 0)));
+        add(1, code_of(at(1, 0, 0)), code_of(at(1, NY - 1, 0)));
+        settle;
+        op = (s == dut.SWEEP) ? 6 : (s <= dut.ANSWER) ? 7 : (s <= dut.PUTA) ? 3 : (s <= dut.DEL3) ? 4 : 5;
+        if (s != dut.IDLE) cmd(op, (op == 4) ? 1 : 2, DW'({AW'(code_of(at(2, 2, 0))), AW'(code_of(at(1, 1, 0)))}));
+        for (w = 0; dut.state != s && w < 1000; w = w + 1) begin @(posedge clk); #1; end
+        if (dut.state != s) fail("state not reached", dut.state, s);
+        reset;
+        for (w = 0; !cmd_ready && w < 2*SWEEP; w = w + 1) begin @(posedge clk); #1; end
+        if (w != SWEEP) fail("clocks of the sweep", w, SWEEP);
+        if (er != ew) fail("event after a reset", ew - er, 0);
+        fill(NN, 2, NX); route;
+      end
+      quiet;
+    end
+  endtask
   // Commands offered in the clock of the reset are not taken
   task offered;
     begin
@@ -485,6 +549,61 @@ module mr_harness #(parameter int NX = 8, NY = 8, NL = 3, NW = 4) ();
     end
   endtask
 
+  // The default size. The memories start with used entries; every net number is in use at once, and with no steps allowed
+  // all of them wait in the queue and fail; then nets with pins all over the grid under two settings, the second with a
+  // slow event consumer. Cells outside the grid are refused.
+  logic [NX-1:0] seen_x; logic [NY-1:0] seen_y; logic [NL-1:0] seen_l;
+  integer n_queue = 0;
+  always @(posedge clk) begin
+    if (!rst && (NW+1)'(dut.wp - dut.rp) > n_queue) n_queue = (NW+1)'(dut.wp - dut.rp);
+    if (rst) begin seen_x = '0; seen_y = '0; seen_l = '0; end
+    else if (ev_valid && ev_ready && ev_kind == 1) begin
+      seen_x[ev_cell[XW-1:0]] = 1; seen_y[ev_cell[XW +: YW]] = 1; seen_l[ev_cell[XW+YW +: LW]] = 1;
+    end
+  end
+  function automatic logic [AW-1:0] pin(input integer k); pin = code_of((k*1381 + 7) % NC); endfunction
+  task default_size;
+    begin
+      for (int i = 0; i < (1 << AW); i++) dut.own[i] = '1;
+      for (int i = 0; i < NN; i++) begin dut.net[i] = '1; dut.que[i] = '1; end
+      run = 1; reset;
+      for (int i = NX; i < (1 << XW); i++) add(i, code_of(0) + AW'(i), pin(1));
+      for (int i = NY; i < (1 << YW); i++) add(i, pin(2), code_of(0) + AW'(i << XW));
+      block(NX, 1); block(NY << XW, 1); block(NX, 0); remove(NN - 1);
+      add(NN - 1, code_of(0), code_of(NC - 1));  // settings after reset
+      add(NN/2, code_of(NX - 1), code_of(NC - NX)); fill(10, 20, 6); route;
+      for (int i = 0; i < NN; i++) if (nv[i]) remove(i);
+      for (int i = 0; i < NC; i++) if (kind[i] == M_BLOCK) block(code_of(i), 0);
+      config_(5, 1, 9, '0, '0);
+      for (int i = 0; i < NN; i++) add(i, pin(i), pin(i + NN));
+      route;
+      if (n_queue != NN || n_failed != NN) fail("nets in the queue", n_queue, NN);
+      for (int i = 0; i < NN; i++) if (i % 12 != 3) remove(i);
+      config_(2, 1, 1, NL'(4'b1001), NL'(4'b0110)); route;
+      stall = 50;
+      for (int i = 0; i < NN; i++) if (nv[i] && i % 24 != 3) remove(i);
+      for (int i = 0; i < 6; i++) add(i*40 + 5, pin(i + 40), pin(i + 90));
+      config_(6, 3, 2, NL'(4'b0110), NL'(4'b1011)); route; quiet; stall = 0;
+      if (seen_x != '1 || seen_y != '1 || seen_l != '1) fail("columns, rows, layers", 0, 1);
+      if (n_rip == 0 || n_locked == 0) fail("rip-ups, locked nets", n_rip, n_locked);
+    end
+  endtask
+
+  // Each operation must have had each answer it can give, and each state of the sequencer a reset
+  task need_answers;
+    begin
+      for (int i = 0; i < 8; i++) for (int j = 0; j < 5; j++)
+        if (i != 5 && (j == 0 || i == 3 || (i == 4 && j == 1) || ((i == 1 || i == 2) && j == 2)) && n_code[i][j] == 0)
+          fail("answer never given", i*10 + j, 0);
+    end
+  endtask
+  task need_resets;
+    begin
+      for (int i = 0; i < 32; i++) if (in_reset[i] == 0) fail("no reset in state", i, 0);
+      if (r_event == 0 || r_queue == 0) fail("no reset with event or queue", r_event, r_queue);
+      $display("%m: resets with an event waiting %0d, with nets in the queue %0d", r_event, r_queue);
+    end
+  endtask
   task begin_run; begin run = 1; reset; end endtask
   task summary;
     begin
@@ -503,17 +622,35 @@ module tb_maze_router;
   mr_harness #(.NX(24), .NY(24), .NL(4), .NW(8)) d ();   // default
   mr_harness #(.NX(32), .NY(32), .NL(4), .NW(8)) f ();   // largest
   initial begin
+`ifdef MAZE_ROUTER_EXTENDED
     a.begin_run;
     for (int i = 0; i < 40; i++) begin a.stall = (i % 3)*30; a.random_run(150, (i % 4)*15); end
-    a.stall = 0; a.duel(0); a.duel(3); a.duel(15); a.corridor; a.high_cost; a.none; a.all_free; a.slow_events(12, 150, 15, 3); a.summary;
-    b.begin_run; b.resets(400); b.stall = 60; b.resets(100); b.stall = 0; b.offered;
+    a.stall = 0; a.duel(0); a.duel(3); a.duel(15); a.corridor; a.high_cost; a.none; a.all_free; a.slow_events(12, 150, 15, 3); a.need_answers; a.summary;
+    b.begin_run; b.resets(400); b.state_resets; b.stall = 60; b.resets(100); b.stall = 0; b.hold = 12; b.state_resets; b.hold = 0; b.need_resets; b.offered;
     for (int i = 0; i < 20; i++) begin b.stall = (i % 3)*30; b.random_run(100, (i % 4)*3); end
-    b.all_free; b.duel(2); b.slow_events(12, 100, 3, 2); b.summary;
+    b.all_free; b.duel(2); b.slow_events(12, 100, 3, 2); b.held_events(2); b.summary;
     c.begin_run; for (int i = 0; i < 20; i++) begin c.stall = (i % 3)*30; c.random_run(100, (i % 4)*3); end
-    c.duel(1); c.all_free; c.slow_events(12, 100, 3, 1); c.summary;
+    c.duel(1); c.all_free; c.slow_events(12, 100, 3, 1); c.held_events(1); c.summary;
     e.begin_run; e.random_run(200, 0); e.fill(256, 0, 5); e.route; e.all_free; e.summary;
-    d.begin_run; d.fill(256, 150, 8); d.route; d.config_(1, 1, 5, 4'b1111, 4'b1111); d.fill(120, 100, 24); d.route; d.none; d.summary;
+    d.default_size; d.cmd(5, 0, 0); repeat (530) @(posedge d.clk); d.reset;    // reset in a route command
+    d.fill(256, 150, 8); d.route; d.config_(1, 1, 5, 4'b1111, 4'b1111); d.fill(120, 100, 24); d.route; d.none; d.summary;
     f.begin_run; f.corridor; f.clear_all; f.config_(3, 4, 6, 4'b1010, 4'b0101); f.fill(100, 100, 32); f.route; f.summary;
+`else
+    a.begin_run;
+    for (int i = 0; i < 6; i++) begin a.stall = (i % 3)*30; a.random_run(100, (i % 4)*15); end
+    a.stall = 0; a.duel(0); a.duel(3); a.duel(15); a.corridor; a.high_cost; a.none; a.all_free; a.need_answers; a.summary;
+    b.begin_run; b.state_resets;
+    for (int i = 0; i <= 400; i += 7) b.one_reset(5, i);                  // odd and even offsets, one_reset uses both
+    for (int i = 0; i <= 67; i += 5) b.one_reset(6, i);
+    b.hold = 12; b.state_resets; b.hold = 0; b.stall = 60; for (int i = 0; i <= 120; i += 13) b.one_reset(5, i);
+    b.stall = 0; b.need_resets; b.offered;
+    for (int i = 0; i < 6; i++) begin b.stall = (i % 3)*30; b.random_run(100, (i % 4)*3); end
+    b.stall = 0; b.all_free; b.held_events(2); b.duel(2); b.summary;
+    c.begin_run; for (int i = 0; i < 6; i++) begin c.stall = (i % 3)*30; c.random_run(100, (i % 4)*3); end
+    c.stall = 0; c.duel(1); c.all_free; c.held_events(1); c.summary;
+    e.begin_run; e.random_run(100, 0); e.fill(256, 0, 5); e.route; e.all_free; e.summary;
+    d.default_size; d.summary;
+`endif
     if (a.errors + b.errors + c.errors + d.errors + e.errors + f.errors == 0) $display("PASS");
     else $display("FAIL %0d errors", a.errors + b.errors + c.errors + d.errors + e.errors + f.errors);
     $finish;
