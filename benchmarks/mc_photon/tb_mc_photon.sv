@@ -6,26 +6,40 @@
 //     launched weight + roulette balance = absorbed + reflected + transmitted holds exactly.
 //  3. Reflectance and transmittance are compared with published values, a pure absorber with exp(-d/mfp).
 //  4. rd_valid is compared in every clock with the reads that were sent, resets included.
+//  5. The tallies hold other values before the first clearing, so that a bin it misses shows.
+//
+// Three selections:
+//   default      every kind of test except the half space, with fewer photons and reset offsets; instance c has the
+//                default grid, w the default number of engines, e the runs of eight layers; about 5 minutes
+//   -DEXTENDED   the complete regression, about 45 minutes
+//   -DFULL_SIZE  the default parameters together, about 2 hours
 `timescale 1ns/1ps
 module tb_mc_photon;
-    wire [3:0]  fin;
-    wire [31:0] e0, e1, e2, e3;
+    wire [4:0]  fin;
+    wire [31:0] e0, e1, e2, e3, e4;
+`ifdef EXTENDED
+    localparam int LONG = 1;
+`else
+    localparam int LONG = 0;
+`endif
 `ifdef FULL_SIZE                         // the default parameters with all 100 engines, few photons each
     mc_bench #(.E(100), .NB(7), .PHOT(5), .WRITES(0)) d (.finished(fin[0]), .errs(e0));
-    assign fin[3:1] = '1;
+    assign fin[4:1] = '1;
     assign e1 = '0;
     assign e2 = '0;
     assign e3 = '0;
+    assign e4 = '0;
 `else
-    mc_bench #(.E(2), .NB(5), .PHYS(1)) a (.finished(fin[0]), .errs(e0));                // published cases, extremes
-    mc_bench #(.E(2), .NB(3), .SWEEP(1)) b (.finished(fin[1]), .errs(e1));               // resets, commands
-    mc_bench #(.E(3), .NB(7)) c (.finished(fin[2]), .errs(e2));                          // default grid
-    mc_bench #(.E(1), .NB(4)) e (.finished(fin[3]), .errs(e3));                          // a single engine
+    mc_bench #(.E(2), .NB(5), .PHYS(1), .LONG(LONG), .WRITES(LONG)) a (.finished(fin[0]), .errs(e0));                // published cases, extremes
+    mc_bench #(.E(2), .NB(3), .SWEEP(1), .LONG(LONG), .PHOT(200)) b (.finished(fin[1]), .errs(e1));               // resets, commands
+    mc_bench #(.E(LONG != 0 ? 3 : 2), .NB(7), .LONG(LONG), .PHOT(200), .WRITES(LONG)) c (.finished(fin[2]), .errs(e2));                          // default grid
+    mc_bench #(.E(1), .NB(4), .LONG(LONG), .PHOT(LONG != 0 ? 200 : 40), .WRITES(LONG)) e (.finished(fin[3]), .errs(e3));                          // a single engine
+    mc_bench #(.E(100), .NB(3), .WIDE(1), .WRITES(0)) w (.finished(fin[4]), .errs(e4));    // default number of engines
 `endif
     initial begin
         wait (&fin);
-        if (e0 + e1 + e2 + e3 == 0) $display("PASS");
-        else                   $display("FAIL: %0d errors", e0 + e1 + e2 + e3);
+        if (e0 + e1 + e2 + e3 + e4 == 0) $display("PASS");
+        else                   $display("FAIL: %0d errors", e0 + e1 + e2 + e3 + e4);
         $finish;
     end
     initial begin
@@ -41,6 +55,8 @@ module mc_bench #(
     parameter int PHYS = 0,
     parameter int SWEEP = 0,
     parameter int WRITES = 1,
+    parameter int WIDE = 0,             // one short run only
+    parameter int LONG = 1,             // 0: fewer photons and reset offsets
     parameter int PHOT = 200            // photons per engine in the stack, without PHYS
 ) (
     output logic        finished,
@@ -129,11 +145,14 @@ module mc_bench #(
     // ------------------------------------------------------------------ monitor of the loop
     longint ta [0:NA-1], te [0:2*NR-1], trou;         // tallies rebuilt here
     int     lastbin, lastex;
-    int     launched, passes, n_dep, n_hit, n_refl, n_tir, n_cross, n_exit, n_clear, n_die, n_win, n_vert, n_amb, n_far, n_keep, n_sat;
+    int     launched, passes, n_dep, n_hit, n_refl, n_tir, n_cross, n_exit, n_clear, n_die, n_win, n_vert, n_amb, n_far, n_keep, n_sat, n_steep = 0;
     int     n_ly [0:7];
+    int     n_side [0:15], n_out [0:15];            // arrivals at and exits through the boundary {layer, down}
+    int     n_lz [0:32];                            // new flights by leading zeros of the random number
     real    ex_pos, ex_z, ex_u, ex_s, ex_dw;        // largest deviations seen, as a part of the tolerance
     real    ex_len;                                 // largest deviation of the length of a direction from 1
-    event        preload, skip;
+    event        preload, skip, edge_rn;
+    logic [31:0] edge0, edge1;                      // random numbers put in by edge_rn
     logic [51:0] pre_a;
     longint      pre_r, bal = 0;                    // bal: what the start values add to the energy balance
     int          skipped = 0;
@@ -244,6 +263,12 @@ module mc_bench #(
             dut.g_eng[e].eng.left = 24'd25;
         end
         always @(posedge start) mine = 0;
+        // Random numbers that hardly ever come by themselves: the third component of generators 0 and 1 is set
+        // so that the numbers of this clock become edge0 and edge1. The sequences go on from there.
+        always @(edge_rn) begin
+            z3[0] = z1[0] ^ z2[0] ^ edge0; dut.g_eng[e].eng.g_rng[0].rng.s3 = z3[0]; r0[sl(0)] = edge0;
+            z3[1] = z1[1] ^ z2[1] ^ edge1; dut.g_eng[e].eng.g_rng[1].rng.s3 = z3[1]; r1[sl(1)] = edge1;
+        end
 
         task automatic check_pass;
             int     i, l, b, nxt, ir;
@@ -264,7 +289,12 @@ module mc_bench #(
             if (q > LEN_TOL) fail($sformatf("length of the direction is off by %e", q));
             // flight
             sr = s[i] / 1048576.0;
-            if (s[i] == 0) sr = -$ln((2.0 * r0[i] + 1.0) / 8589934592.0); else n_keep = n_keep + 1;
+            if (s[i] == 0) begin
+                sr = -$ln((2.0 * r0[i] + 1.0) / 8589934592.0);
+                b = 0;
+                while (b < 32 && !r0[i][31 - b]) b = b + 1;
+                n_lz[b] = n_lz[b] + 1;
+            end else n_keep = n_keep + 1;
             fl = clr_l[l] ? 2048.0 : sr * mfp[l];
             p = fl * ca1;
             d = up ? rz - zb[l] : zb[l+1] - rz;
@@ -286,7 +316,7 @@ module mc_bench #(
             tu = 0.000001;
             ex = 0; die = 0; rf = 0; nxt = l; dw = 0; wn = w[i];
             if (hit) begin
-                n_hit = n_hit + 1;
+                n_hit = n_hit + 1; n_side[2*l + !up] = n_side[2*l + !up] + 1;
                 n1 = n[l+1]; n2 = up ? n[l] : n[l+2];
                 sa2 = (n1 / n2) * (n1 / n2) * rho2 / 70368744177664.0;
                 tir = sa2 >= 1.0;
@@ -308,7 +338,7 @@ module mc_bench #(
                     vx = rux * n1 / n2; vy = ruy * n1 / n2; vz = up ? -ca2 : ca2;
                     ex = up ? l == 0 : l == nl - 1;
                     nxt = up ? l - 1 : l + 1;
-                    if (!ex) n_cross = n_cross + 1;
+                    if (!ex) n_cross = n_cross + 1; else n_out[2*l + !up] = n_out[2*l + !up] + 1;
                 end
             end else if (clr_l[l]) begin
                 n_clear = n_clear + 1;
@@ -331,7 +361,7 @@ module mc_bench #(
                 psi = 2.0 * PI * r2[i][31:6] / 67108864.0;
                 rho = $sqrt(1.0 * rho2) / 8388608.0;
                 if (rho2 == 0) begin a1 = 1.0; b1 = 0.0; rho = 0.0; n_vert = n_vert + 1; end
-                else begin a1 = rux / rho; b1 = ruy / rho; end
+                else begin a1 = rux / rho; b1 = ruy / rho; if (rho < 0.005) n_steep = n_steep + 1; end
                 c = $cos(psi); sn = $sin(psi);
                 vx = st * (a1 * ruz * c - b1 * sn) + rux * ct;
                 vy = st * (b1 * ruz * c + a1 * sn) + ruy * ct;
@@ -345,12 +375,14 @@ module mc_bench #(
                     else begin trou = trou - wn; die = 1; n_die = n_die + 1; end
                 end
             end
+            if ((^{dut.g_eng[e].eng.x27, dut.g_eng[e].eng.y27, dut.g_eng[e].eng.z27, dut.g_eng[e].eng.w27, dut.g_eng[e].eng.s27,
+                   dut.g_eng[e].eng.ux27, dut.g_eng[e].eng.uy27, dut.g_eng[e].eng.uz27, dut.g_eng[e].eng.val27}) === 1'bx) fail("unknown bits in the photon");
             if (dut.g_eng[e].eng.v[27] !== !(ex || die)) fail("photon ended or not");
             if (dut.g_eng[e].eng.dep27 !== (!hit && !clr_l[l])) fail("interaction or not");
             if (dut.g_eng[e].eng.exit27 !== ex) fail("exit or not");
-            if (!die && dut.g_eng[e].eng.w27 != wn) fail($sformatf("weight %0d, expected %0d", dut.g_eng[e].eng.w27, wn));
+            if (!die && dut.g_eng[e].eng.w27 !== wn[26:0]) fail($sformatf("weight %0d, expected %0d", dut.g_eng[e].eng.w27, wn));
             if (!ex && !die) begin
-                if (dut.g_eng[e].eng.ly[27] != nxt) fail("layer");
+                if (dut.g_eng[e].eng.ly[27] !== nxt[2:0]) fail("layer");
                 dev(ex_u, dut.g_eng[e].eng.ux27 / 8388608.0, comp(vx), tu, "ux");
                 dev(ex_u, dut.g_eng[e].eng.uy27 / 8388608.0, comp(vy), tu, "uy");
                 dev(ex_u, dut.g_eng[e].eng.uz27 / 8388608.0, comp(vz), tu, "uz");
@@ -374,6 +406,12 @@ module mc_bench #(
             end
         endtask
         initial was[e] = 0;
+        initial begin                               // defined contents before the first clearing
+            #1;                                     // after any power-up contents of the memories
+            for (int i = 0; i < NA; i++)   dut.g_eng[e].eng.tal_a.mem[i] = 52'h5a5a5a5a5a5a5 + 52'(i);
+            for (int i = 0; i < 2*NR; i++) dut.g_eng[e].eng.tal_e.mem[i] = 52'h3c3c3c3c3c3c3 + 52'(i);
+            dut.g_eng[e].eng.rou = 52'h123456789abcd;
+        end
     end
 
     // busy covers everything that is still under way
@@ -431,6 +469,7 @@ module mc_bench #(
             if (rd_en) begin rq[rq_w] = rd_addr; rq_w++; end
             @(negedge clk);
             if (rd_valid) begin
+                if ((^rd_data) === 1'bx) fail($sformatf("unknown bits in the answer to %h", rq[rq_r]));
                 got = rd_data;
                 case (rq[rq_r][15:14])
                     2'd0: begin if (got != ta[rq[rq_r][13:0]]) fail($sformatf("A[%0d][%0d] = %0d, expected %0d", rq[rq_r][13:0] / NR, rq[rq_r][13:0] % NR, got, ta[rq[rq_r][13:0]])); if (rq_r > 1) total += got; end
@@ -476,6 +515,48 @@ module mc_bench #(
         zb[7] = 60.0;         mfp[6] = 7.0;    alb[6] = 0.1;  g[6] = 0.6;       n[7] = 1.33; clr_l[6] = 0;     // no step in n
         zb[8] = 2047.0;       mfp[7] = 88.0;   alb[7] = 0.05; g[7] = -0.5;      n[8] = 1.5;  clr_l[7] = 0;
         n[9] = 1.2;
+    endtask
+
+    // The first k of eight thin layers, all different, that most photons cross: they reach the last boundary
+    // and leave through it. The last layer has a large step in n to the outside.
+    task automatic thin(input int k);
+        nl = k; zb[0] = 0.0; n[0] = 1.0;
+        mfp[0] = 4.0; alb[0] = 0.30; g[0] = 0.8; n[1] = 1.40;
+        mfp[1] = 3.0; alb[1] = 0.35; g[1] = 0.7; n[2] = 1.33;
+        mfp[2] = 5.0; alb[2] = 0.25; g[2] = 0.85; n[3] = 1.45;
+        mfp[3] = 2.5; alb[3] = 0.40; g[3] = 0.6; n[4] = 1.36;
+        mfp[4] = 6.0; alb[4] = 0.28; g[4] = 0.9; n[5] = 1.50;
+        mfp[5] = 3.5; alb[5] = 0.32; g[5] = 0.75; n[6] = 1.38;
+        mfp[6] = 4.5; alb[6] = 0.38; g[6] = 0.5; n[7] = 1.43;
+        mfp[7] = 5.5; alb[7] = 0.45; g[7] = 0.65; n[8] = 1.60;
+        for (int i = 0; i < 8; i++) begin zb[i+1] = zb[i] + 0.75 + 0.0625 * i; clr_l[i] = 0; end
+        n[k] = 2.4; n[k+1] = 1.0;
+    endtask
+
+    // Random numbers at the ends of their range: 0..32 leading zeros for the free path; for the polar angle 0, all
+    // ones and 0..31 leading zeros or ones.
+    task automatic edge_numbers;
+        logic [31:0] t;
+        int          j;
+        one_layer(2000.0, 10.0, 0.3, 0.9, 1.4);
+        photons = 100;
+        configure;
+        begin_run(0, 1);
+        for (int k = 0; k < 1200; k++) begin
+            j = k % 33;
+            t = $urandom;
+            edge0 = j == 32 ? 32'd0 : (32'h80000000 | t) >> j;
+            t = $urandom;
+            j = (k / 33) % 33;
+            edge1 = j == 32 ? 32'd0 : (32'h80000000 | t) >> j;
+            if (k[0]) edge1 = ~edge1;
+            #1;
+            if (alive != 0) -> edge_rn;
+            @(negedge clk);
+        end
+        end_run(0);
+        compare(photons * E); stats("ends of the random numbers");
+        for (int i = 0; i <= 32; i++) if (n_lz[i] < 5) fail($sformatf("coverage of %0d leading zeros", i));
     endtask
 
     // Configuration writes 0..8 clocks before a reset and in the reset clock are kept; a seed written in
@@ -539,21 +620,26 @@ module mc_bench #(
     int sent_long;
 
     longint keep_a, keep_r;
-    int     len, off;
+    int     len, off, go_clock = 0, go_at, n_off = 0;
+    always @(posedge clk) if (dut.h_go) go_clock = clock;
     initial begin
         n_dep = 0; n_hit = 0; n_refl = 0; n_tir = 0; n_cross = 0; n_exit = 0; n_clear = 0; n_die = 0; n_win = 0; n_vert = 0; n_amb = 0; n_far = 0; n_keep = 0; n_sat = 0;
         ex_pos = 0; ex_z = 0; ex_u = 0; ex_s = 0; ex_dw = 0; ex_len = 0; lastbin = 0; lastex = 0;
         for (int i = 0; i < 8; i++) n_ly[i] = 0;
+        for (int i = 0; i < 16; i++) begin n_side[i] = 0; n_out[i] = 0; end
+        for (int i = 0; i <= 32; i++) n_lz[i] = 0;
         @(negedge clk); rst = 0;
         if (PHYS) begin
             set_seed(64'h9abcdef012345678);
+            // The limits are about four standard deviations for the number of photons.
             // van de Hulst 1980: slab of 2 mean free paths, albedo 0.9, g = 0.75, no step in n
             one_layer(20.0, 10.0, 0.1, 0.75, 1.0);
-            photons = 15000; w_launch = 64'd67108864;
+            photons = LONG ? 15000 : 2000; w_launch = 64'd67108864;
             configure;
             run(1, 1); compare(photons * E); stats("slab");
-            near("slab reflectance", totr / (1.0 * photons * E) / 67108864.0, 0.09739, 0.005);
-            near("slab transmittance", tott / (1.0 * photons * E) / 67108864.0, 0.66096, 0.0075);
+            near("slab reflectance", totr / (1.0 * photons * E) / 67108864.0, 0.09739, LONG ? 0.005 : 0.019);
+            near("slab transmittance", tott / (1.0 * photons * E) / 67108864.0, 0.66096, LONG ? 0.0075 : 0.03);
+            if (LONG) begin
             // Giovanelli 1955: half space, albedo 0.9, isotropic, n = 1.5. The published value is the
             // whole reflectance; the 4% reflected at the entry never enter the design and are added here
             one_layer(2000.0, 4.0, 0.1, 0.0, 1.5);
@@ -561,28 +647,67 @@ module mc_bench #(
             configure;
             run(0, 1); compare(photons * E); stats("half space");
             near("half space reflectance", totr / (1.0 * photons * E) / 67108864.0 + 0.04, 0.2600, 0.015);
+            end
         end
-        // eight layers; two runs added up, commands while busy
-        stack;
-        set_seed(PHYS ? 64'd1 : SWEEP ? 64'd0 : 64'hffffffff00000000);
+        if (WIDE) begin
+            one_layer(3.0, 1.0, 0.95, 0.5, 1.4);
+            set_seed(64'h0123456789abcdef);
+            photons = 1; w_launch = 64'd67108864;
+            configure;
+            run(1, 1); compare(photons * E); stats("all engines");
+        end else if (LONG || !PHYS) begin
+        // eight layers (short: in instance e only, one layer in b and c); two runs added up, commands while busy
+        if (LONG || E == 1) stack;
+        else if (SWEEP) one_layer(3.0, 1.0, 0.3, 0.5, 1.4);
+        else one_layer(100.0, 12.0, 0.2, 0.5, 1.4);         // spreads over the 128x128 grid
+        set_seed(PHYS ? 64'd1 : SWEEP ? 64'd0 : (E == 1 && !LONG) ? 64'hf258bf2b00000000 : 64'hffffffff00000000);   // short: a seed without photons that stay for very long
         photons = PHYS ? 2000 : PHOT; w_launch = 64'd67108864;
         configure;
         begin_run(1, 1); end_run(1);
         keep_a = trou; keep_r = te[0];
         compare(photons * E); stats("stack");
-        if (PHYS || SWEEP) begin
+        if (NB == 7) begin                // bins that only the largest grid has
+            int far_z, far_r, far_e;
+            far_z = 0; far_r = 0; far_e = 0;
+            for (int i = 0; i < NA; i++) if (ta[i] != 0) begin far_z += int'(i / NR >= NR/2); far_r += int'(i % NR >= NR/2); end
+            for (int i = 0; i < 2*NR; i++) if (te[i] != 0) far_e += int'(i % NR >= NR/2);
+            $display("filled bins in the upper halves: %0d in depth, %0d in radius, %0d of Rd and Tt", far_z, far_r, far_e);
+            if (!LONG && (far_z < 20 || far_r < 20 || far_e < 5)) fail("coverage of the grid");
+        end
+        if (E == 1) begin
+            // one to eight layers, so that every boundary is the last one once
+            for (int k = 1; k <= 8; k++) begin
+                thin(k);
+                photons = k == 8 ? 250 : 40;
+                configure;
+                run(0, 1); compare(photons * E); stats($sformatf("%0d thin layers", k));
+            end
+            $write("arrivals at, exits through a boundary {layer, down}:");
+            for (int i = 0; i < 16; i++) $write(" %0d,%0d", n_side[i], n_out[i]);
+            $write("\n");
+            for (int i = 0; i < 16; i++) if (n_side[i] < 40 || (i[0] && n_out[i] < 10)) fail("coverage of a boundary");
+            if (n_out[15] < 100) fail("coverage of the last boundary");
+            edge_numbers;
+        end
+        end
+        // the long cases: all in both instances, or shared between them
+        if (LONG ? (PHYS || SWEEP) : SWEEP) begin
         run(0, 0);
         compare(2 * photons * E); stats("stack twice");
         // the same seed gives the same result
         run(1, 1);
         if (trou != keep_a || te[0] != keep_r) fail("seeded run not repeatable");
         compare(photons * E);
+        end
+        if (LONG ? (PHYS || SWEEP) : PHYS) begin
         // wide clear layer below a strongly refracting one: flights far beyond the grid
         nl = 2; zb[0] = 0.0; zb[1] = 2.0; zb[2] = 2047.0; n[0] = 1.0; n[1] = 1.5; n[2] = 1.0; n[3] = 1.0;
-        mfp[0] = 0.5; alb[0] = 0.001; g[0] = 0.0; clr_l[0] = 0; mfp[1] = 1.0; alb[1] = 0.0; g[1] = 0.0; clr_l[1] = 1;
-        photons = PHYS ? 1000 : 100;
+        mfp[0] = 0.5; alb[0] = LONG ? 0.001 : 0.15; g[0] = 0.0; clr_l[0] = 0; mfp[1] = 1.0; alb[1] = 0.0; g[1] = 0.0; clr_l[1] = 1;
+        photons = !LONG ? 200 : PHYS ? 1000 : 100;
         configure;
         run(0, 1); compare(photons * E); stats("gap");
+        end
+        if (LONG ? (PHYS || SWEEP) : SWEEP) begin
         // no photon at all, a single one, a small launch weight
         photons = 0; configure; run(0, 1); compare(0);
         photons = 1; w_launch = 64'd8191; configure; run(0, 1); compare(photons * E);
@@ -590,26 +715,39 @@ module mc_bench #(
         w_launch = 64'd67108864;
         // no scattering at all: the first interaction takes the whole weight
         one_layer(3.0, 1.5, 1.0, 0.0, 1.0);
-        photons = PHYS ? 1500 : 100;
+        photons = (PHYS || !LONG) ? 1500 : 100;
         configure;
         run(0, 1); compare(photons * E); stats("absorber");
-        if (PHYS) near("absorber transmittance", tott / (1.0 * photons * E) / 67108864.0, $exp(-2.0), 0.025);
+        if (PHYS || !LONG) near("absorber transmittance", tott / (1.0 * photons * E) / 67108864.0, $exp(-2.0), 0.025);
         long_run;
+        // small angles from the vertical: directions with a tiny horizontal part
+        one_layer(3.0, 1.0, 0.3, 0.99, 1.4);
+        photons = 600;
+        configure;
+        run(0, 1); compare(photons * E); stats("forward scattering");
+        $display("%0d scatterings close to the vertical", n_steep);
+        if (n_steep < 40) fail("coverage of directions close to the vertical");
         end
 
         if (WRITES) writes_and_resets;
-        if (SWEEP) begin
-            // One-clock reset at every offset of a whole run with seeding and clearing, and into the
-            // read-out behind it; a complete run follows at once. A write to the photon count or the seed
-            // offered in the reset clock while busy is high must be ignored.
+        if (SWEEP) begin : sweep
+            // One-clock reset at every offset of a whole run with seeding and clearing, and into the read-out
+            // behind it (short: every 17th, all while the start pulse goes through the engines, and all from
+            // the last clocks of WAITING through the 16 of DRAIN); a complete run follows at once. A write to the
+            // photon count or the seed offered in the reset clock while busy is high must be ignored, and so must
+            // a start in the reset clock. Counted per control state: resets that change the next state.
+            int n_st [0:5];                 // IDLE (with start), SEEDING, CLEARING, RUN, WAITING, DRAIN
+            for (int i = 0; i < 6; i++) n_st[i] = 0;
             one_layer(3.0, 1.0, 0.8, 0.5, 1.4);
-            photons = 40;
+            photons = LONG ? 40 : 10;
             configure;
-            begin_run(1, 1); off = clock; end_run(0); len = clock - off;
-            for (int k = 0; k < len + 12; k++) begin
+            begin_run(1, 1); off = clock; end_run(0); len = clock - off; go_at = go_clock - off;
+            for (int k = 0; k < len + 12; k++) if (LONG || k % 17 == 0 || (k >= go_at - 2 && k <= go_at + E + 3) || k >= len - 18) begin
+                n_off++;
                 begin_run(1, 1);
                 repeat (k) begin rd_en = !busy; rd_addr = $urandom; @(negedge clk); end
-                rst = 1; start = $urandom;
+                rst = 1; start = busy ? $urandom : k[0];
+                if (dut.state == 0 ? start : !(dut.state == 5 && dut.cnt == 15)) n_st[dut.state]++;
                 cfg_we = busy; cfg_addr = k[0] ? 8'hA3 : 8'hA1; cfg_data = 32'd7;
                 n_late += int'(busy);
                 @(negedge clk);
@@ -618,16 +756,26 @@ module mc_bench #(
                 begin_run(k % 3 != 0, 1); end_run(0);
                 compare(photons * E);
             end
-            $display("resets at %0d offsets, %0d with a write while busy", len + 12, n_late);
-            if (n_late < 100) fail("coverage of writes in a reset clock");
+            $display("resets at %0d offsets, %0d with a write while busy", n_off, n_late);
+            if (n_late < (LONG ? 100 : 20)) fail("coverage of writes in a reset clock");
+            $display("resets per control state: %0d idle with start, %0d seeding, %0d clearing, %0d run, %0d waiting, %0d drain", n_st[0], n_st[1], n_st[2], n_st[3], n_st[4], n_st[5]);
+            if (n_st[0] < 6 || n_st[1] < 2 || n_st[2] < 4 || n_st[3] < 1 || n_st[4] < 2 || n_st[5] < 15) fail("coverage of resets per control state");
         end
         $display("E=%0d deviations as parts of the tolerance: position %f, depth %f, direction %f, rest %f, absorbed %f; length of a direction off by %e", E, ex_pos, ex_z, ex_u, ex_s, ex_dw, ex_len);
         $display("E=%0d: %0d interactions, %0d boundaries, %0d reflected (%0d total), %0d crossed, %0d left, %0d clear, %0d roulette lost, %0d won, %0d vertical, %0d kept, %0d far, %0d at the limit, %0d ambiguous",
                  E, n_dep, n_hit, n_refl, n_tir, n_cross, n_exit, n_clear, n_die, n_win, n_vert, n_keep, n_far, n_sat, n_amb);
         $display("E=%0d: segments per layer %0d %0d %0d %0d %0d %0d %0d %0d", E, n_ly[0], n_ly[1], n_ly[2], n_ly[3], n_ly[4], n_ly[5], n_ly[6], n_ly[7]);
+        if (!LONG) begin                    // the short cases are shared between the instances
+            if (PHYS && (n_tir < 500 || n_vert < 20 || n_far < 100 || n_sat < 10 || n_clear < 100)) fail("coverage");
+            if (SWEEP && (n_tir < 500 || n_win < 50 || n_die < 1000)) fail("coverage");
+            if (E == 1) begin
+                if (n_cross < 200 || n_tir < 200) fail("coverage");
+                for (int i = 0; i < 8; i++) if (n_ly[i] < 20) fail("coverage of a layer");
+            end
+        end
         if (PHYS) begin
-            if (n_tir < 1000 || n_win < 100 || n_die < 1000 || n_vert < 20 || n_far < 100 || n_sat < 10 || n_clear < 100) fail("coverage");
-            for (int i = 0; i < 8; i++) if (n_ly[i] < 1000) fail("coverage of a layer");
+            if (LONG && (n_tir < 1000 || n_win < 100 || n_die < 1000 || n_vert < 20 || n_far < 100 || n_sat < 10 || n_clear < 100)) fail("coverage");
+            if (LONG) for (int i = 0; i < 8; i++) if (n_ly[i] < 1000) fail("coverage of a layer");
             if (n_amb * 2000 > n_hit + n_dep) fail("too many decisions within the tolerance");
         end
         finished = 1;
