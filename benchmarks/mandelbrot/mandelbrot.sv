@@ -34,8 +34,11 @@
 //
 // Arithmetic: products are exact; both parts of z^2 + c are rounded down once to W-10 fraction bits.
 //
-// Timing: one pixel per clock can enter and leave. A pixel stays 9 * (n + 1) clocks in its unit (n = out_iter), so a frame takes
-// about (sum of n + 1 over the pixels) / UNITS clocks. A frame of one pixel: 9 * (n + 1) + UNITS + 14 clocks from start to output.
+// Timing: one pixel per clock can enter and leave. A pixel stays 9 * (n + 1) clocks in its unit (n = out_iter). Pixels wait in
+// front of the units only while all slots are taken; those that still wait when the last pixel has entered go round until a slot is
+// free. With the output open a frame therefore takes about (sum of n + 1 over the pixels) / UNITS clocks, one pixel per clock at
+// best, plus at most the 9 * (n + 1) clocks of its longest pixel for the end, in which the units run empty, and the way through
+// the chains. A frame of one pixel: 9 * (n + 1) + UNITS + 14 clocks from start to output.
 //
 // Parameters: LIMBS 2 .. 4; UNITS >= 2, up to 400.
 
@@ -152,6 +155,7 @@ module mandel_unit import mandel_pkg::*; #(parameter int LIMBS = 4, localparam i
     input  logic [23:0]   limit,
     input  logic          p_valid,                      // next pixel
     output logic          p_take,
+    output logic          p_free,                       // a slot is empty, it comes by within nine clocks
     input  logic [W-1:0]  p_x, p_y,
     input  logic [11:0]   p_px, p_py,
     output logic          r_valid,                      // result
@@ -200,6 +204,7 @@ module mandel_unit import mandel_pkg::*; #(parameter int LIMBS = 4, localparam i
     wire room  = !r_valid || r_take;
     wire free8 = !v[S] || (fin[S] && room);
     assign p_take = free8 && p_valid;
+    assign p_free = !(&v);
     always_ff @(posedge clk) begin
         // travelling with the pixel; stage 0 gets the pixel back from stage 8 or a new one
         v    <= {v[S-1:0], free8 ? p_valid : 1'b1};
@@ -384,7 +389,7 @@ module mandelbrot import mandel_pkg::*; #(
     output logic [23:0] out_rgb,
     output logic        out_last
 );
-    localparam int W = LB * LIMBS, PW = 2 * W + 24, RW = $bits(res_t);
+    localparam int W = LB * LIMBS, PW = 2 * W + 25, RW = $bits(res_t);
 
     // --- registers: as written, and as used by the frame ---
     typedef struct packed {
@@ -443,26 +448,34 @@ module mandelbrot import mandel_pkg::*; #(
     end
 
     // --- units between two chains: pixels pass until a unit has a free slot, results are collected on the way out ---
+    // Behind the last pixel of the scan the pixel chain is closed to a ring: what has found no slot starts again at the first unit,
+    // marked by the top bit, and now stops at the first unit with an empty slot until that slot comes by.
     logic [UNITS:0]           pv, pr, qv, qr;           // link i leads to place i
     logic [UNITS:0][PW-1:0]   pd;
     logic [UNITS:0][RW-1:0]   qd;
-    assign pv[0] = scan && !first;
-    assign pd[0] = {py, px, cur_y, cur_x};
-    assign push  = pv[0] && pr[0];
-    assign pr[UNITS] = 1'b0;                            // the last place waits for its unit
+    logic                     waits;                    // a pixel stands at the last place
+    wire                      again = !scan && waits;   // without it the ring gets the resting scan values, so an empty ring is still
+    assign pv[0] = again ? pv[UNITS] : scan && !first;
+    assign pd[0] = again ? {1'b1, pd[UNITS][PW-2:0]} : {1'b0, py, px, cur_y, cur_x};
+    assign push  = scan && !first && pr[0];
+    assign pr[UNITS] = !scan && pr[0];                  // during the scan the last place waits for its unit
     assign qv[0] = 1'b0;
     assign qd[0] = '0;
     for (genvar i = 0; i < UNITS; i++) begin : g_unit
-        logic          hv, take, rv, rtake, qi;
+        logic          hv, take, free, stay, rv, rtake, qi;
         logic [PW-1:0] h;
         res_t          rd;
         mandel_skid #(.W(PW)) u_in (.clk, .rst, .i_valid(pv[i]), .i_ready(pr[i]), .i_data(pd[i]),
-                                    .o_valid(hv), .o_take(take || pr[i+1]), .o_data(h));
-        assign pv[i+1] = hv && !take;
+                                    .o_valid(hv), .o_take(take || pr[i+1] && !stay), .o_data(h));
+        if (i == UNITS - 1) begin : g_last
+            assign waits = hv;
+        end
+        assign stay = h[PW-1] && free;
+        assign pv[i+1] = hv && !take && !stay;
         assign pd[i+1] = h;
         mandel_unit #(.LIMBS(LIMBS)) u_iter (
             .clk, .rst, .julia(use_q.julia), .jx(use_co[6]), .jy(use_co[7]), .limit(use_q.limit),
-            .p_valid(hv), .p_take(take), .p_x(h[W-1:0]), .p_y(h[2*W-1:W]), .p_px(h[2*W +: 12]), .p_py(h[2*W+12 +: 12]),
+            .p_valid(hv), .p_take(take), .p_free(free), .p_x(h[W-1:0]), .p_y(h[2*W-1:W]), .p_px(h[2*W +: 12]), .p_py(h[2*W+12 +: 12]),
             .r_valid(rv), .r_take(rtake), .r_data(rd));
         assign rtake = rv && qi && !qv[i];              // results from further up go first
         assign qr[i] = qi;

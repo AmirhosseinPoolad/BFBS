@@ -145,6 +145,21 @@ def make(limbs, seed):
     for limit, kind in ((1, 1), (2, 2)):
         r = f.frame(f"c = 0, limit {limit}", (0, 0), (0, 0), (0, 0), (2, 1), limit)
         assert r == [(kind, 1)] * 2, r
+    # a value saved late: the Julia set of c = 0 from z = 1/2 is 0 from n = 7 on. The count is advanced at n = 3 so that n = 8 becomes 2^23;
+    # the 0 saved there is the first saved value that comes again, one step later
+    r = f.frame("late save", (fix(0.5), 0), (1, 1), (1, 1), (1, 1), 0xFFFFFF, julia=(0, 0), skip=(1 << 23) - 8)
+    assert r == [(2, (1 << 23) + 1)], r
+    # two pixels more than 30 units have slots, at the edge of the main body: two pixels escape early and
+    # make room for the two that wait, the others run to the limit
+    r = f.frame("all units", (fix(-0.525), fix(0.596)), (fix(0.0089), fix(-0.0144)), (fix(-0.0057), fix(-0.0209)), (16, 17), 38)
+    assert sorted(k for k, _ in r) == [0] * 2 + [1] * 270
+    # both parts of c at the lower end of the range: 2^19, the largest |z|^2 there is
+    r = f.frame("largest |z|^2", (-e, -e), (1, 1), (1, 1), (1, 1), 20, density=0x1234)
+    assert r == [(0, 1)], r
+    # as "deep", around c = -i and with fewer pixels
+    a = ((3 * st + 777, -one + 2 * st), (st, st // 8), (-st // 8, st), (8, 6), 500)
+    r = f.frame("deep, small", *a, density=43210, offset=12345)
+    assert same(r, precise(*a, f.fr, 200)) > 0.95
     # short, all three kinds: the bench repeats it for the resets
     r = f.frame("short", (-one, fix(-0.5)), (one // 2, 0), (0, one // 4), (5, 5), 6)
     assert {k for k, _ in r} == {0, 1, 2}
