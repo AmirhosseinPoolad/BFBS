@@ -1,0 +1,7 @@
+# Generated demo outputs (re-create with ./demos/run_demos.sh)
+*.bmp
+*.png
+*.gif
+*.wav
+*.csv
+*.bin

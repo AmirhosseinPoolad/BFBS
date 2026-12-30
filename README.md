@@ -1,8 +1,14 @@
+![gpu_tile_raster_pipe orbiting camera](assets/gpu_camera_orbit.gif) ![mesh_skinning into gpu_tile_raster_pipe](assets/skinned_mesh_gpu.gif)
+
 # BFBS
 
 An LLM-grown suite of real, portable Verilog/SystemVerilog RTL benchmarks for FPGA CAD research. Pick a count of new benchmarks and let an agent (`agy`, `codex`, or `claude`) iteratively add designs, guided by Vendi-score diversity, verified in simulation, and synthesized through a generic Yosys 6-LUT flow (no place & route).
 
 See [BENCHMARKS.md](BENCHMARKS.md) (or [benchmarks.csv](benchmarks.csv)) for the current suite, netlist stats, and diversity metrics.
+
+## RTL Simulation Demos
+
+Real circuits simulated directly in Icarus Verilog (`iverilog`/`vvp`)—see [demos/README.md](demos/README.md) and [`demos/run_demos.sh`](demos/run_demos.sh) to reproduce all 8 visual/audio demos locally.
 
 ## Requirements
 
@@ -33,6 +39,8 @@ python3 scripts/diversity.py          # report Vendi diversity score
 
 ```
 benchmarks/<name>/     RTL (<name>.v|.sv), tb_<name>.v|.sv, meta.json, results.json
+demos/                 run_demos.sh, make_gallery.py, and docs for tangible RTL demos
+assets/                Committed demo preview GIFs rendered directly from RTL simulation
 scripts/               sim, synth, table generation, diversity scoring, start.sh
 AGENTS.md              Workflow and design rules (CLAUDE.md symlinks here)
 .agents/skills/        grow-benches skill (agy, codex)
