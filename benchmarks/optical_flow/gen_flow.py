@@ -7,7 +7,8 @@ differences of cumulative sums in 64-bit integers; brute() repeats single pixels
 Writes <case>.hex, one 32-bit word per line:
   number of frames, then per frame: cfg_eig_min, W*H pixels, and from the second frame on W*H results
   {eol, sof, ok, v[9:0], u[9:0]}; last word: number of words before it ^ 0xE0F0E0F0.
-big.hex holds one checksum per line for the default size; the bench makes those pictures by itself (big_picture).
+big.hex holds one checksum per line for the default size; the bench makes those pictures by itself (big_picture). The last
+START_LINES checksums belong to the short run, whose two pictures are pictures 0 and 1 with parts exchanged.
 """
 import os, sys
 import numpy as np
@@ -167,14 +168,27 @@ def pictures(rng, w, h, r):
     return F
 
 
+def single_bits(w, h):
+    """27 more frames: thresholds 0, 2^0, 2^1 .. 2^25, one bit each. The picture before the one with 2^k is noise of a strength that
+    puts smaller eigenvalues of 3x3 windows on both sides of 2^k up to 2^17; the larger thresholds are above all of them."""
+    rng = np.random.default_rng(77)
+    F = []
+    for k in range(27):
+        a = max(1, round(1.5 * 2 ** (k / 2)))
+        base = 0 if a > 64 else 100 + 3 * (k % 2)                   # weak pictures: a change of brightness makes the flow visible
+        pic = base + rng.integers(0, a + 1, (h, w)) if a < 256 else 255 * rng.integers(0, 2, (h, w))
+        F.append((0 if k == 0 else 1 << (k - 1), pic))
+    return F
+
+
 cover = {}
 
 
-def write_case(name, w, h, r, iters, seed, pick=None):
+def write_case(name, w, h, r, iters, seed, bits=False):
     rng = np.random.default_rng(seed)
     F = pictures(rng, w, h, r)
-    if pick:
-        F = [F[i] for i in pick]
+    if bits:
+        F += single_bits(w, h)
     words = [len(F)]
     st = cover.setdefault(name, dict.fromkeys(("sat", "out", "bad", "late", "edge", "neg8", "pos7", "maxA", "maxP", "maxT"), 0))
     for n, (tau, pic) in enumerate(F):
@@ -190,6 +204,9 @@ def write_case(name, w, h, r, iters, seed, pick=None):
                 tau = int(max(A, C_)) if tau == -3 else int(min(A, C_)) + (tau == -2)
             tr = []
             u, v, ok = flow(prev, pic, r, iters, tau, tr)
+            if bits and n > len(F) - 27:                             # the one bit of the threshold decides many pixels
+                ok0 = flow(prev, pic, r, iters, 0)[2]
+                assert tau == 1 << (n - len(F) + 26) and (ok0 & ~ok).sum() >= 8 and (tau > 1 << 16 or ok.sum() >= 4)
             if mark is not None:
                 assert tr[0]["good"][h // 2, w // 2] == mark
                 st["edge"] += 1
@@ -232,17 +249,23 @@ def big_picture(w, h, f):
     return (p + ((xx * yy + xx * 7 + f * 3) & 3)).clip(0, 255)
 
 
+START_LINES = 12
+
+
 def write_big(w=1920, h=1080, r=7, iters=3, frames=3, tau=20000):
     pics = [big_picture(w, h, f) for f in range(frames)]
     words = [frames, tau]
-    for n in range(1, frames):
-        u, v, ok = flow(pics[n - 1], pics[n], r, iters, tau)
+    yy, xx = np.mgrid[0:h, 0:w]                                     # short run: flow to the lower left, to the upper right in the
+    left = (xx < w // 2) | ((xx >= w - 120) & (yy >= 12))           # right half, and at the right edge both, above and below line 12
+    pairs = [(pics[n - 1], pics[n]) for n in range(1, frames)] + [(np.where(left, pics[0], pics[1]), np.where(left, pics[1], pics[0]))]
+    for n, (prev, cur) in enumerate(pairs, 1):
+        u, v, ok = flow(prev, cur, r, iters, tau)
         yy, xx = np.mgrid[0:h, 0:w]
         res = ((xx == w - 1) << 22) | (((xx == 0) & (yy == 0)) << 21) | (ok.astype(np.int64) << 20) | ((v & 1023) << 10) | (u & 1023)
         s = np.zeros(h, dtype=np.uint64)
         for x in range(w):
             s = ((s * np.uint64(16777619)) & np.uint64(0xFFFFFFFF)) ^ res[:, x].astype(np.uint64)
-        words += [int(z) for z in s]
+        words += [int(z) for z in (s if n < frames else s[:START_LINES])]
         print("big frame", n, "ok %.2f" % ok.mean(), "u", u.min(), u.max(), "v", v.min(), v.max())
     words.append(len(words) ^ 0xE0F0E0F0)
     with open(os.path.join(OUT, "big.hex"), "w") as f:
@@ -267,7 +290,7 @@ if __name__ == "__main__":
     accuracy()
     write_case("mid", 40, 32, 2, 3, 1)
     write_case("wide", 33, 27, 7, 2, 2)
-    write_case("one", 16, 16, 1, 1, 3)
-    write_case("two", 16, 16, 1, 2, 6)
+    write_case("one", 16, 16, 1, 1, 3, bits=True)
+    write_case("two", 16, 16, 1, 2, 6, bits=True)
     write_case("tiny", 16, 17, 1, 4, 5)
     write_big()
