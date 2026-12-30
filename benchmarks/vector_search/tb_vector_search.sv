@@ -4,6 +4,9 @@
 // scores every slot of the lists from the elements it was given (sum of products, or sum of squared differences) and picks the best ones by
 // repeated search for the minimum. All ready and valid outputs and all data are compared in every clock, so the order of
 // searches and insertions and the documented times are checked too. gen_vs.py supplies clustered vectors with an index and the answers.
+// The default run takes every test, with fewer random indexes. At the default size most of its vectors are copied into the memories, and
+// the clearing and the scans of the whole memory step over the rows between the first and the last 16. +extended runs the long selection,
+// in which everything goes through the ports and no row is left out.
 `timescale 1ns/1ps
 
 module vs_env #(
@@ -20,6 +23,7 @@ module vs_env #(
     localparam int EB  = $clog2(E);
     localparam int FIX = E + K + $clog2(W) + EB + 7;        // clocks after the last address until the first result
     localparam int G   = W/4;
+    localparam int LB  = $clog2(NL);
 
     logic        rst = 0, cfg_valid = 0, cfg_ready, cfg_we = 0, cfg_rvalid, l_valid = 0, l_ready, q_valid = 0, q_ready, m_valid, m_ready = 0, m_hit, m_last;
     logic [16:0] cfg_addr = 0;
@@ -33,6 +37,7 @@ module vs_env #(
     task automatic err(input string s);
         errors++;
         if (errors <= 20) $display("env %0d @%0t ERROR %s", ID, $time, s);
+        if (errors == 1000) begin $display("FAIL: env %0d stopped after 1000 errors", ID); $finish; end
     endtask
 
     // ---------------------------------------------------------------- model state
@@ -622,6 +627,156 @@ module vs_env #(
         drain();
     endtask
 
+    // shortcuts for the default size: vectors copied into rows pr0 .. pr0+pnr-1, live bits of the rows between cleared
+    int   pr0 = 0, pnr = 0;
+    event ev_put, ev_wipe;
+    genvar ge, gg;
+    generate for (ge = 0; ge < E; ge = ge + 1) begin : g_put
+        for (gg = 0; gg < G; gg = gg + 1) begin : g_w
+            always @(ev_put) for (int a = pr0*(beats + 1); a < (pr0 + pnr)*(beats + 1); a++)
+                for (int i = 0; i < 4; i++) dut.g_eng[ge].eng.g_mem[gg].mem[a][16*i +: 16] = mx[(a*E + ge)*W + 4*gg + i];
+        end
+        longint l2;
+        always @(ev_put) for (int r = pr0; r < pr0 + pnr; r++) begin
+            l2 = 0;
+            for (int j = 0; j < W*(beats + 1); j++) l2 = l2 + longint'(mx[ex(r*E + ge, j)]) * longint'(mx[ex(r*E + ge, j)]);
+            dut.g_eng[ge].eng.slots[r] = {live[r*E + ge], tag[r*E + ge], l2[30 + $clog2(W*CM) : 0]};
+        end
+        always @(ev_wipe) for (int r = 16; r < AD - 16; r++) dut.g_eng[ge].eng.slots[r] = '0;
+    end endgenerate
+    task automatic put_rows(input int r0, input int nr, input int kind);
+        logic [63:0] d;
+        for (int s = r0*E; s < (r0 + nr)*E; s++) begin
+            live[s] = 1; tag[s] = $urandom;
+            for (int j = 0; j < W*(beats + 1); j += 4) begin
+                d = elems(kind, 0);
+                for (int i = 0; i < 4; i++) mx[ex(s, j + i)] = d[16*i +: 16];
+            end
+        end
+        pr0 = r0; pnr = nr;
+        ->ev_put;
+        @(negedge clk);
+    endtask
+    // the clearing goes on with the last 16 rows after the first 16
+    task automatic skip_clear();
+        while (!(dut.state == 0 && dut.swp == 16)) @(negedge clk);
+        ->ev_wipe;
+        dut.swp = AD - 16;
+        tidle = tidle - (AD - 32);
+        @(negedge clk);
+    endtask
+    // the same for a scan of the whole memory with one clock per row; no vector is live in the rows between
+    task automatic skip_scan();
+        while (!(dut.state == 7 && dut.srow == 16)) @(negedge clk);
+        dut.srow = dut.srow + (AD - 32); dut.sa = dut.sa + (AD - 32); dut.left = dut.left - (AD - 32);
+        tv = tv - (AD - 32);
+        @(negedge clk);
+    endtask
+    task automatic scan_all(input int l, input logic l2);
+        fork
+            query(l, K, 1, 0, 0, l2, 0, 0);
+            skip_scan();
+        join
+    endtask
+
+    // full size, short form
+    task automatic full_brief();
+        int rows, b, n;
+        repeat (3) @(negedge clk);
+        pulse_rst();
+        skip_clear();
+        for (int i = 0; i < 4; i++) host(0, i, 0);
+        host(1, 1, AD); host(0, 1, 0);
+        for (int i = 0; i <= LB; i++) list((1 << i) - 1, 77*i, i + 1);
+        for (int i = 0; i <= LB; i++) host(0, 65536 + (1 << i) - 1, 0);
+        for (int i = 0; i < LB; i++) host(1, 65536 + (1 << i), $urandom);
+        for (int i = 0; i < LB; i++) host(0, 65536 + (1 << i), 0);
+        host(1, 1, AD - 1); host(0, 1, 0);
+        // 128 elements, two rows of centroids; the lists 0 .. 31 lie at both ends of the memory and in rows with one bit of the number set
+        host(1, 0, 1); host(1, 1, 2);
+        rows = AD/2;
+        for (int l = 0; l < 32; l++) begin
+            b = (l < 8) ? 2 + l : (l < 17) ? 16 << (l - 8) : (l < 24) ? rows - 1 - l % 4 : 2 + l % 5;
+            n = (l < 17) ? 1 : 1 + l % 2;
+            list(l, b, (l == 5) ? 0 : n);
+        end
+        put_rows(0, 10, 0);
+        for (int i = 0; i < 9; i++) put_rows(16 << i, 1, 0);
+        put_rows(rows - 4, 4, 0);
+        p_ready = 40;
+        fork
+            begin
+                query(0, K, K, 0, 0, 1, 1, 0);                      // every list
+                query(17 + $urandom % 4, K, 1, 0, 8'h01, 0, 0, 0);
+            end
+            begin
+                insert(E*rows - 1, $urandom, 0); remove(3); insert(2*E + 5, $urandom, 0); insert(E*(rows - 2) + 8, $urandom, 0);
+                remove(E*rows - 2);
+            end
+        join
+        drain();
+        p_ready = 100;
+        // 1024 elements: the largest scores, with one vector that came through the port
+        host(1, 2, 0); skip_clear();
+        host(1, 0, CM - 1); list(0, 0, 2);
+        put_rows(0, 1, 3);
+        insert(E + 9, 0, 2);
+        query(0, K, 1, 0, 0, 1, 0, 2);
+        query(0, K, 1, 0, 0, 0, 0, 2);
+        drain();
+        checks++;
+        if (smax != longint'(W*CM)*65535*65535 || smin != -(longint'(W*CM) << 30)) err("the extreme scores did not occur");
+        // 64 elements: the whole memory, then a reset during such a scan; the old vectors must not be found
+        host(1, 2, 0); skip_clear();
+        host(1, 0, 0); list(NL - 1, 0, AD); list(NL - 2, 1, AD - 1);
+        // all K = 32 results from one engine, which needs every cell of its chain
+        for (int i = 0; i < 32; i++) begin
+            n = ((i < 16) ? i : AD - 32 + i)*E + 5;
+            live[n] = 1; tag[n] = $urandom;
+            for (int j = 0; j < W; j++) mx[ex(n, j)] = $urandom;
+        end
+        pr0 = 0;       pnr = 16; ->ev_put; @(negedge clk);
+        pr0 = AD - 16; pnr = 16; ->ev_put; @(negedge clk);
+        scan_all(NL - 1, 1);
+        drain();
+        // one more vector in every engine, each in another row; none of them may be left after the reset below
+        for (int i = 0; i < 16; i++) insert(((i % 2) ? AD - 1 - i : i)*E + i % E, $urandom, 0);
+        scan_all(NL - 2, 0);                                        // all rows but the first
+        drain();
+        query(NL - 1, K, 1, 0, 0, 1, 0, 0);
+        while (!act) @(negedge clk);
+        repeat (40) @(negedge clk);
+        pulse_rst();
+        skip_clear();
+        insert(E*AD - 7, 0, 0); insert(4, 0, 0);
+        scan_all(NL - 1, 1);
+        drain();
+        // index with centroids up to row 63: the lists 21, 53, .. 1013 have every pattern in the upper five bits of the number, so a
+        // wrong bit names another list of the set; one row each, from the last row of the memory downwards, with many equal scores
+        host(1, 2, 0); skip_clear();
+        host(1, 1, NL/E);
+        for (int i = 0; i < 32; i++) begin
+            n = 32*i + 21;
+            live[n] = 1; tag[n] = $urandom;
+            for (int j = 0; j < W; j++) mx[ex(n, j)] = int'($urandom % 3) - 1;
+            list(n, AD - 1 - 511*i, 1);
+        end
+        pr0 = 0; pnr = NL/E; ->ev_put; @(negedge clk);
+        for (int i = 0; i < 32; i++) put_rows(AD - 1 - 511*i, 1, 1);
+        query(0, K, K, 0, 0, 0, 1, 5);
+        drain();
+        host(1, 1, NL/E - 1);                                       // without the last centroid
+        query(0, 20, 5, 8'h02, 8'h02, 1, 1, 0);
+        drain();
+        // 1024 random elements in the last rows, one vector through the port
+        host(1, 2, 0); skip_clear();
+        host(1, 0, CM - 1); list(NL/2 + 1, AD/CM - 2, 2);
+        put_rows(AD/CM - 2, 2, 0);
+        insert(E*(AD/CM - 1) + 7, 0, 0);
+        query(NL/2 + 1, K, 1, 0, 0, 1, 0, 0);
+        drain();
+    endtask
+
     task automatic report(input int cov);
         drain();
         repeat (6) @(negedge clk);
@@ -657,51 +812,55 @@ module tb_vector_search;
     endtask
 
     int checks, errors;
+    bit extended;
     initial begin
+        extended = $test$plusargs("extended");
         e1.start_up();
-        e1.random_runs(30, 12);
+        e1.random_runs(extended ? 30 : 8, 12);
         e1.extremes();
         e1.corners();
         e1.reset_sweep(240, 1);
         e1.reset_writes();
         e1.reset_reads();
         e1.reset_regs();
-        e1.held_writes(256);
+        e1.held_writes(extended ? 256 : 96);
         e1.report(1);
 
         sw(6'b000010);
         e2.start_up();
-        e2.random_runs(20, 12);
+        e2.random_runs(extended ? 20 : 6, 12);
         e2.extremes();
         e2.corners();
-        e2.reset_sweep(120, 1);
-        e2.held_writes(128);
+        e2.reset_sweep(120, extended ? 1 : 3);
+        e2.held_writes(extended ? 128 : 32);
         e2.report(1);
 
         sw(6'b000100);
         e3.start_up();
         e3.reference();
-        e3.random_runs(8, 10);
+        e3.random_runs(extended ? 8 : 2, extended ? 10 : 4);
         e3.extremes();
         e3.report(0);
 
         sw(6'b010000);
         e5.start_up();
-        e5.random_runs(12, 10);
+        e5.random_runs(extended ? 12 : 1, extended ? 10 : 4);
         e5.extremes();
         e5.corners();
-        e5.held_writes(64);
+        e5.held_writes(extended ? 64 : 4);
         e5.report(0);
 
         sw(6'b100000);
         e6.start_up();
-        e6.random_runs(40, 10);
+        e6.random_runs(extended ? 40 : 5, 10);
         e6.extremes();
         e6.report(0);
 
         sw(6'b001000);
-        e4.start_up();
-        e4.full_size();
+        if (extended) begin
+            e4.start_up();
+            e4.full_size();
+        end else e4.full_brief();
         e4.report(0);
 
         checks = e1.checks + e2.checks + e3.checks + e4.checks + e5.checks + e6.checks;
