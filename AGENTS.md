@@ -56,9 +56,17 @@ large >1M-atom designs).
 8. Run `python3 scripts/make_table.py` to regenerate the tables and diversity report.
 9. Commit the finished benchmark (and regenerated tables) to the branch (do not add any
    `Co-Authored-By` tags).
+10. **Comprehensive branch review:** Before pushing and opening a PR, audit every benchmark added
+    on the branch against the quality, realism, and anti-gaming rules below—checking for
+    artificially large or replicated designs, wrong/broken math or protocol implementations,
+    unrealistic workloads or bitwidths, structural similarity/cloning against other benchmarks in
+    the branch or `master`, metric-gaming constructs, and weak or tautological testbenches. Fix
+    defective benchmarks (re-running `scripts/sim.sh` and `scripts/synth.sh`), drop any that fail
+    review (closing their GitHub issues as not planned), re-run `python3 scripts/make_table.py`,
+    and commit the cleanup.
 
-When all benchmarks are done, push the branch and open a PR against `master` (`gh pr create`),
-including `Closes #<issue>` for each benchmark's issue so they stay open until merged.
+When all benchmarks pass review, push the branch and open a PR against `master` (`gh pr create`),
+including `Closes #<issue>` for each retained benchmark's issue so they stay open until merged.
 
 ## Diversity & atom-counting knobs
 
@@ -71,3 +79,45 @@ including `Closes #<issue>` for each benchmark's issue so they stay open until m
   - Inferred memory (`$mem_v2`) = 1 RAM slice per data bit per 2048-deep chunk.
   - `$alu` (`+`, `-`, comparisons) = 1 adder atom per output bit.
   - Remaining logic maps to 6-LUTs and plain DFFs (enables/resets folded into LUTs).
+
+## Quality, realism & anti-gaming rules
+
+- **Physical FPGA resource envelopes:** Keep total on-chip inferred SRAM within real flagship FPGA
+  capacity (≤ ~50 MB total bits / ≤ ~200k full-depth RAM slices) and multipliers within real DSP
+  budgets (≤ ~12k multipliers). Do not wrap a small datapath in oversized BRAMs just to inflate
+  atoms (RAM slices should not dominate > ~85% of atoms unless the circuit is genuinely a frame
+  buffer or large-table lookup), and keep host-load cycles proportionate to compute (avoid feeding
+  hundreds of wide engines through a single 6–8 bit serial shift port requiring $10^7$–$10^9$ load
+  cycles).
+- **Prefer large, heterogeneous systems over replicated arrays:** Reach large atom counts
+  (100k–10M) through genuine architectural richness—multi-stage pipelines, control/data interaction,
+  heterogeneous subsystems, arbitration, caches/FIFOs, and memory hierarchies—rather than stamping
+  out hundreds of identical copies of a small PE or dot-product kernel in a flat array. Replicated
+  arrays are appropriate only when the workload genuinely needs parallel lanes that interact
+  meaningfully (e.g., systolic dataflow, stencils, torus/NoC messaging, shared scheduling, or merged
+  aggregation)—not embarrassingly parallel clones wired only to a broadcast input and readout mux.
+- **Algorithmic authenticity & no reskinned clones:** Verify the underlying computation is
+  structurally distinct from existing benchmarks before starting; do not copy-paste an existing BRAM
+  dot-product/argmax harness, N×N broadcast crosspoint mux, or flat GEMV template under a new domain
+  label. Implement the real core math and protocol semantics (e.g., full 4-multiply complex math,
+  authentic framing/CRC/widths for protocols, real iterative/statistical solvers rather than single
+  dot products), and never substitute PRNG/hash-generated hardcoded constants for real public keys,
+  filter tables, or codec matrices.
+- **Domain-realistic bitwidths & precision:** Use operand and accumulator widths appropriate for the
+  application (e.g., ≥12–16b for audio, medical imaging, scientific/physics telemetry, and sensors;
+  exact protocol widths for DMX/MIDI/video). Do not shrink multipliers to 6-bit solely to pack more
+  `$mul` atoms, and size accumulators to prevent silent wraparound over realistic run lengths.
+- **No metric-gaming constructs:**
+  - Never add fake bitwise-XOR anti-pruning outputs (e.g., `bbox_xor`, `energy_xor`,
+    `frobenius_xor`) or discard $N-1$ of $N$ replicated outputs just to keep clones alive.
+  - Never graft a single unpipelined combinational divider/`isqrt` onto a slow readout path solely
+    to inflate `logic_depth`, or leave purely feedforward multi-stage datapaths (e.g., 8+ cascaded
+    multipliers or multiple sequential dividers) unpipelined.
+  - Reuse existing coarse `domain` names from `benchmarks.csv` whenever applicable rather than
+    inventing one-off micro-domain strings to game the Vendi `domain` axis.
+- **Testbench rigor & independent golden references:** Verify against an independent mathematical or
+  algorithmic reference (e.g., double-precision physics/float equations, `A * A^-1 ≈ I`, standard
+  test vectors) rather than copying the RTL's bit-level shifts/LUTs. When shrinking parameters for
+  fast simulation, still exercise every `generate` branch synthesized at default parameters
+  (multi-group readout muxes, width-dependent branches, accumulator growth, overflow/boundary cases)
+  and keep `scripts/sim.sh` fast.

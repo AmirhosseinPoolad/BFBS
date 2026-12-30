@@ -1,0 +1,8 @@
+{
+  "name": "ssm_mamba_scan",
+  "domain": "Machine learning",
+  "language": "Verilog",
+  "description": "Selective State-Space Model (Mamba/S6) parallel associative Kogge-Stone prefix-scan accelerator with causal depthwise 1D conv, PWL BRAM Exp/SiLU LUTs, ZOH discretization, cross-chunk state checkpointing, and gated readout in Q4.12",
+  "verified": true,
+  "notes": "Verified at SEQ_LEN=16, D_MODEL=4, N_STATE=4 (4-stage Kogge-Stone prefix scan, 2-pass scheduling) against independent double-precision sequential Mamba recurrence across 32-token 2-chunk streaming, exponential impulse decay physics, and reset_state isolation"
+}

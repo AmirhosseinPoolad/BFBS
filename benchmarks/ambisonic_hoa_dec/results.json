@@ -1,0 +1,22 @@
+{
+ "name": "ambisonic_hoa_dec",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 12,
+ "atoms": 46701,
+ "luts": 12910,
+ "ffs": 10608,
+ "adders": 18723,
+ "mults": 262,
+ "ram_slices": 4088,
+ "ios": 110,
+ "atoms_no_io": 46591,
+ "nets": 58283,
+ "avg_fanout": 2.0,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 64,
+  "$not": 14
+ }
+}

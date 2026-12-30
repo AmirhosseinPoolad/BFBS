@@ -1,0 +1,22 @@
+{
+ "name": "lidar_pointpillars",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 647,
+ "atoms": 1448507,
+ "luts": 431884,
+ "ffs": 732462,
+ "adders": 270734,
+ "mults": 8963,
+ "ram_slices": 4322,
+ "ios": 142,
+ "atoms_no_io": 1448365,
+ "nets": 1806509,
+ "avg_fanout": 2.5,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1202,
+  "$scopeinfo": 242
+ }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "ebpf_xdp_cluster",
+  "domain": "Network security",
+  "language": "Verilog",
+  "description": "16-core pipelined 64-bit eBPF/XDP packet-processing cluster (ALU64/ALU32, BPF_END TO_LE/TO_BE, JMP64, unaligned LDX/ST/STX, map/csum helpers, fault-to-XDP_ABORTED on unsupported opcodes) sharing an arbitrated 4-bank 4-way set-associative hardware BPF hash map with atomic flow accounting",
+  "verified": true,
+  "notes": "Verified at default N_CORES=16 against independent SW eBPF VM, golden pLRU hash map, and RFC 1071 IPv4 checksum reference across ISA unit tests (including BPF_JSGE and BPF_END TO_LE/TO_BE), full 4-way left/right tree-pLRU eviction, illegal-opcode XDP_ABORTED fault tests (DIV, MOD, JMP32, LD_IMM64, ATOMIC, bad BPF_END/helper), and 48 concurrent XDP firewall/rate-limit/header-rewrite packets"
+}

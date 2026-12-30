@@ -1,0 +1,22 @@
+{
+ "name": "ssm_mamba_scan",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 419,
+ "atoms": 903625,
+ "luts": 202409,
+ "ffs": 517317,
+ "adders": 172182,
+ "mults": 8552,
+ "ram_slices": 3104,
+ "ios": 61,
+ "atoms_no_io": 903564,
+ "nets": 1079625,
+ "avg_fanout": 2.4,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 64,
+  "$scopeinfo": 4304
+ }
+}

@@ -1,0 +1,21 @@
+{
+ "name": "bt2020_chroma422",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1,
+ "atoms": 3562,
+ "luts": 1611,
+ "ffs": 1323,
+ "adders": 509,
+ "mults": 20,
+ "ram_slices": 0,
+ "ios": 99,
+ "atoms_no_io": 3463,
+ "nets": 4621,
+ "avg_fanout": 2.2,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 12
+ }
+}

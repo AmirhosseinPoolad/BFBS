@@ -1,0 +1,23 @@
+{
+ "name": "trinomial_am_option",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 323,
+ "atoms": 939443,
+ "luts": 210589,
+ "ffs": 512327,
+ "adders": 204107,
+ "mults": 6144,
+ "ram_slices": 6144,
+ "ios": 132,
+ "atoms_no_io": 939311,
+ "nets": 1536861,
+ "avg_fanout": 1.9,
+ "logic_depth": 9,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 4691,
+  "$not": 1,
+  "$scopeinfo": 32
+ }
+}

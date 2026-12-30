@@ -1,0 +1,23 @@
+{
+ "name": "benes_perm_fabric",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 118,
+ "atoms": 157581,
+ "luts": 85148,
+ "ffs": 58058,
+ "adders": 4851,
+ "mults": 0,
+ "ram_slices": 9280,
+ "ios": 244,
+ "atoms_no_io": 157337,
+ "nets": 158752,
+ "avg_fanout": 2.7,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 128,
+  "$not": 1,
+  "$scopeinfo": 492
+ }
+}

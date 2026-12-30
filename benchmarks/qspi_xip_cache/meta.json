@@ -1,0 +1,8 @@
+{
+  "name": "qspi_xip_cache",
+  "domain": "Storage",
+  "language": "Verilog",
+  "description": "Quad-SPI NOR Flash Execute-in-Place (XIP) controller with 2-way set-associative BRAM read cache, 1-1-1/1-1-4/1-4-4 protocol engine, Continuous Read Mode (0xA5), and automated WREN/WIP program-erase sequencer",
+  "verified": true,
+  "notes": "Verified against behavioral JEDEC QSPI NOR flash model and golden shadow memory across 1-4-4 CRM opcode skipping, 2-way LRU eviction, 1-1-4 mode switch, bypass reads, sector erase, unaligned cross-line page program, WIP polling, and selective/full cache invalidation"
+}

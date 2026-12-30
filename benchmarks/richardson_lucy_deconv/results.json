@@ -1,0 +1,22 @@
+{
+ "name": "richardson_lucy_deconv",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 108,
+ "atoms": 303624,
+ "luts": 41665,
+ "ffs": 161170,
+ "adders": 93222,
+ "mults": 2608,
+ "ram_slices": 4864,
+ "ios": 95,
+ "atoms_no_io": 303529,
+ "nets": 391270,
+ "avg_fanout": 2.0,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 106,
+  "$scopeinfo": 83
+ }
+}

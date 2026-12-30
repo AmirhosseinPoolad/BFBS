@@ -1,0 +1,21 @@
+{
+ "name": "db_sort_merge_join",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 35,
+ "atoms": 84022,
+ "luts": 44728,
+ "ffs": 22515,
+ "adders": 8331,
+ "mults": 0,
+ "ram_slices": 8256,
+ "ios": 192,
+ "atoms_no_io": 83830,
+ "nets": 82928,
+ "avg_fanout": 3.2,
+ "logic_depth": 9,
+ "comb_loops": false,
+ "other_cells": {
+  "$scopeinfo": 258
+ }
+}

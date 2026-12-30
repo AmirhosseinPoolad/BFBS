@@ -1,0 +1,8 @@
+{
+  "name": "bike_qcmdpc_dec",
+  "domain": "Post-quantum cryptography",
+  "language": "Verilog",
+  "description": "NIST Round-4 BIKE Black-Gray-Flip (BGF) QC-MDPC bit-flipping decoder over F_2[X]/(X^1021 - 1) with d_v=15, 64-bit parallel UPC evaluation, 15 pipelined modulo-1021 cyclic right/left barrel rotators, pipelined 1021-bit syndrome weight and shift-add affine threshold engine, and hardware syndrome encoder",
+  "verified": true,
+  "notes": "Verified at full default R=1021, DV=15, PAR=64 against independent F_2[X]/(X^1021-1) golden encoder & BGF decoder across hardware encode check, t=32 and t=44 BGF bit-exact error recovery, zero-error fast path, and t=180 over-capacity clean termination"
+}
