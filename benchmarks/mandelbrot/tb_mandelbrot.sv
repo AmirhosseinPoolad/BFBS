@@ -5,9 +5,18 @@
 // Passes: full speed; stalls, slow register writes and start pulses that must be ignored; one-clock resets at every offset of
 // a short frame, with the output open and with it blocked, each followed at once by the complete frame; writes to every register
 // and palette entry in the clock of a reset; palette writes during a frame.
+// No unit may stand idle while a pixel waits: the limit for the clocks of a frame is the shared work plus one longest pixel plus
+// latency, whatever the order of the pixels. With 30 units the frame must also keep up with a plan that gives the pixels in raster
+// order to the slots that are free first.
 // Last a row and a column of 4096 pixels, whose results are known without the model.
+// FULL_SUITE = 0 (default): 2 limbs with 2 units, 3 with 5, 4 with 2 and the default 4 with 30, each with the frames below a limit on
+// the clocks they need (CLK0 at full speed, CLK1 with stalls) and up to two chosen ones (KEEP, KEEP2: overview, small deep frame; with 30
+// units the frame that fills them all and one of 256 quick pixels), resets at every STEP_R-th offset; row and column with 2 limbs only.
+// SPARSE = 1 leaves out writes that the next frame drawn does not need.
+// FULL_SUITE = 1: 2/2, 3/5 and 4/30 with all frames and all offsets.
 `timescale 1ns/1ps
-module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 30000) (
+module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 31000,
+    STEP_R = 1, CLK0 = 1 << 30, CLK1 = 1 << 30, KEEP = -1, KEEP2 = -1, LINES = 1, MINK = 100, SPARSE = 0) (
     input  logic go,
     output logic done,
     output int   errs, checks
@@ -32,7 +41,7 @@ module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 30000) 
     logic seen [0:MAXV-1];
     int   t_start = 0, t_first = 0, t_last = 0, frame = 0;
     int   kinds [0:3];
-    int   nheld = 0;
+    int   nheld = 0, fullest = 0;                       // stalled clocks; most pixels between scan and colour
     logic held = 0;
     logic flat = 0;                                     // the palette was filled with one colour while the output was blocked
     localparam logic [23:0] FLAT = 24'h5A3CC3;
@@ -65,6 +74,7 @@ module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 30000) 
                 if (ov !== hv) fail("output changed while stalled");
             end
             held = out_valid && !out_ready; hv = ov;
+            if (int'(dut.flying) > fullest) fullest = int'(dut.flying);
             if (out_valid && out_ready) begin
                 checks = checks + 1;
                 idx = int'(out_y) * xs + int'(out_x);
@@ -100,14 +110,27 @@ module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 30000) 
 
     int nx = 1, ny = 1;                                 // size in the registers
     logic [31:0] regs [32'h20:32'h24];                  // last value written to each
+    logic [31:0] cur [0:2047], next [0:2047];           // every address: last value written, value for the next frame drawn
+    logic        known [0:2047], due [0:2047];
     task automatic write(input logic [63:0] w);
         while (int'($urandom_range(99)) < pgap) begin
             cfg_addr = 11'($urandom); cfg_data = $urandom; @(posedge clk); #1;
         end
         cfg_we = 1; cfg_addr = w[42:32]; cfg_data = w[31:0];
         if (w[42:32] == 11'h21) begin nx = int'(w[11:0]) + 1; ny = int'(w[23:12]) + 1; end
+        cur[w[42:32]] = w[31:0]; known[w[42:32]] = 1;
         if (w[42:32] >= 11'h20 && w[42:32] <= 11'h24) regs[int'(w[42:32])] = w[31:0];
         @(posedge clk); #1 cfg_we = 0;
+    endtask
+    // writes between two frames: at once, or (SPARSE) the last value of each address before the next frame, if it is a new one
+    task automatic put(input logic [63:0] w);
+        if (SPARSE == 0) write(w); else begin next[w[42:32]] = w[31:0]; due[w[42:32]] = 1; end
+    endtask
+    task automatic flush;
+        for (int i = 0; i < 2048; i++) if (due[i]) begin
+            due[i] = 0;
+            if (!known[i] || next[i] !== cur[i]) write({21'd0, 11'(i), next[i]});
+        end
     endtask
     // the complement, then the value itself in the clock of a reset
     task automatic write_rst(input logic [10:0] a, input logic [31:0] d);
@@ -154,13 +177,17 @@ module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 30000) 
         p = base + npix;
     endtask
 
-    int n = 0, body, q, ones = 0, fast = 0, share;
+    int n = 0, body, q, ones = 0, fast = 0, share, most, pix, w1, skipped = 0;
+    int slot [0:9*UNITS-1];                             // when each slot is free again, clocks after the first pixel
+    int s0, plan;
+    logic more;
     logic [31:0] ln;
     string file;
     initial begin
         done = 0; errs = 0; checks = 0;
         for (int i = 0; i < 4; i++) kinds[i] = 0;
         for (int i = 0; i < MAXV; i++) mem[i] = '0;
+        for (int i = 0; i < 2048; i++) begin known[i] = 0; due[i] = 0; end
         wait (go);
         file = $sformatf("vec_%0d.hex", LIMBS);
         $readmemh(file, mem);
@@ -170,9 +197,10 @@ module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 30000) 
         for (int pass = 0; pass < 2; pass++) begin
             pstall = 0; pgap = pass == 0 ? 0 : 30; frame = 0; p = 0;
             while (p < n) begin
-                if (mem[p][63:60] == 4'hC) begin write(mem[p]); p++; end
+                if (mem[p][63:60] == 4'hC) begin put(mem[p]); p++; end
                 else begin
                     if (pass == 1) pstall = (frame % 3 == 0) ? 95 : (frame % 3 == 1) ? 50 : 10;
+                    flush;
                     run(1'b1);
                     if (pass == 0) begin
                         // clocks: exact for one pixel, a limit for the others
@@ -182,10 +210,26 @@ module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 30000) 
                             if (t_last - t_start != 9 * total + OVER)
                                 fail($sformatf("%0d clocks for %0d iterations, expected %0d", t_last - t_start, total, 9 * total + OVER));
                         end
+                        // no unit idle while a pixel waits: the shared work, then one longest pixel. OVER once for the way through
+                        // both chains, once for a waiting pixel that goes round until it meets an empty slot (UNITS + 8 clocks);
+                        // a finished pixel may keep its slot one more round
                         q = total / UNITS + 9 * longest + npix / 8 + 2 * OVER + (npix * 9) / UNITS;
                         // pixels enter one per clock and the last one still needs its own time, and nine clocks more
                         // if it finds the result register of its unit occupied
                         if (npix - 1 + 9 * (longest + 1) + OVER > q) q = npix - 1 + 9 * (longest + 1) + OVER;
+                        if (UNITS >= 30) begin
+                            // the plan, once OVER for the way through the chains, once for the search of a waiting pixel (as above)
+                            plan = 0;
+                            for (int i = 0; i < 9 * UNITS; i++) slot[i] = 0;
+                            for (int i = 0; i < npix; i++) begin
+                                s0 = i;                                 // the first ones find all slots empty
+                                if (i >= 9 * UNITS) begin s0 = 0; for (int j = 1; j < 9 * UNITS; j++) if (slot[j] < slot[s0]) s0 = j; end
+                                if (slot[s0] < i) slot[s0] = i;         // one pixel per clock comes in
+                                slot[s0] += 9 * (int'(mem[base+i][47:24]) + 1 - int'(skip));
+                                if (slot[s0] > plan) plan = slot[s0];
+                            end
+                            if (plan + 2 * OVER < q) q = plan + 2 * OVER;
+                        end
                         if (t_last - t_start > q) fail($sformatf("frame of %0d pixels, %0d iterations took %0d clocks, limit %0d", npix, total, t_last - t_start, q));
                         if (UNITS >= 30 && npix >= 200 && longest <= 4) begin
                             fast++;
@@ -193,15 +237,24 @@ module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 30000) 
                         end
                     end
                     frame++;
-                    if (pass == 1 && p < n && mem[p][63:60] == 4'hB) begin
-                        // frames too long to be repeated with stalls
-                        share = 0;
-                        for (int i = p + 1; i < n && mem[i][63:60] != 4'hB; i++) if (mem[i][63:60] == 4'hE) share += int'(mem[i][47:24]) - int'(mem[p][23:0]);
-                        if (share > HEAVY) begin
+                    // frames too long to be repeated with stalls, or for this selection; the last one is always drawn
+                    more = 1;
+                    while (more && p < n && mem[p][63:60] != 4'hE) if (mem[p][63:60] == 4'hC) begin put(mem[p]); p++; end else begin
+                        share = 0; most = 0; pix = 0; q = p + 1;
+                        while (q < n && mem[q][63:60] != 4'hB) begin
+                            if (mem[q][63:60] == 4'hE) begin
+                                w1 = int'(mem[q][47:24]) - int'(mem[p][23:0]);
+                                share += w1; pix++; if (w1 > most) most = w1;
+                            end
+                            q++;
+                        end
+                        more = q < n && ((pass == 1 && share > HEAVY) ||
+                                         (frame != KEEP && frame != KEEP2 || pass == 1) && pix + (share + pix) / UNITS + 9 * (most + 1) > (pass == 0 ? CLK0 : CLK1));
+                        if (more) begin
                             p++;
-                            while (p < n && mem[p][63:60] != 4'hE) begin write(mem[p]); p++; end
+                            while (p < n && mem[p][63:60] != 4'hE) begin put(mem[p]); p++; end
                             while (p < n && mem[p][63:60] == 4'hE) p++;
-                            frame++;
+                            frame++; skipped++;
                         end
                     end
                 end
@@ -210,7 +263,7 @@ module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 30000) 
         // one-clock resets in the last frame, which stays configured; the palette is left as it is too
         pgap = 0;
         body = base - 1;
-        for (int blocked = 0; blocked < 2; blocked++) for (int off = 0; off < SWEEP; off++) begin
+        for (int blocked = 0; blocked < 2; blocked++) for (int off = 0; off < SWEEP; off += STEP_R) begin
             p = body; frame = 1000 * (blocked + 1) + off;
             pstall = blocked ? 100 : 0;
             @(posedge clk); #1;
@@ -228,6 +281,7 @@ module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 30000) 
         write({21'd0, 11'(TOP), 32'd0});
         rst = 1; start = 1; cfg_we = 1; cfg_addr = 11'(TOP); cfg_data = CORNER[32*TOP +: 32]; @(posedge clk); #1 rst = 0; start = 0; cfg_we = 0;
         run(1'b0);
+        if (LINES != 0) begin
         // palette writes during a frame, while the output is blocked
         p = body; frame = 3000; pstall = 100;
         @(posedge clk); #1;
@@ -241,7 +295,6 @@ module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 30000) 
         join
         // longest row, longest column: Julia set, limit 0, |z| = 0, 1/128, 2/128 ... reaches 16 at pixel 2048. The palette still has one colour.
         pstall = 0; frame = 4000;
-        for (int i = 0; i < 1024; i++) write_rst(11'(1024 + i), {8'd0, FLAT});
         for (int r = 0; r < 6; r++) for (int k = 0; k < 4; k++)
             write({21'd0, 11'(4 * r + k), ((r == 2 || r == 4) && k == STEP / 32) ? 32'd1 << (STEP % 32) : 32'd0});
         write({21'd0, 11'h20, 32'd0});
@@ -250,28 +303,38 @@ module tb_core #(parameter int LIMBS = 4, UNITS = 30, SWEEP = 0, HEAVY = 30000) 
         for (int i = 0; i < 4096; i++) mem[n+2+i] = (i < 2048) ? {4'hE, 10'd0, 2'd1, 24'd0, INNER} : {4'hE, 10'd0, 2'd0, 24'd0, FLAT};
         for (int i = 0; i < 2; i++) begin
             write({21'd0, 11'h21, 8'd0, (i == 0) ? 24'h000FFF : 24'hFFF000});
+            // after the registers, so that a palette write that also changed one of them would show
+            if (i == 0) for (int j = 0; j < 1024; j++) write_rst(11'(1024 + j), {8'd0, FLAT});
             p = n + 1; frame = 4000 + i;
             run(1'b0);
             if (UNITS >= 30 && t_last - t_first > npix + 8) fail($sformatf("%0d clocks for %0d quick pixels", t_last - t_first + 1, npix));
         end
+        end
         repeat (200) @(posedge clk);
         #1;
-        if (ones < 5 || nheld < 100 || kinds[0] < 100 || kinds[1] < 100 || kinds[2] < 100 || (UNITS >= 30 && fast == 0)) fail("coverage");
-        $display("LIMBS=%0d UNITS=%0d: %0d words, %0d checks, %0d errors, escaped %0d, limit %0d, cycle %0d, clock %0d",
-                 LIMBS, UNITS, n, checks, errs, kinds[0], kinds[1], kinds[2], cyc);
+        if (ones < 5 || nheld < 100 || kinds[0] < MINK || kinds[1] < MINK || kinds[2] < MINK || (UNITS >= 30 && (fast == 0 || fullest <= 9 * UNITS))) fail("coverage");
+        $display("LIMBS=%0d UNITS=%0d: %0d words, %0d checks, %0d errors, escaped %0d, limit %0d, cycle %0d, stalled %0d, most under way %0d, %0d frames left out, clock %0d",
+                 LIMBS, UNITS, n, checks, errs, kinds[0], kinds[1], kinds[2], nheld, fullest, skipped, cyc);
         done = 1;
     end
 endmodule
 
-module tb_mandelbrot;
-    localparam int K = 3;
+module tb_mandelbrot #(parameter bit FULL_SUITE = 0);
+    localparam int K = FULL_SUITE ? 3 : 4;
     logic [K:0] go = 1;
     logic [K-1:0] done;
     int errs [K], checks [K];
     int e, c;
-    tb_core #(.LIMBS(2), .UNITS(2), .SWEEP(170)) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
-    tb_core #(.LIMBS(3), .UNITS(5), .SWEEP(110)) b (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
-    tb_core #(.LIMBS(4), .UNITS(30), .SWEEP(10)) d (.go(go[2]), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+    if (FULL_SUITE) begin : extended
+        tb_core #(.LIMBS(2), .UNITS(2), .SWEEP(170)) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+        tb_core #(.LIMBS(3), .UNITS(5), .SWEEP(110)) b (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+        tb_core #(.LIMBS(4), .UNITS(30), .SWEEP(10)) d (.go(go[2]), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+    end else begin : quick
+        tb_core #(.LIMBS(2), .UNITS(2), .SWEEP(170), .STEP_R(13), .CLK0(3000), .CLK1(400), .KEEP(6)) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+        tb_core #(.LIMBS(3), .UNITS(5), .SWEEP(110), .STEP_R(37), .CLK0(700), .CLK1(120), .LINES(0), .MINK(20), .SPARSE(1)) b (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+        tb_core #(.LIMBS(4), .UNITS(2), .SWEEP(110), .STEP_R(37), .CLK0(400), .CLK1(75), .KEEP(41), .LINES(0), .MINK(20), .SPARSE(1)) c (.go(go[2]), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+        tb_core #(.LIMBS(4), .UNITS(30), .SWEEP(10), .STEP_R(7), .CLK0(140), .CLK1(50), .KEEP(39), .KEEP2(10), .LINES(0), .MINK(20), .SPARSE(1)) d (.go(go[3]), .done(done[3]), .errs(errs[3]), .checks(checks[3]));
+    end
     always @(done) for (int i = 0; i < K; i++) if (done[i]) go[i+1] = 1;
     initial begin
         #100ms;
