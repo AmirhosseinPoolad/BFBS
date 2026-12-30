@@ -50,7 +50,8 @@
 // Spikes under way are kept in a FIFO of M*LANES ids. A spike that finds it full is still output but not
 //   delivered, and `overflow` is set until reset or a write of D. A step frees its deliveries at its end.
 // Timing: a step takes about max(M, K * delivered spikes) + 30 clocks; writing out more than about M spikes in a step
-//   takes one clock each instead. With the defaults and dt = 0.01 ms, real time needs less than 30 MHz.
+//   takes at least one clock per spike. At the defaults, a quiet step takes about 286 clocks, or about 29 MHz
+//   for real time at dt = 0.01 ms. Spike bursts, delayed deliveries and output stalls can extend a step.
 // Control signals of all lanes are the same registers; they are not repeated per lane.
 // Limits: LOGL >= 4, LOGM >= 1, LOGK >= 1.
 
