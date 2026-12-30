@@ -4,6 +4,10 @@
 // It keeps the data and the wrong bits of each word separately, so it needs no encoder; the syndrome
 // comes from the table of columns below. At the end of each part the raw memory is compared, too.
 // Wrong bits come from the injection registers and from the outside, by flipping bits in the memory.
+//
+// The default run decides the corners by construction: address compares and log addresses bit by bit, all 256 syndromes,
+// all strobes, resets with every register at a set value, counters preset next to each carry and to their limit.
+// With the plusarg FULL the random parts are longer, and both event counters also count to 65535 by themselves.
 `timescale 1ns/1ps
 
 module tb_ecc_scrubber;
@@ -24,7 +28,7 @@ module tb_ecc_scrubber;
         $finish;
     end
     initial begin
-        #60_000_000;
+        #20_000_000;
         $display("FAIL: timeout, finished %b", fin);
         $finish;
     end
@@ -73,6 +77,7 @@ module ecs_bench #(
 
     task automatic fail(input string what);
         errs++;
+        if (errs == 100) begin $display("FAIL: stopped after 100 errors"); $finish; end
         if (errs <= 20) $display("ERROR AW=%0d clock %0d: %s", AW, t, what);
     endtask
 
@@ -107,7 +112,11 @@ module ecs_bench #(
 
     // coverage
     int c_rd, c_ce[0:2], c_ue[0:2], c_stall[0:2], c_urgent, c_drop, c_ovf, c_fullpop, c_clrev, c_clrovf, c_again, c_inj, c_inj2,
-        c_poison, c_strb0, c_multi, c_mis, c_alias, c_fullbad, c_sat, c_rst, c_rst_busy, c_rst_arm, c_rst_init, c_scrubs, c_clrfull[0:1];
+        c_poison, c_strb0, c_multi, c_mis, c_alias, c_fullbad, c_sat, c_rst, c_rst_busy, c_rst_arm, c_rst_init, c_scrubs, c_clrfull[0:1],
+        c_rst_set[0:1], c_rst_last[0:1], c_logaddr;
+    logic [AW-1:0] near [0:2];                  // address bits that alone kept an operation from waiting, by distance
+    logic [255:0]  syn_seen = 0, strb_seen = 0; // syndromes met by reads; strobes of writes offered behind a write to the same word
+    initial for (int i = 0; i < 3; i++) near[i] = 0;
 
     task automatic model;
         logic stall, urgent, ready, need, take_h, take_s, clr, popped;
@@ -115,6 +124,12 @@ module ecs_bench #(
         logic [63:0] raw, res;
         logic [7:0]  syn;
         int   s, k, b;
+
+        if (rst && known > 0) begin             // what a reset meets
+            if (ini == 1 || ini == 2) c_rst_last[ini - 1]++;
+            if (on && intv == 65535 && mask == '1 && arm && nce == 65535 && nue == 65535 && sweeps == 65535 && saddr == N - 1 &&
+                ln == 16 && lr == 15 && ovf) c_rst_set[taken]++;
+        end
 
         // writes of the clock before, then flips of this clock
         s = (t + 7) % 8;
@@ -142,10 +157,14 @@ module ecs_bench #(
             for (int i = 0; i < 3; i++) begin
                 k = (t + i) % 8;
                 if (xv[k] && xop[k] == 1 && xa[k] == ha) begin stall = 1; if (!rst) c_stall[i]++; end
+                if (xv[k] && xop[k] == 1 && !rst && $countones(xa[k] ^ ha) == 1) near[i] |= AW'(xa[k] ^ ha);
             end
+        if (hv && hop == 1 && !rst)
+            for (int i = 0; i < 3; i++) if (xv[(t+i)%8] && xop[(t+i)%8] == 1 && xa[(t+i)%8] == ha) strb_seen[hst] = 1;
         if (hv && !stall) begin
             k = (t + 3) % 8;
             e = me[ha]; syn = syndrome(e); b = bit_of[syn];
+            if (hop == 0 && !rst) syn_seen[syn] = 1;
             xv[k] = 1; xop[k] = hop; xa[k] = ha; xs[k] = syn; xinj[k] = hinj;
             xce[k] = need && syn != 0 && b >= 0;
             xue[k] = need && syn != 0 && b < 0;
@@ -275,6 +294,10 @@ module ecs_bench #(
     endtask
 
     // =============================== stimulus ===============================
+    int seed = 32'h2024_0000 + KIND;            // a sequence of its own for each instance
+    function automatic int unsigned rnd();
+        rnd = $random(seed);
+    endfunction
     // Everything changes at the falling edge.
     int p_req, p_wr, p_full, p_flip, p_cfg, p_near, p_rst, span;
     task automatic idle(input int n);
@@ -284,7 +307,7 @@ module ecs_bench #(
         end
     endtask
     function automatic logic pct(input int p);
-        pct = ($urandom % 100) < p;
+        pct = (rnd() % 100) < p;
     endfunction
     task automatic flip(input int a, input logic [71:0] m);
         fl_v = 1; fl_a = a; fl_m = m;
@@ -292,25 +315,25 @@ module ecs_bench #(
     endtask
     function automatic logic [71:0] some_bits(input int n);
         some_bits = 0;
-        for (int i = 0; i < n; i++) some_bits[$urandom % 72] = 1;
+        for (int i = 0; i < n; i++) some_bits[rnd() % 72] = 1;
     endfunction
     int la = 0;
     task automatic random_clocks(input int n);
         repeat (n) begin
             req_valid = pct(p_req);
             req_we    = pct(p_wr);
-            req_addr  = pct(p_near) ? AW'(la) : AW'($urandom % span);
+            req_addr  = pct(p_near) ? AW'(la) : AW'(rnd() % span);
             la        = req_addr;
-            req_wdata = {$urandom, $urandom};
-            req_strb  = pct(p_full) ? 8'hFF : pct(20) ? 8'h00 : 8'($urandom);
+            req_wdata = {rnd(), rnd()};
+            req_strb  = pct(p_full) ? 8'hFF : pct(20) ? 8'h00 : 8'(rnd());
             cfg_we    = pct(p_cfg);
-            cfg_addr  = $urandom;
-            cfg_wdata = $urandom;
-            if (cfg_addr == 0) cfg_wdata = {16'($urandom % (pct(50) ? 4 : 40)), 14'd0, pct(20), pct(85)};
-            if (cfg_addr == 1 || cfg_addr == 2) cfg_wdata = pct(60) ? 0 : 1 << ($urandom % 32);
-            if (cfg_addr == 3) cfg_wdata = {23'd0, pct(70), pct(60) ? 8'd0 : 8'(1 << ($urandom % 8))};
+            cfg_addr  = rnd();
+            cfg_wdata = rnd();
+            if (cfg_addr == 0) cfg_wdata = {16'(rnd() % (pct(50) ? 4 : 40)), 14'(rnd()), pct(20), pct(85)};
+            if (cfg_addr == 1 || cfg_addr == 2) cfg_wdata = pct(60) ? 0 : 1 << (rnd() % 32);
+            if (cfg_addr == 3) cfg_wdata = {23'(rnd()), pct(70), pct(60) ? 8'd0 : 8'(1 << (rnd() % 8))};
             fl_v = 0;
-            if (pct(p_flip)) flip(pct(50) ? la : $urandom % span, some_bits(pct(70) ? 1 : pct(70) ? 2 : 3 + $urandom % 4));
+            if (pct(p_flip)) flip(pct(50) ? la : rnd() % span, some_bits(pct(70) ? 1 : pct(70) ? 2 : 3 + rnd() % 4));
             rst = pct(p_rst) && pct(20);
             @(negedge clk);
         end
@@ -346,8 +369,176 @@ module ecs_bench #(
         if (n < least) fail($sformatf("coverage of '%s'", what));
     endtask
 
+    // ---- corners, decided one by one ----
+    function automatic logic [63:0] rnd64();
+        rnd64 = {rnd(), rnd()};
+    endfunction
+    // A read 1, 2 or 3 clocks behind a write to an address that differs in one bit: it must not wait.
+    task automatic near_addresses;
+        int a;
+        quiet;
+        for (int g = 0; g < 3; g++)
+            for (int k = 0; k < AW; k++) begin
+                a = rnd() % N;
+                request(1, a, rnd64(), 8'hFF);
+                repeat (g) request(0, a ^ (N - 1), 0, 0);
+                request(0, a ^ (1 << k), 0, 0);
+                repeat (3) request(0, a ^ (N - 1), 0, 0);
+            end
+        for (int i = 0; i < 3; i++) need_cov($sformatf("address bits decided, distance %0d", i + 1), $countones(near[i]), AW);
+    endtask
+    // Every syndrome, by wrong check bits; the data words are the 64 unit vectors, which the raw compare looks at.
+    task automatic all_syndromes;
+        quiet;
+        for (int i = 0; i < 256; i++) begin
+            request(1, i, 64'd1 << (i % 64), 8'hFF);
+            idle(5);
+            if (i % N == N - 1 || i == 255) compare;
+            flip(i % N, {8'(i), 64'd0}); @(negedge clk); fl_v = 0;
+            request(0, i, 0, 0);
+        end
+        idle(5); compare;
+        need_cov("syndromes", $countones(syn_seen), 256);
+    endtask
+    // Every set of strobes directly behind a write to the same word, then over a word with one wrong bit.
+    task automatic all_strobes;
+        quiet;
+        for (int i = 0; i < 256; i++) begin
+            request(1, i, rnd64(), 8'hFF);
+            request(1, i, rnd64(), i);
+            request(0, i, 0, 0);
+            idle(4);
+            flip(i % N, 72'd1 << (i % 72)); @(negedge clk); fl_v = 0;
+            request(1, i, rnd64(), i);
+            request(0, i, 0, 0);
+        end
+        idle(5); compare;
+        need_cov("strobes behind a write", $countones(strb_seen), 256);
+    endtask
+    // Log entries of the addresses with one bit set and with one bit clear.
+    task automatic log_addresses;
+        int a;
+        quiet;
+        repeat (17) reg_write(6, 0);
+        for (int i = 0; i < 2 * AW; i++) begin
+            a = (1 << (i % AW)) ^ (i < AW ? 0 : N - 1);
+            request(1, a, rnd64(), 8'hFF);
+            idle(4);
+            flip(a, 72'd1 << (i % 72)); @(negedge clk); fl_v = 0;
+            request(0, a, 0, 0);
+            idle(5);
+            cfg_addr = 6; idle(2);
+            if (ln == 1 && m_rdata[15:0] == 16'(a)) c_logaddr++;
+            reg_write(6, rnd());
+        end
+        need_cov("log entries, address bit by bit", c_logaddr, 2 * AW);
+    endtask
+    task automatic read_registers;
+        for (int k = 0; k < 8; k++) begin cfg_addr = k; idle(1); end
+        idle(1);
+    endtask
+    // An uncorrectable word at address 1, read n times.
+    task automatic read_bad(input int n);
+        request(1, 1, rnd64(), 8'hFF);
+        idle(4);
+        flip(1, 72'h11); @(negedge clk); fl_v = 0;
+        repeat (n) request(0, 1, 0, 0);
+        idle(5);
+    endtask
+    // Bits without a function, read-only registers, and registers 1..3 while the injection is armed.
+    task automatic register_corners;
+        quiet;
+        request(1, 2, rnd64(), 8'hFF); idle(4);
+        flip(2, 72'h10); @(negedge clk); fl_v = 0;
+        request(0, 2, 0, 0);
+        read_bad(20);                           // counters, log and overflow flag not zero
+        reg_write(0, 32'h0000_FFFC); read_registers;
+        reg_write(3, 32'hFFFF_FEFF); read_registers;
+        for (int k = 1; k < 8; k++) begin       // bit 1 clears in register 0 only
+            reg_write(k, k == 3 ? 32'h2 : k == 6 ? rnd() : 32'hFFFF_FFFF); read_registers;
+        end
+        reg_write(0, 32'h2); read_registers;
+        for (int k = 0; k < 2; k++) begin
+            reg_write(1, k ? 32'h0000_0001 : 32'h0); reg_write(2, k ? 32'h0 : 32'h8000_0000); reg_write(3, 32'h0000_0100);
+            for (int j = 1; j < 4; j++) reg_write(j, 32'hFFFF_FEFF ^ (k ? 32'h0 : 32'h1FF));
+            read_registers;
+            request(1, 3, rnd64(), 8'hFF); request(0, 3, 0, 0); idle(4);
+            read_registers;
+        end
+    endtask
+    // One reset clock with every register at a set value. since_wr: clocks since the armed write was taken, 0: not yet.
+    task automatic loaded_reset(input int since_wr, input logic twice);
+        quiet;
+        wait_ready;
+        read_bad(20);
+        while (lr != 15) reg_write(6, 0);       // full, so there are enough entries
+        read_bad(20);
+        reg_write(1, '1); reg_write(2, '1); reg_write(0, 32'hFFFF_FFFD);
+        idle(8);                                // the first scrub is over, the next one far away
+        dut.n_ce = '1; dut.n_ue = '1; dut.sweeps = '1; dut.scrub_addr = '1;
+        nce = 65535; nue = 65535; sweeps = 65535; saddr = N - 1;
+        reg_write(3, '1);
+        repeat (4) request(0, 4, 0, 0);
+        if (since_wr > 0) request(1, 5, rnd64(), 8'hFF);
+        repeat (since_wr - 1) request(0, 4, 0, 0);
+        rst = 1; req_valid = 1; req_we = 0; req_addr = 1; cfg_we = 1; cfg_addr = 0; cfg_wdata = 32'hFFFF_FFFD;
+        @(negedge clk);
+        rst = 0; req_valid = 0; cfg_we = 0;
+        read_registers;
+        if (twice)                              // two more, in the last but one and in the last clock of the initialisation
+            for (int k = 2; k > 0; k--) begin
+                while (ini > k) idle(1);
+                rst = 1; @(negedge clk); rst = 0;
+            end
+        wait_ready;
+        idle(6);
+        compare;
+        // byte writes, then one injection and its log entry
+        for (int k = 0; k < 4; k++) request(1, k, rnd64(), 8'h0F);
+        idle(5);
+        reg_write(1, 32'h4); reg_write(2, 0); reg_write(3, 32'h100);
+        request(1, 6, rnd64(), 8'hFF); request(0, 6, 0, 0);
+        idle(6);
+        read_registers;
+        reg_write(6, 0);
+        read_registers;
+    endtask
+    // The counters around each carry, one bit away from their limit, at the limit, and cleared there.
+    task automatic one_each(input logic clr);   // one corrected, one uncorrectable read; cleared in the clock of either
+        for (int u = 0; u < 2; u++) begin
+            if (u == 0) begin flip(2, 72'h1); @(negedge clk); fl_v = 0; end
+            request(0, u ? 1 : 2, 0, 0);
+            idle(3);
+            if (clr) reg_write(0, 32'h2);
+            cfg_addr = 4; idle(4);
+            if (clr && u == 0) begin dut.n_ce = '1; dut.n_ue = '1; nce = 65535; nue = 65535; end
+        end
+    endtask
+    task automatic counter_corners;
+        quiet;
+        request(1, 2, rnd64(), 8'hFF);
+        read_bad(1);
+        for (int i = 0; i < 33; i++) begin
+            nce = i < 16 ? (1 << i) - 1 : i < 32 ? 65535 ^ (1 << (i - 16)) : 65534; nue = nce;
+            dut.n_ce = nce; dut.n_ue = nue;
+            one_each(0);
+        end
+        one_each(0);
+        one_each(1);
+        request(1, 1, 0, 8'hFF);
+        for (int i = 0; i < 17; i++) begin      // the sweep counter
+            sweeps = (1 << i) - 1; saddr = N - 1;
+            dut.sweeps = sweeps; dut.scrub_addr = '1;
+            reg_write(0, 32'hFFFF_0001);
+            cfg_addr = 5; idle(6);
+            quiet;
+        end
+    endtask
+
+    logic full;
     initial begin
         finished = 0; errs = 0;
+        full = $test$plusargs("FULL");
         @(negedge clk);
         if (KIND != 0) idle(3);
         rst = 1; @(negedge clk); rst = 0;       // one clock
@@ -355,52 +546,60 @@ module ecs_bench #(
 
         case (KIND)
         0: begin
-            random_clocks(20000);
+            random_clocks(full ? 20000 : 6000);
             quiet; compare;
+            near_addresses; all_syndromes; all_strobes; log_addresses; register_corners; counter_corners;
+            for (int i = 0; i < 10; i++) loaded_reset(i % 5, i > 4);
+            need_cov("resets with all registers set, injection armed", c_rst_set[0], 2);
+            need_cov("resets with all registers set, armed write under way", c_rst_set[1], 8);
+            need_cov("resets in the last clock of the initialisation", c_rst_last[0], 5);
+            need_cov("resets in the last but one", c_rst_last[1], 5);
             // one-clock resets at random times, everything else going on; long and short runs between them
-            p_rst = 10; p_flip = 10; random_clocks(80000);
-            p_rst = 25; random_clocks(30000);
+            p_rst = 10; p_flip = 10; random_clocks(full ? 80000 : 30000);
+            p_rst = 25; p_cfg = 40; random_clocks(full ? 30000 : 16000); p_cfg = 20;
             p_rst = 0;  idle(N + 5); compare;
             // the state after one reset, looked at word by word
-            for (int i = 0; i < 400; i++) begin
+            for (int i = 0; i < (full ? 400 : 120); i++) begin
                 random_clocks(20 + i % 60);
                 rst = 1; req_valid = 1; req_we = 1; cfg_we = 1; cfg_addr = i; cfg_wdata = 32'h0003_01FD; @(negedge clk); rst = 0;
                 req_valid = 0; cfg_we = 0;
                 if (i % 2) begin                // the first operations are byte writes; mask and arm bit must be gone
                     wait_ready;
-                    for (int k = 0; k < 4; k++) request(1, k, {$urandom, $urandom}, 8'h0F);
+                    for (int k = 0; k < 4; k++) request(1, k, {rnd(), rnd()}, 8'h0F);
                 end
                 for (int k = 0; k < 8; k++) begin cfg_addr = k; idle(1); end
                 idle(N); compare;
             end
-            // scrubbing without pause, all words uncorrectable, until that counter stops
-            quiet;
-            for (int i = 0; i < N; i++) begin flip(i, 72'h11); @(negedge clk); end
-            fl_v = 0;
-            reg_write(0, 32'h3);
-            cfg_addr = 4;
-            idle(66000);
-            reg_write(0, 32'h3);                // cleared while it is full and events go on
-            cfg_addr = 4;
-            idle(8);
-            quiet;
-            for (int i = 0; i < N; i++) request(1, i, {$urandom, $urandom}, 8'hFF);
-            // more than 65535 corrected errors, register 4 watched
-            cfg_addr = 4;
-            for (int i = 0; i < 65800; i++) begin
-                flip(i % N, 72'd1 << (i % 72));
-                req_valid = 1; req_we = 0; req_addr = i;
-                @(negedge clk);
+            if (full) begin
+                // scrubbing without pause, all words uncorrectable, until that counter stops
+                quiet;
+                for (int i = 0; i < N; i++) begin flip(i, 72'h11); @(negedge clk); end
+                fl_v = 0;
+                reg_write(0, 32'h3);
+                cfg_addr = 4;
+                idle(66000);
+                reg_write(0, 32'h3);                // cleared while it is full and events go on
+                cfg_addr = 4;
+                idle(8);
+                quiet;
+                for (int i = 0; i < N; i++) request(1, i, {rnd(), rnd()}, 8'hFF);
+                // more than 65535 corrected errors, register 4 watched
+                cfg_addr = 4;
+                for (int i = 0; i < 65800; i++) begin
+                    flip(i % N, 72'd1 << (i % 72));
+                    req_valid = 1; req_we = 0; req_addr = i;
+                    @(negedge clk);
+                end
+                // the same clear for this counter
+                for (int i = 0; i < 40; i++) begin
+                    flip(i % N, 72'd1 << (i % 72));
+                    req_addr = i;
+                    cfg_we = i == 20; cfg_addr = cfg_we ? 0 : 4; cfg_wdata = 32'h2;
+                    @(negedge clk);
+                end
+                cfg_addr = 4;
+                idle(8);
             end
-            // the same clear for this counter
-            for (int i = 0; i < 40; i++) begin
-                flip(i % N, 72'd1 << (i % 72));
-                req_addr = i;
-                cfg_we = i == 20; cfg_addr = cfg_we ? 0 : 4; cfg_wdata = 32'h2;
-                @(negedge clk);
-            end
-            cfg_addr = 4;
-            idle(8);
             // the sweep counter, set close to its limit in design and model
             dut.sweeps = 16'd65530; sweeps = 65530;
             reg_write(0, 32'h1);
@@ -411,29 +610,35 @@ module ecs_bench #(
             reg_write(0, 32'hFFFF_0000);
             cfg_addr = 0; idle(3);
             found = c_scrubs;
-            reg_write(0, {16'd1000, 16'h0001});
-            cfg_addr = 5; idle(5005);
+            for (int k = 0; k < 10; k++) begin
+                reg_write(0, {16'(1 << k), 16'h0001});
+                cfg_addr = 5; idle((2 << k) + 8);
+                quiet;
+            end
             reg_write(0, {16'hFFFF, 16'h0001});
-            cfg_addr = 5; idle(140000);
-            need_cov("scrubs at long intervals", c_scrubs - found, 6);
+            cfg_addr = 5; idle(full ? 140000 : 65550);
+            need_cov("scrubs at intervals of 1 to 512 and 65535", c_scrubs - found, 32);
             quiet;
             found = c_sat;
             need_cov("counters at 65535", found == 3, 1);
             need_cov("corrected-error counter cleared at 65535 with an event", c_clrfull[0], 1);
             need_cov("uncorrectable-error counter cleared at 65535 with an event", c_clrfull[1], 1);
             need_cov("sweeps modulo 65536", sweeps > 0 && sweeps < 20, 1);
-            need_cov("resets", c_rst, 3000);
-            need_cov("resets with operations under way", c_rst_busy, 1000);
+            need_cov("resets", c_rst, full ? 3000 : 800);
+            need_cov("resets with operations under way", c_rst_busy, full ? 1000 : 500);
             need_cov("resets with the injection armed", c_rst_arm, 100);
-            need_cov("resets during the initialisation", c_rst_init, 300);
+            need_cov("resets during the initialisation", c_rst_init, full ? 300 : 200);
         end
         1: begin
-            random_clocks(30000);
-            p_near = 80; p_req = 100; random_clocks(30000);
-            p_cfg = 60;  random_clocks(30000);
-            p_wr = 5; p_flip = 60; p_near = 60; random_clocks(30000);
-            p_req = 100; p_cfg = 1; p_flip = 1; random_clocks(30000);
-            p_req = 10; p_cfg = 5; random_clocks(30000);
+            random_clocks(full ? 30000 : 7000);
+            p_near = 80; p_req = 100; random_clocks(full ? 30000 : 7000);
+            p_cfg = 60;  random_clocks(full ? 30000 : 7000);
+            p_wr = 5; p_flip = 60; p_near = 60; random_clocks(full ? 30000 : 7000);
+            p_req = 100; p_cfg = 1; p_flip = 1; random_clocks(full ? 30000 : 7000);
+            p_req = 10; p_cfg = 5; random_clocks(full ? 30000 : 7000);
+            near_addresses; all_strobes; log_addresses;
+            for (int i = 0; i < 5; i++) loaded_reset(i, i == 0);
+            need_cov("resets with all registers set", c_rst_set[0] + c_rst_set[1], 5);
             quiet; compare;
         end
         2: begin
@@ -446,28 +651,34 @@ module ecs_bench #(
                     logic [71:0] m;
                     int          a;
                     m = (72'd1 << i) | (72'd1 << j);
-                    a = $urandom;
+                    a = rnd();
                     reg_write(1, m[31:0]); reg_write(2, m[63:32]); reg_write(3, {24'd1, m[71:64]});
-                    request(1, a, {$urandom, $urandom}, 8'hFF);
+                    request(1, a, {rnd(), rnd()}, 8'hFF);
                     request(0, a, 0, 0);
                     if (j == i) request(0, a, 0, 0);
-                    reg_write(6, 0);
-                    idle(8);
-                    if (j > i && c_ue[0] != found + 1 || j == i && c_ue[0] != found) fail("double error not reported");
-                    found = c_ue[0];
+                    reg_write(6, 0); reg_write(6, 0);
+                    idle(2);
                 end
+            idle(8);
             need_cov("double errors", c_ue[0], 72*71/2);
+            if (c_ue[0] != 72*71/2) fail("number of double errors");
             need_cov("single errors", c_ce[0], 72);
-            random_clocks(40000);
+            random_clocks(full ? 40000 : 12000);
+            near_addresses; all_syndromes; all_strobes; log_addresses; register_corners;
+            loaded_reset(0, 0); loaded_reset(2, 1);
+            need_cov("resets with all registers set", c_rst_set[0] + c_rst_set[1], 2);
+            need_cov("resets in the last clock of the initialisation", c_rst_last[0], 1);
+            need_cov("resets in the last but one", c_rst_last[1], 1);
             quiet;
             // one sweep mends every word with one wrong bit
             for (int i = 0; i < N; i++) begin flip(i, me[i] | 72'd1 << (i % 72) ); @(negedge clk); end
             fl_v = 0;
-            for (int i = 0; i < N; i++) request(1, i, {$urandom, $urandom}, 8'hFF);
+            for (int i = 0; i < N; i++) request(1, i, {rnd(), rnd()}, 8'hFF);
             for (int i = 0; i < N; i++) begin flip(i, 72'd1 << (i % 72)); @(negedge clk); end
             fl_v = 0;
             idle(5);
             reg_write(0, 32'h3);
+            cfg_addr = 5;
             idle(N + 10);
             quiet;
             found = 0;
@@ -478,11 +689,14 @@ module ecs_bench #(
         default: begin
             p_near = 20;
             random_clocks(N + 20);
-            span = 8; random_clocks(10000);
+            span = 8; random_clocks(full ? 10000 : 2000);
+            near_addresses; log_addresses;
+            dut.scrub_addr = 16'hFF00; saddr = 16'hFF00;    // over the last address
             p_req = 100; p_cfg = 0;
             reg_write(0, 32'h0000_0001);
-            random_clocks(10000);
-            for (int i = 0; i < 2000; i++) request($urandom, 16'hFFF0 + $urandom % 32, {$urandom, $urandom}, $urandom);
+            cfg_addr = 5; random_clocks(full ? 10000 : 6000);
+            for (int i = 0; i < 300; i++) begin cfg_addr = 5; idle(1); end
+            for (int i = 0; i < 2000; i++) request(rnd(), 16'hFFF0 + rnd() % 32, {rnd(), rnd()}, rnd());
             quiet; compare;
         end
         endcase
