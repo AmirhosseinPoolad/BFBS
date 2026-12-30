@@ -1,8 +1,8 @@
 {
- "name": "hash_join",
- "domain": "Analytics databases",
- "language": "SystemVerilog",
- "description": "Partitioned hash join of two tuple streams (32-bit key, 32-bit payload, two tuples per clock): CRC-32C hash, 16 partitions with input FIFOs, bucket heads and chained nodes in on-chip RAM for 512K build tuples, build pipeline with forwarding, probe state machines, inner, left outer, semi and anti join, round-robin output tree, end beat with row, drop and probe counts",
- "verified": true,
- "notes": "TB: every row traced through its payloads to one probe and one build tuple; pairs, duplicates, the number of rows of every probe tuple and the end beat checked against per-key counts. Four sizes, the default included: all modes, empty relations, input gaps, output stalls, overflow of the partitions, wrap of the join number, one-clock resets in all phases, clocks per build and probe tuple. Medium size: fairness between partitions and input lanes. Default size: 60000 x 60000 tuples at full speed, one partition filled to its last place, 12 random joins, 3 resets. Simulation takes about 17 minutes: run scripts/sim.sh with SIM_TIMEOUT=3000"
+  "name": "hash_join",
+  "domain": "Database",
+  "language": "SystemVerilog",
+  "description": "Partitioned hash join of two tuple streams (32-bit key, 32-bit payload, two tuples per clock): CRC-32C hash, 16 partitions with input FIFOs, bucket heads and chained nodes in on-chip RAM for 512K build tuples, build pipeline with forwarding, probe state machines, inner, left outer, semi and anti join, round-robin output tree, end beat with row, drop and probe counts",
+  "verified": true,
+  "notes": "Every result row is traced through its payloads to one probe and one build tuple; pairs, duplicates, the number of rows of every probe tuple and the end beat are checked against per-key counts. The ordinary run (scripts/sim.sh hash_join, about 4 minutes) takes four sizes, the default included, through all modes, empty relations, input gaps, output stalls, overflow of the partitions, and the clocks per probe tuple. The three small sizes add the clocks per build tuple and one-clock resets from the command to the end beat and in idle; the medium size adds fairness between partitions and input lanes. At the default size: 12 random joins, one partition filled past its last place and probed with 2000 tuples, one reset, 20000 x 20000 tuples at full speed, and the wrap of the join number: the join that has the number of the last build again probes 2000 of the keys built then and must find no partner. The extended run has more random joins and every reset offset, and at the default size probes all tuples of the full partition, makes 5 resets and joins 60000 x 60000 tuples. From benchmarks/hash_join: iverilog -g2012 -s tb_hash_join -Ptb_hash_join.EXTENDED=1 -o /tmp/hash_join_extended.vvp tb_hash_join.sv hash_join.sv && vvp -n /tmp/hash_join_extended.vvp (about 18 minutes; under a wrapper SIM_TIMEOUT=3000)."
 }

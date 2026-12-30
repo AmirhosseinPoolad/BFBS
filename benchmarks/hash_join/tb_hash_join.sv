@@ -5,18 +5,21 @@
 // probe tuple, the counts of the end beat. The partition of a key is computed by polynomial division, for overflow and skew only.
 //
 // Sizes: the smallest one, two small ones, and the default. Clock counts of the header are checked too.
+// The ordinary run makes every kind of test with fewer random joins, fewer reset offsets and shorter relations at the default
+// size. EXTENDED=1 makes all of them.
 `timescale 1ns/1ps
 
-module tb_hash_join;
+module tb_hash_join #(parameter bit EXTENDED = 0);
   logic clk = 0;
   always #5 clk = ~clk;
   wire f0, f1, f2, f3;
   int  e0, e1, e2, e3, c0, c1, c2, c3;
-  hj_bench #(.NAME("min"),     .PB(1), .AB(1),  .BB(1),  .EW(1), .FB(4)) b0 (.ck(clk), .go(1'b1), .fin(f0), .errors(e0), .checks(c0));
-  hj_bench #(.NAME("small"),   .PB(1), .AB(4),  .BB(3),  .EW(2), .FB(4)) b1 (.ck(clk), .go(f0),   .fin(f1), .errors(e1), .checks(c1));
-  hj_bench #(.NAME("medium"),  .PB(3), .AB(6),  .BB(5),  .EW(3), .FB(5)) b2 (.ck(clk), .go(f1),   .fin(f2), .errors(e2), .checks(c2));
-  hj_bench #(.NAME("default"), .PB(4), .AB(15), .BB(15), .EW(8), .FB(9)) b3 (.ck(clk), .go(f2),   .fin(f3), .errors(e3), .checks(c3));
+  hj_bench #(.EXTENDED(EXTENDED), .NAME("min"),     .PB(1), .AB(1),  .BB(1),  .EW(1), .FB(4)) b0 (.ck(clk), .go(1'b1), .fin(f0), .errors(e0), .checks(c0));
+  hj_bench #(.EXTENDED(EXTENDED), .NAME("small"),   .PB(1), .AB(4),  .BB(3),  .EW(2), .FB(4)) b1 (.ck(clk), .go(f0),   .fin(f1), .errors(e1), .checks(c1));
+  hj_bench #(.EXTENDED(EXTENDED), .NAME("medium"),  .PB(3), .AB(6),  .BB(5),  .EW(3), .FB(5)) b2 (.ck(clk), .go(f1),   .fin(f2), .errors(e2), .checks(c2));
+  hj_bench #(.EXTENDED(EXTENDED), .NAME("default"), .PB(4), .AB(15), .BB(15), .EW(8), .FB(9)) b3 (.ck(clk), .go(f2),   .fin(f3), .errors(e3), .checks(c3));
   initial begin
+    $display("hash_join regression EXTENDED=%0d", EXTENDED);
     wait (f3 || e0 + e1 + e2 + e3 >= 20);
     if (e0 + e1 + e2 + e3 == 0) $display("PASS %0d checks", c0 + c1 + c2 + c3);
     else $display("FAIL %0d errors", e0 + e1 + e2 + e3);
@@ -25,6 +28,7 @@ module tb_hash_join;
 endmodule
 
 module hj_bench #(
+  parameter bit EXTENDED = 0,
   parameter NAME = "x",
   parameter int PB = 1, AB = 4, BB = 3, EW = 2, FB = 4
 ) (input logic ck, go, output logic fin, output int errors, output int checks);
@@ -40,13 +44,14 @@ module hj_bench #(
   logic [31:0]      out_key, out_build, out_probe;
   hash_join #(.PB(PB), .AB(AB), .BB(BB), .EW(EW), .FB(FB)) dut (.*);
 
-  task fail(input string what, input longint got, input longint want);
+  // four-state arguments: an unknown value is never equal to an expected one
+  task fail(input string what, input logic signed [63:0] got, input logic signed [63:0] want);
     errors++;
     if (errors <= 20) $display("ERROR %s %0t join %0d mode %0d %s: got %0h expected %0h", NAME, $time, njoin, mode, what, got, want);
   endtask
-  task same(input string what, input longint got, input longint want);
+  task same(input string what, input logic signed [63:0] got, input logic signed [63:0] want);
     checks++;
-    if (got != want) fail(what, got, want);
+    if (got !== want) fail(what, got, want);
   endtask
 
   // remainder of key(x) * x^32 divided by the CRC-32C polynomial, first bit of the message is bit 0
@@ -360,7 +365,7 @@ module hj_bench #(
   endtask
 
   initial begin
-    int cap_all, t0;
+    int cap_all;
     fin = 0; errors = 0; checks = 0;
     wait (go);
     @(negedge clk);
@@ -373,7 +378,7 @@ module hj_bench #(
       relations(1, 0, 1, 1, 0, 0); join_all(m);
       relations(2, 9, 1, 2, 0, 0); join_all(m);
     end
-    for (int n = 0; n < (BIG ? 12 : PB > 1 ? 120 : 300); n++) begin
+    for (int n = 0; n < (BIG ? 12 : PB > 1 ? (EXTENDED ? 120 : 50) : EXTENDED ? 300 : 90); n++) begin
       gap = $urandom % 2 ? 0 : int'($urandom % 200);
       stall = $urandom % 2 ? 0 : int'($urandom % 240);
       thin = $urandom % 2 ? 0 : int'($urandom % 256);
@@ -383,15 +388,20 @@ module hj_bench #(
       join_all(int'($urandom % 4));
     end
     // every partition full to the last place and beyond; each key probed once, so every tuple kept gives one row
-    for (int n = 0; n < (BIG ? 1 : 12); n++) begin
+    for (int n = 0; n < (BIG ? 1 : EXTENDED ? 12 : 4); n++) begin
       gap = 0; stall = n % 3 == 2 ? 128 : 0; thin = 0;
       nb = BIG ? CAP + 7 : n[0] ? CAP + 1 : 3 * NP * CAP;
-      relations(nb, nb, nb, nb, BIG || n[0] ? 1 : 0, 1);
+      if (BIG && !EXTENDED) begin
+        relations(nb, 2000, nb, nb, 1, 1);                     // half of the probes for the last places and the tuples beyond them
+        for (int i = 0; i < np; i++) pidx[i] = i % 2 ? nb - 1000 + i / 2 : i / 2;
+      end else relations(nb, nb, nb, nb, BIG || n[0] ? 1 : 0, 1);
       join_all(0);
-      same("rows of a join with drops", rows, nb - dropped);
+      same("rows of a join with drops", rows, np - dropped);
     end
-    relations(CAP, CAP, CAP, CAP, 1, 1);
-    join_all(0);
+    if (EXTENDED || !BIG) begin
+      relations(CAP, CAP, CAP, CAP, 1, 1);
+      join_all(0);
+    end
     // clocks per probe tuple
     rate(0, 0, 0, 4);
     rate(1, 0, 0, 5);
@@ -406,13 +416,15 @@ module hj_bench #(
       rate(3, 5, 1, 15);
       rate(0, 5, 2, 4);
       rate(0, 5, 3, 4);
-      build_rate(2'b11);
-      build_rate(2'b01);
-      build_rate(2'b10);
+      if (EXTENDED || !BIG) begin
+        build_rate(2'b11);
+        build_rate(2'b01);
+        build_rate(2'b10);
+      end
     end
     if (PB == 3) fair;
     // reset in every phase, the next join must not see the old one
-    for (int o = 0; o < (BIG ? 3 : 160); o++) begin
+    for (int o = BIG && !EXTENDED ? 1 : 0; o < (BIG ? (EXTENDED ? 3 : 2) : 160); o += EXTENDED ? 1 : 3) begin
       gap = 0; stall = o % 2 ? 0 : 200; thin = 0;
       relations(CAP > 40 ? 40 : CAP, 40, 6, 9, 0, 0);
       fork
@@ -432,7 +444,47 @@ module hj_bench #(
       stall = 0;
       join_all((o + 1) % 4);
     end
-    if (BIG) begin
+    // reset at the end of a join: the end beat waits (0 .. 3), is taken in the reset clock (4) or was taken 1 to 3 clocks before
+    // (5 .. 7), and with nothing under way, without (8) and with a command at the port (9)
+    for (int o = 0; o < (BIG ? (EXTENDED ? 2 : 0) : 10); o++) begin
+      gap = 0; stall = 256; thin = 0;                          // output closed
+      relations(2, 6, 1, 2, 0, 0);
+      for (int i = 0; i < np; i++) pidx[i] = 1;                // no partners, so the end beat is the only one
+      command(0);
+      send(1, nb);
+      send(0, np);
+      for (int t = 0; t < 2000 && !(out_valid === 1'b1 && out_end === 1'b1); t++) @(negedge clk);
+      same("end beat before a reset", {out_valid, out_end}, 2'b11);
+      if (o < 4) clocks(o);
+      else begin
+        #1 stall = 0;
+        clocks(o < 8 ? o - 3 : 8);
+        same("end beat taken before a reset", ended, o > 4);
+        cmd_valid = o == 9;
+      end
+      pulse_reset(1);
+      stall = 0;
+      relations(CAP > 40 ? 40 : CAP, 40, 9, 12, 0, 0);
+      join_all(o % 4);
+    end
+    if (BIG && !EXTENDED) begin
+      // the speeds of the long relations below with 20000 tuples
+      gap = 0; stall = 0; thin = 0;
+      relations(20000, 20000, 20000, 20000, 0, 1);
+      command(0); send(1, nb);
+      checks++;
+      if (t_last - t_first > 10100) fail("clocks of the build", t_last - t_first, 10000);
+      send(0, np); tp0 = t_first; finish;
+      checks++;
+      if (t_end - tp0 > 20400) fail("a row each", t_end - tp0, 20000);
+      // chains of two nodes; a row for every third probe tuple
+      relations(20000, 20000, 60000, 120000, 3, 1);
+      for (int k = 0; k < 60000; k++) nkey[k] = int'(k % 30000 < 10000 && k < 40000);
+      for (int k = 0; k < nb; k++) bidx[k] = k < 10000 ? k : k + 20000;
+      for (int k = 0; k < np; k++) pidx[k] = k % 3 != 0 ? 60000 + k % 10000 : k % 2 != 0 ? k / 2 : 30000 + k / 2;
+      probe_speed("chains of two nodes, a row for every third", 10000);
+    end
+    if (BIG && EXTENDED) begin
       // two tuples per clock in both relations; every probe tuple has a row, so the output port sets the time of the probe
       gap = 0; stall = 0; thin = 0;
       relations(60000, 60000, 60000, 60000, 0, 1);
@@ -449,11 +501,14 @@ module hj_bench #(
       relations(60000, 60000, 60000, 120000, 3, 1);
       for (int i = 0; i < np; i++) pidx[i] = 60000 + i;
       probe_speed("chains of two nodes, no rows", 30000);
-      // the join number comes round: old heads must be gone
-      t0 = njoin;
+    end
+    if (BIG) begin
+      // The join number comes round: 1 .. 2^EW - 1, so after 2^EW - 2 empty joins the next one has the number of the last build.
+      // It probes the keys built then; the old heads must be gone.
       nb = 0; np = 0; dropped = 0;
-      repeat (256) join_all(0);
+      repeat ((1 << EW) - 2) join_all(0);
       nb = 0; np = 2000; mode = 1;
+      for (int i = 0; i < np; i++) pidx[i] = bidx[i];
       for (int k = 0; k < MAXN; k++) nkey[k] = 0;
       for (int i = 0; i < np; i++) nrow[i] = 0;
       join_all(1);
