@@ -136,6 +136,7 @@ module rf_harness #(parameter int CLUSTERS = 2) ();
 
   // ---------------------------------------------------------------- drivers
   integer waits;
+  integer tail = 150, dstep = 1;                 // clocks watched after the last result; stride of the reset offsets
   task write(input integer sel, tree, addr, data);
     begin
       cfg_valid <= 1; cfg_sel <= 2'(sel); cfg_tree <= (KW+5)'(tree); cfg_addr <= 11'(addr); cfg_data <= 16'(data);
@@ -176,7 +177,7 @@ module rf_harness #(parameter int CLUSTERS = 2) ();
     begin
       stall = 0; waits = 0;
       while (er != ew && waits < 2000) begin @(posedge clk); waits = waits + 1; end
-      repeat (150) @(posedge clk);
+      repeat (tail) @(posedge clk);
       if (er != ew) fail("results missing", er, ew);
       if (out_valid !== 1'b0) fail("result left", 1, 0);
     end
@@ -306,7 +307,7 @@ module rf_harness #(parameter int CLUSTERS = 2) ();
   // set again from the first clock on, and samples follow at once.
   task resets(input integer dmax, input integer on);
     begin
-      for (int d = 0; d < dmax; d++) begin
+      for (int d = 0; d < dmax; d += dstep) begin
         mode = d % 3; stall = (d % 5 == 4) ? 100 : 0;
         fork : work
           samples(60);
@@ -369,6 +370,7 @@ module rf_harness #(parameter int CLUSTERS = 2) ();
 
   // ---------------------------------------------------------------- preset of the RAMs and the model
   event preset;
+  logic pen = 0;                                 // the preset also enables every tree
   logic [15:0] vn;
   for (genvar g = 0; g < CLUSTERS; g++) begin : g_p
     for (genvar t = 0; t < 32; t++) begin : g_q
@@ -383,9 +385,49 @@ module rf_harness #(parameter int CLUSTERS = 2) ();
           mleaf[(32*g + t)*2048 + a] = (pk >= 0) ? 8'(big(pk, a % 8)) : 8'($random(s2));
           dut.g_cl[g].u.g_t[t].u.leaf[a] = mleaf[(32*g + t)*2048 + a];
         end
+        if (pen) begin men[32*g + t] = 1; dut.g_cl[g].u.g_t[t].u.en = 1'b1; end
       end
     end
   end
+
+  // With a short tail the wait must begin after the monitor has booked the last sample
+  task settle;
+    begin @(posedge clk); drain; end
+  endtask
+
+  // The larger sizes in few clocks. all = 1: every tree is enabled by the preset; all = 0: only the trees written
+  // here. In every gs-th cluster a changed root and an enable, then n samples in a row with latency and spacing.
+  // With all = 1 also the largest sums of both signs with the last class written between samples, a leaf changed in
+  // every cluster, and a reset with a sample inside.
+  task big_size(input integer gs, n, all);
+    integer g0, t;
+    begin
+      if (all != 0) repeat (CLUSTERS + 2) @(posedge clk);          // the reset has passed the last cluster
+      tail = 8; pen = (all != 0); pk = -1; -> preset; #1; @(posedge clk);
+      write(3, 0, 0, 7);
+      for (int g = 0; g < CLUSTERS; g += gs) begin
+        t = 32*g + rnd(32); write(0, t, 1, rnode(1)); write(2, (all != 0) ? 32*g + rnd(32) : t, 0, all == 0);
+      end
+      mode = 1; g0 = n_gap8; minlat = 1000000; maxlat = 0; samples(n); settle;
+      if (n_gap8 - g0 != n - 1) fail("results 8 clocks apart", n_gap8 - g0, n - 1);
+      if (minlat < 65 + CLUSTERS || maxlat > 72 + CLUSTERS) fail("latency", minlat, maxlat);
+      if (all != 0) begin
+        smin = 0; smax = 0; mmax = 0; n_tie = 0; n_hold = 0;
+        pk = 2; -> preset; #1; @(posedge clk);   // class 5 has 127 in every leaf, the others -128
+        fork
+          samples(3);
+          begin repeat (12) @(posedge clk); write(3, 0, 0, 4); end
+        join
+        for (int g = 0; g < CLUSTERS; g++) write(1, 32*g + rnd(31), 5, -100 + rnd(200));
+        if (smax != 127*NT || smin != -128*NT || mmax != 255*NT) fail("largest sums", smax, 127*NT);
+        if (n_tie == 0 || n_hold == 0) fail("a case did not occur", 0, 1);
+        write(2, NT - 1, 0, 0); write(3, 0, 0, 7); samples(1); settle;
+        write(3, 0, 0, 4); samples(1); repeat (20) @(posedge clk);
+        reset;                                   // all trees off, last class 7 again
+        write(2, 0, 0, 1); write(2, NT - 2, 0, 1); samples(1); settle;
+      end
+    end
+  endtask
 
   task begin_run;
     begin
@@ -418,6 +460,7 @@ module tb_random_forest;
   rf_harness #(.CLUSTERS(32)) u32 ();
   rf_harness #(.CLUSTERS(64)) u64 ();
   initial begin
+`ifdef RANDOM_FOREST_EXTENDED
     u2.begin_run;
     for (int t = 0; t < 64; t++) u2.load(t);
     for (int m = 0; m < 3; m++) begin u2.mode = m; u2.samples(150); end
@@ -431,6 +474,17 @@ module tb_random_forest;
     u64.begin_run; -> u64.preset; #1;
     for (int t = 0; t < 2048; t += 31) u64.write(2, t, 0, 1);
     u64.pile(60); u64.brief;
+`else
+    u2.begin_run; -> u2.preset; #1;
+    for (int t = 0; t < 64; t++) if (t % 9 == 0) u2.load(t); else u2.write(2, t, 0, 1);
+    for (int m = 0; m < 3; m++) begin u2.mode = m; u2.samples(50); end
+    u2.speed(50); u2.mixed(50); u2.dstep = 7; u2.resets(240, 2); u2.offered; u2.extremes(1); u2.summary;
+    u4.begin_run; -> u4.preset; #1;
+    for (int t = 0; t < 128; t++) u4.write(2, t, 0, 1);
+    u4.mixed(10); u4.big_size(1, 8, 1); u4.brief;
+    u32.begin_run; u32.big_size(1, 4, 1); u32.brief;
+    u64.begin_run; u64.big_size(9, 2, 0); u64.brief;
+`endif
     if (u2.errors + u4.errors + u32.errors + u64.errors == 0) $display("PASS");
     else $display("FAIL %0d errors", u2.errors + u4.errors + u32.errors + u64.errors);
     $finish;
