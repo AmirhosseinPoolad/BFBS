@@ -115,6 +115,19 @@ module esn_env #(
         if (isfree) n_free++;
     endtask
 
+    task automatic mem_write(input logic [3:0] region, input int a, input logic [31:0] d);
+        case (region)
+            1: mw[a]   = int'($signed(d[17:0]));
+            2: ms[a]   = int'(d % R);
+            3: mrot[a] = d;
+            4: mi[a]   = d[24:0];
+            5: mb[a]   = int'($signed(d[17:0]));
+            6: mact[a] = d;
+            7: mo[a]   = int'($signed(d[17:0]));
+            default: ;
+        endcase
+    endtask
+
     // ---------------------------------------------------------------- monitor and model, one step per clock
     logic e_pend, e_rdy, e_sr, e_mv;
     int   ad, reg_n;
@@ -196,14 +209,7 @@ module esn_env #(
                 6: free = int'(cfg_wdata[15:0]);
                 default: ;
             endcase
-            1: mw[ad]   = int'($signed(cfg_wdata[17:0]));
-            2: ms[ad]   = int'(cfg_wdata % R);
-            3: mrot[ad] = cfg_wdata;
-            4: mi[ad]   = cfg_wdata[24:0];
-            5: mb[ad]   = int'($signed(cfg_wdata[17:0]));
-            6: mact[ad] = cfg_wdata;
-            7: mo[ad]   = int'($signed(cfg_wdata[17:0]));
-            default: ;
+            default: mem_write(cfg_addr[23:20], ad, cfg_wdata);
         endcase
         now++;
         if (rst) begin
@@ -232,13 +238,31 @@ module esn_env #(
         end
     end endgenerate
 
+    // The rest of the memories, copied in the same way: rotation words and activation tables.
+    event ev_tab;
+    generate for (gp = 0; gp < P; gp = gp + 1) begin : g_ld_tab
+        always @(ev_tab) for (int i = 0; i < 1024; i++) dut.g_col[gp].nrn.amem[i] = mact[i];
+    end
+    if (SB > 0) begin : g_ld_rot
+        always @(ev_tab) for (int i = 0; i < D; i++) dut.g_rot.mem[i] = (K*SB)'(mrot[i]);
+    end endgenerate
+
+    // direct = 1: memory writes go to the model alone, and load() copies them; only where the host port is not what is tested
+    logic direct = 0;
+    task automatic load();
+        ->ev_load;
+        ->ev_tab;
+        #1;
+    endtask
+
     // ---------------------------------------------------------------- drivers (inputs change at the falling edge)
     int   p_ready = 100, p_gap = 0;             // percent
     logic abort = 0;                            // ends all driver tasks at the next edge
     always @(negedge clk) m_ready = ($urandom % 100) < p_ready;
 
     task automatic host(input logic we, input int region, input int a, input logic [31:0] d);
-        if (!abort) begin
+        if (direct && we && region >= 1 && region <= 7) mem_write(4'(region), a, d);
+        else if (!abort) begin
             cfg_valid = 1; cfg_we = we; cfg_addr = {4'(region), 20'(a)}; cfg_wdata = d;
             do @(posedge clk); while (cfg_ready !== 1'b1 && !abort);
             @(negedge clk) cfg_valid = 0;
@@ -274,6 +298,7 @@ module esn_env #(
     initial $readmemh("esn_act.hex", tanh_t);
     task automatic table_set(input int kind, input int v);
         for (int i = 0; i < 1024; i++) host(1, 6, i, (kind == 0) ? tanh_t[i] : (kind == 1) ? $urandom : {16'd0, 16'(v)});
+        if (direct) load();
     endtask
 
     // all synapses in use: weights of the given number of bits, inputs up to ji, outputs up to jo
@@ -291,6 +316,7 @@ module esn_env #(
             end
         end
         for (int p = 0; p < P; p++) for (int r = 0; r < nr; r++) host(1, 5, p*R + r, {14'($urandom), 18'(rs(bw))});
+        if (direct) load();
     endtask
     task automatic regs(input int nr, input int nc, input int ni, input int no, input int lk);
         wreg(0, nr - 1); wreg(1, nc - 1); wreg(2, ni - 1); wreg(3, no - 1); wreg(4, lk);
@@ -628,6 +654,61 @@ module esn_env #(
         repeat (6) @(negedge clk);
     endtask
 
+    // Full size in the default run. Rows of one clock make a step over all neurons short.
+    task automatic full_size_short();
+        int p, k, a;                                        // y(j) up to L-1, the outputs of the first step
+        for (int i = 0; i < P*K*D; i++) begin mw[i] = rs(15); ms[i] = $urandom % R; end
+        for (int i = 0; i < P*L*D; i++) mo[i] = rs(12);
+        for (int i = 0; i < P*D; i++) mi[i] = (i ^ i/D) % 2 ? {7'($urandom % 32), 18'(rs(16))} : {1'b1, 6'($urandom % L), 18'(rs(16))};
+        for (int i = 0; i < P*R; i++) mb[i] = rs(15);
+        for (int i = 0; i < D; i++) mrot[i] = $urandom;
+        for (int i = 0; i < 1024; i++) mact[i] = tanh_t[i];
+        load();
+        for (int i = 0; i < 5*P; i++) begin                 // each column in five regions
+            a = (i % 8 < 2) ? D - 1 - $urandom % 16 : $urandom % D;
+            p = i % P;
+            k = $urandom % K;
+            case (i / P)
+                0: host(1, 1, (p*K + k)*D + a, rs(18));
+                1: host(1, 2, (p*K + k)*D + a, $urandom % R);
+                2: host(1, 4, p*D + a, (i % 2) ? {7'($urandom % 32), 18'(rs(18))} : {1'b1, 6'($urandom % L), 18'(rs(18))});
+                3: host(1, 7, (p*L + k % L)*D + a, rs(18));
+                4: host(1, 5, p*R + a % R, rs(18));
+            endcase
+        end
+        for (int i = 0; i < 16; i++) begin host(1, 3, D - 1 - $urandom % 512, $urandom); host(1, 6, 256 + $urandom % 512, $urandom); end
+        // all rows get a state of their own from bias and input, then a step over all synapse addresses
+        regs(R, 1, 32, L, 65536);
+        wreg(5, 0);
+        vec(32);
+        idle();
+        regs(R, D/R, 32, D/R*L, 45000);
+        vec(32);
+        idle();
+        for (int i = 0; i < P; i++) host(0, 8, i*R + $urandom % R, 0);
+        // largest sums of both signs: all neurons in the readout, then CM clocks of synapses in a row
+        for (int m = 0; m < 2; m++) begin
+            for (int i = 0; i < P*K*D; i++) begin mw[i] = -131072; ms[i] = 0; end
+            for (int i = 0; i < P*L*D; i++) mo[i] = -131072;
+            for (int i = 0; i < P*D; i++) mi[i] = {1'b1, 6'd0, 18'h1ffff};     // y(0) has the sign of the other terms
+            for (int i = 0; i < P*R; i++) mb[i] = m ? -131072 : 131071;
+            for (int i = 0; i < 1024; i++) mact[i] = {16'd0, m ? 16'h7fff : 16'h8000};
+            load();
+            regs(R, 1, 1, L, 65536);
+            wreg(5, 0);
+            vec(1);
+            idle();
+            for (int i = 0; i < 1024; i++) mact[i] = $urandom;
+            ->ev_tab;
+            #1;
+            regs(1, CM, 1, 1, 65536);
+            vec(1);
+            idle();
+            for (int i = 0; i < 8; i++) host(0, 8, (P/8*i + i)*R, 0);
+        end
+        repeat (6) @(negedge clk);
+    endtask
+
     // reads held at the idle host port during a reset of one or two clocks: no answer; then a checked step and reads
     task automatic reset_reads();
         table_set(0, 0);
@@ -655,6 +736,25 @@ module esn_env #(
         repeat (8) @(negedge clk);
     endtask
 
+    // a reset at each clock of a step of one row and one clock, then a vector at once: the shortest way into the next step
+    task automatic reset_restart();
+        table_set(0, 0);
+        network(1, 1, 14, 14, 0, 0);
+        p_ready = 100; p_gap = 0;
+        for (int d = 0; d < 30 + KW + PW; d++) begin
+            vec(1);
+            repeat (d) @(negedge clk);
+            pulse_rst();
+            vec(1);
+            idle();
+            wreg(4, 65536);
+            vec(1);
+            idle();
+            host(0, 8, (d % P)*R, 0);
+        end
+        repeat (5) @(negedge clk);
+    endtask
+
     task automatic report(input int cov);
         idle();
         repeat (6) @(negedge clk);
@@ -670,7 +770,9 @@ module esn_env #(
     endtask
 endmodule
 
-module tb_reservoir_esn;
+// Default run: every directed test at P = 8, short random runs at the other sizes, 6 steps at the default size.
+// EXTENDED = 1: more random runs, a reset at each clock of a run, the largest sums at five sizes, 16 steps at the default size.
+module tb_reservoir_esn #(parameter bit EXTENDED = 0);
     logic clk = 0;
     logic [4:0] on = 5'b00001;                   // only one instance is clocked at a time
     always #5 clk = !clk;
@@ -690,45 +792,89 @@ module tb_reservoir_esn;
 
     int checks, errors;
     initial begin
-        e1.start_up();
-        e1.random_runs(60);
-        e1.timing(1, 1, 1);
-        e1.timing(8, 4, 8);
-        e1.extremes();
-        e1.reset_sweep(260, 1);
-        e1.reset_writes();
-        e1.ranges();
-        e1.free_first();
-        e1.reset_reads();
-        e1.report(1);
+        if (EXTENDED) begin
+            e1.start_up();
+            e1.random_runs(60);
+            e1.timing(1, 1, 1);
+            e1.timing(8, 4, 8);
+            e1.extremes();
+            e1.reset_sweep(260, 1);
+            e1.reset_writes();
+            e1.ranges();
+            e1.free_first();
+            e1.reset_reads();
+            e1.report(1);
 
-        sw(5'b00010);
-        e2.start_up();
-        e2.random_runs(40);
-        e2.timing(4, 1, 1);
-        e2.extremes();
-        e2.report(0);
+            sw(5'b00010);
+            e2.start_up();
+            e2.random_runs(40);
+            e2.timing(4, 1, 1);
+            e2.extremes();
+            e2.report(0);
 
-        sw(5'b00100);
-        e3.start_up();
-        e3.reference();
-        e3.random_runs(12);
-        e3.timing(8, 16, 64);
-        e3.extremes();
-        e3.report(0);
+            sw(5'b00100);
+            e3.start_up();
+            e3.reference();
+            e3.random_runs(12);
+            e3.timing(8, 16, 64);
+            e3.extremes();
+            e3.report(0);
 
-        sw(5'b10000);
-        e5.start_up();
-        e5.random_runs(40);
-        e5.timing(1, 4, 4);
-        e5.timing(2, 2, 1);
-        e5.extremes();
-        e5.report(0);
+            sw(5'b10000);
+            e5.start_up();
+            e5.random_runs(40);
+            e5.timing(1, 4, 4);
+            e5.timing(2, 2, 1);
+            e5.extremes();
+            e5.report(0);
 
-        sw(5'b01000);
-        e4.start_up();
-        e4.full_size();
-        e4.report(0);
+            sw(5'b01000);
+            e4.start_up();
+            e4.full_size();
+            e4.report(0);
+        end else begin
+            e1.start_up();
+            e1.random_runs(12);
+            e1.timing(1, 1, 1);
+            e1.timing(8, 4, 8);
+            e1.direct = 1;
+            e1.extremes();
+            e1.direct = 0;
+            e1.reset_sweep(260, 7);
+            e1.reset_writes();
+            e1.ranges();
+            e1.free_first();
+            e1.reset_reads();
+            e1.reset_restart();
+            e1.report(1);
+
+            sw(5'b00010);
+            e2.start_up();
+            e2.random_runs(2);
+            e2.direct = 1;
+            e2.timing(4, 1, 1);
+            e2.report(0);
+
+            sw(5'b00100);
+            e3.start_up();
+            e3.reference();
+            e3.direct = 1;
+            e3.random_runs(1);
+            e3.report(0);
+
+            sw(5'b10000);
+            e5.start_up();
+            e5.random_runs(12);
+            e5.timing(1, 4, 4);
+            e5.timing(2, 2, 1);
+            e5.extremes();
+            e5.report(0);
+
+            sw(5'b01000);
+            e4.start_up();
+            e4.full_size_short();
+            e4.report(0);
+        end
 
         checks = e1.checks + e2.checks + e3.checks + e4.checks + e5.checks;
         errors = e1.errors + e2.errors + e3.errors + e4.errors + e5.errors;
