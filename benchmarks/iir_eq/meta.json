@@ -1,6 +1,6 @@
 {
   "name": "iir_eq",
-  "domain": "Audio effects",
+  "domain": "Audio",
   "language": "SystemVerilog",
   "description": "Multichannel parametric equalizer: 64 audio channels of 24 bits, each through 16 cascaded biquads with their own coefficients, time-shared over five 27x27 multipliers (transposed direct form II, saturation with a clip flag); second-order feedback of the truncation error for accurate low-frequency bands; coefficients and 56/55-bit states in block RAM, one-frame input and output buffers, biquad updates applied as a whole between frames",
   "verified": true,
