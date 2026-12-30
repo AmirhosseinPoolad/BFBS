@@ -43,7 +43,7 @@
 // is in short circular buffers. A reset leaves the memories as they are: whatever was written before the start of a
 // frame is masked by position.
 //
-// Parameters: W, H >= 16; R = 1..7 (window 3x3 to 15x15); ITERS >= 1; OUT_DEPTH a power of two, above 37*ITERS for full
+// Parameters: W, H >= 16; R = 1..7 (window 3x3 to 15x15); ITERS >= 1; OUT_DEPTH a power of two, at least 2, above 37*ITERS for full
 // rate.
 module optical_flow #(
     parameter int W         = 1920,
