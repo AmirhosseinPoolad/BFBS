@@ -1,6 +1,6 @@
 # BFBS Tangible Output Demos
 
-This directory contains scripts and documentation to generate rendered images, animated GIFs, playable WAV audio, and diagnostic plots by simulating existing RTL benchmarks from the BFBS suite under Icarus Verilog (`iverilog` + `vvp`). Generated binary outputs (`*.bmp`, `*.png`, `*.gif`, `*.wav`, `*.csv`) are gitignored; run [`./demos/run_demos.sh`](run_demos.sh) to reproduce them all locally.
+This directory contains scripts and documentation to generate rendered images, animated GIFs, playable WAV audio, and diagnostic plots by simulating existing RTL benchmarks from the BFBS suite under Icarus Verilog (`iverilog` + `vvp`). run [`./demos/run_demos.sh`](run_demos.sh) to reproduce them.
 
 Each demo is driven by a **self-contained Verilog/SystemVerilog testbench** (`benchmarks/<name>/tb_demo_*.{v,sv}`) that synthesizes its own realistic test stimulus, configures and runs the unmodified RTL circuit, verifies key metrics (PSNR, L1 convergence, disparity accuracy, clipping), and writes native `.bmp` / `.wav` / `.csv` files directly from simulation. The companion script [`make_gallery.py`](make_gallery.py) adds labeled headers, builds animated GIFs, and renders the Ambisonic speaker-energy dashboard.
 
