@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Writes coefs_<c>.hex and frames_<c>.hex for tb_superres_cnn, c = f (default size) and s (D 3, S 2, M 2, MAXW 40).
+"""Writes coefs_<c>.hex and frames_<c>.hex for tb_superres_cnn, c = f (default size) and s (D 3, S 2, M 2, MAXW 40),
+coefs_w.hex and frames_w.hex: one image of 1920 x 8 for D 2, S 2, M 1 with row memories of the default width, and frames_b.hex: one image
+of 32 x 16 for network 0 of coefs_f.hex, played with a blocked output.
 
 The expected images come from a model that works on whole images with 64-bit integers: padded arrays, sums over shifted copies, and
 the transposed convolution as an image with every pixel spread over 9 x 9 places. It has no window, stream or latency in it.
@@ -284,6 +286,26 @@ def build(name, D, S, M, wide):
     print(name, len(nets), "sets of", len(nets[0].words()), "words,", len(frames), "frames,", len(out) - 1, "words; largest sums, log2:",
           [tuple(round(float(np.log2(max(1, abs(int(v))))), 2) for v in s) for s in seen])
 
+    return nets
 
-build("f", 12, 8, 1, 1920)
+def one_frame(name, net, im):                               # a file with one image, set 0
+    H, W = im.shape
+    y = net.run(im)
+    out = [1 << 48 | W << 16 | H]
+    for r in range(H):
+        for c in range(W):
+            b = y[2 * r:2 * r + 2, 2 * c:2 * c + 2].ravel()
+            out.append(int(im[r, c]) << 32 | int(b[3]) << 24 | int(b[2]) << 16 | int(b[1]) << 8 | int(b[0]))
+    print(name, "%d x %d" % (W, H), "output mean %.1f, at 0 %d, at 255 %d" % (y.mean(), (y == 0).sum(), (y == 255).sum()))
+    (HERE / f"frames_{name}.hex").write_text("".join(f"{x:014x}\n" for x in out + [0xff << 48 | len(out)]))
+
+
+nets = build("f", 12, 8, 1, 1920)
+one_frame("b", nets[0], np.random.default_rng(13).integers(0, 256, (16, 32)))
 build("s", 3, 2, 2, 0)
+net = random_net(np.random.default_rng(28), 2, 2, 1)       # a seed without limited pixels in this image
+(HERE / "coefs_w.hex").write_text("".join(f"{x:08x}\n" for x in net.words()))
+rng = np.random.default_rng(12)
+im = np.full((8, 1920), 100)                            # noise at both ends and around every power of two from 64 on; the rest is quick to simulate
+for x in (0, 64, 128, 256, 512, 1024, 1536, 1792, 1912): im[:, max(x - 8, 0):x + 8] = rng.integers(0, 256, im[:, max(x - 8, 0):x + 8].shape)
+one_frame("w", net, im)
