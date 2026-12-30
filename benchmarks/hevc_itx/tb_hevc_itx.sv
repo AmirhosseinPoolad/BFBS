@@ -7,6 +7,10 @@
 //
 // Three configurations run one after the other: the defaults, 10 bits with small memories, and
 // 12 bits with the smallest ones. Prints PASS or FAIL.
+//
+// Every section below runs in every configuration. The normal run (QUICK) takes fewer single coefficients, round trips
+// and random blocks, and a reset at every 5th or 11th offset, and for 8 bits at each of those at which the ends of
+// the first column passes are in the pipeline. HEVC_EXTENDED takes all of them.
 `timescale 1ns/1ps
 
 module tb_hevc_itx;
@@ -16,9 +20,14 @@ module tb_hevc_itx;
   wire [3:0] go;
   assign go[0] = 1'b1;
   int e0, e1, e2;
-  itx_bench #(.BD(8),  .CD(128), .TD(128), .OD(64), .NRAND(500), .FULL(1)) b0 (.ck(clk), .go(go[0]), .fin(go[1]), .errors(e0));
-  itx_bench #(.BD(10), .CD(64),  .TD(64),  .OD(8),  .NRAND(250), .FULL(0)) b1 (.ck(clk), .go(go[1]), .fin(go[2]), .errors(e1));
-  itx_bench #(.BD(12), .CD(32),  .TD(32),  .OD(2),  .NRAND(250), .FULL(0)) b2 (.ck(clk), .go(go[2]), .fin(go[3]), .errors(e2));
+`ifdef HEVC_EXTENDED
+  localparam int Q = 0;
+`else
+  localparam int Q = 1;
+`endif
+  itx_bench #(.BD(8),  .CD(128), .TD(128), .OD(64), .NRAND(Q ? 100 : 500), .FULL(1), .QUICK(Q)) b0 (.ck(clk), .go(go[0]), .fin(go[1]), .errors(e0));
+  itx_bench #(.BD(10), .CD(64),  .TD(64),  .OD(8),  .NRAND(Q ? 50 : 250), .FULL(0), .QUICK(Q)) b1 (.ck(clk), .go(go[1]), .fin(go[2]), .errors(e1));
+  itx_bench #(.BD(12), .CD(32),  .TD(32),  .OD(2),  .NRAND(Q ? 50 : 250), .FULL(0), .QUICK(Q)) b2 (.ck(clk), .go(go[2]), .fin(go[3]), .errors(e2));
 
   initial begin
     wait (go[3] || e0 + e1 + e2 >= 20);         // no point in going on after 20 errors
@@ -29,13 +38,15 @@ module tb_hevc_itx;
 endmodule
 
 module itx_bench #(
-  parameter int BD = 8, CD = 128, TD = 128, OD = 64, NRAND = 100, FULL = 0
+  parameter int BD = 8, CD = 128, TD = 128, OD = 64, NRAND = 100, FULL = 0, QUICK = 0
 ) (
   input  logic ck, go,
   output logic fin,
   output int   errors
 );
   localparam int TAG_W = 4;
+  localparam bit WIDE = FULL != 0 && QUICK == 0;    // the largest selection
+  localparam int RSTEP = QUICK == 0 ? 1 : FULL != 0 ? 5 : 11;   // distance of the reset offsets
   wire clk = ck && go && !fin;                  // only the running configuration is clocked
 
   // ---- matrices of the standard ----
@@ -407,7 +418,7 @@ module itx_bench #(
       s = m == 4 ? 0 : m;
       n = 4 << s;
       for (int p = 0; p < n*n; p++)
-        if (s < (FULL != 0 ? 3 : 2) || (FULL != 0 && (p % 32 == (p/32*7) % 32 || p % 32 == (p/32*7 + 16) % 32)) || p % (n+1) == 0) begin
+        if (s < (WIDE ? 3 : FULL == 0 && QUICK != 0 ? 1 : 2) || (WIDE && (p % 32 == (p/32*7) % 32 || p % 32 == (p/32*7 + 16) % 32)) || p % ((QUICK != 0 && s == 3 ? 3 : 1)*(n+1)) == 0) begin
           clear();
           coef[p/n][p%n] = p[0] ? 32767 : -32768;
           send(s, m == 4, 0, 0);
@@ -424,7 +435,7 @@ module itx_bench #(
       s = m == 4 ? 0 : m;
       n = 4 << s;
       lines = s == 3 ? 1 : s == 2 ? 2 : 4;
-      for (int o = 0; o < n; o += (FULL == 0 && s == 3) ? 5 : 1)
+      for (int o = 0; o < n; o += (!WIDE && s == 3) ? 5 : 1)
         for (int g = 0; g < 2*lines; g++) begin
           ro = o - o % lines + g/2;
           clear();
@@ -437,7 +448,7 @@ module itx_bench #(
     drain();
 
     // 4. Round trip
-    for (int i = 0; i < (BD == 8 ? 5 : 0); i++)
+    for (int i = 0; i < (BD == 8 ? (QUICK != 0 ? 2 : 5) : 0); i++)
       for (int m = 0; m < 5; m++) round_trip(m == 4 ? 0 : m, m == 4);
     drain();
     if (rt_worst > 1) begin errors++; $display("BD=%0d: round trip off by %0d", BD, rt_worst); end
@@ -445,6 +456,7 @@ module itx_bench #(
     // 5. Rate: sparse blocks of one size back to back must keep the output full
     for (s = 0; s < 4; s++) begin
       nb = s == 3 ? 12 : s == 2 ? 40 : 150;
+      if (QUICK != 0 && FULL == 0) nb = nb / 4;
       beats_seen = 0;
       for (int i = 0; i < nb; i++) begin
         clear();
@@ -480,9 +492,9 @@ module itx_bench #(
     join
     drain();
 
-    // 8. One-clock reset at every offset of a mixed sequence. The block sent straight after it
-    //    is checked, and a full one that follows must not see any strip from before.
-    for (off = 0; off < (FULL != 0 ? 150 : 100); off++) begin
+    // 8. One-clock reset at every offset (every RSTEP-th in the normal run, and 25 to 40) of a mixed sequence. The block sent
+    //    straight after it is checked, and a full one that follows must not see any strip from before.
+    for (off = 0; off < (FULL != 0 ? 150 : 100); off += (FULL != 0 && off >= 25 && off < 40) ? 1 : RSTEP) begin
       out_mode = off % 4 == 3 ? 3 : 0;
       fork
         for (int i = 0; i < 40 && !aborted; i++) begin
@@ -517,7 +529,7 @@ module itx_bench #(
       errors++;
       $display("sums not at full scale: %0d %0d %0d %0d", trough_col, peak_col, trough_row, peak_row);
     end
-    if (n_colclip == 0 || n_sat_hi == 0 || n_sat_lo == 0 || n_wait == 0 || busy_abort < 80) begin
+    if (n_colclip == 0 || n_sat_hi == 0 || n_sat_lo == 0 || n_wait == 0 || busy_abort * 5 < n_abort * 4) begin
       errors++;
       $display("coverage: clips %0d, saturations %0d/%0d, waits %0d, aborts with work inside %0d", n_colclip, n_sat_hi, n_sat_lo, n_wait, busy_abort);
     end
