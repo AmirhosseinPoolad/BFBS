@@ -8,6 +8,14 @@
 // hop, length; cfg_ready and lk_ready; held response; at each response status, next hop, route and node counts.
 // While an update is under way a result may equal the table before or after it, nothing else, and for a key that
 // is looked up repeatedly the change happens once. As soon as the response is out only the new table counts.
+//
+// The default run has every operation and status in all four sizes, every prefix length of both families, every level filled
+// in the size with the 4-bit root, a node with all its uses in the other three, and fewer random operations and reset
+// instants than the long run; every clock of a short insert and delete is still hit by a reset, apart from the wait for the
+// lookups under way. At the default size the first level of 512 nodes is filled up to the refusal, and the bench presets the
+// middle of the memories and moves the clearing after the reset over it. The long run (about an hour) does everything in every
+// size, with nothing preset:
+//   iverilog -g2012 -s tb_lpm_router -Ptb_lpm_router.EXTENDED=1 -o lpm.vvp lpm_router.sv tb_lpm_router.sv && vvp -n lpm.vvp
 `timescale 1ns/1ps
 
 module lpm_bench #(
@@ -19,7 +27,9 @@ module lpm_bench #(
     parameter int TAG_W  = 8,
     parameter int ID     = 0,
     parameter int BIG    = 0,        // default-size run: directed parts only
-    parameter int RESETS = 0,        // sweep of one-clock resets
+    parameter int RESETS = 0,        // sweep of one-clock resets, 1: every clock, n: every n-th (n odd)
+    parameter bit FAST   = 0,        // the short selection
+    parameter int KDENSE = 1,        // FAST: the IPv6 level that gets a node with all its uses, 0: none
     parameter int OPS    = 1000,     // random operations per phase
     parameter int M      = 1024      // routes the model can hold
 ) (
@@ -365,7 +375,7 @@ module lpm_bench #(
             lk_valid <= 1'b1;
             lk_v6    <= g_f;
             lk_key   <= g_key;
-        end else begin
+        end else if (!FAST || lk_valid !== 1'b0) begin                // short run: one random address per gap
             lk_valid <= 1'b0;
             lk_v6    <= 1'($urandom);
             lk_key   <= {4{$urandom}};
@@ -450,22 +460,22 @@ module lpm_bench #(
         int n, l;
         a = rnd128();
         n = f ? 128 : 32;
-        for (int i = 0; i <= n; i += step) begin
+        for (int i = 0; i <= n; i += (FAST && i < 8) ? 1 : step) begin
             l = (order == 0) ? i : (order == 1) ? n - i : (i * 37) % (n + 1);
             op_wait(2'd0, f, a, l, l * 5 + 3);
-            if (!BIG || (i % 16) == 0) ladder(f, a);
+            if ((!BIG && !FAST) || (i % 16) == 0) ladder(f, a);
         end
         ladder(f, a);
-        for (int i = 0; i <= n; i += step) begin
+        for (int i = 0; i <= n; i += (FAST && i < 8) ? 1 : step) begin
             l = (order == 0) ? i : (order == 1) ? n - i : (i * 37) % (n + 1);
             op_wait(2'd2, f, a, l, $urandom);
             op_wait(2'd0, f, a, l, l * 7 + 1);
         end
         ladder(f, a);
-        for (int i = 0; i <= n; i += step) begin
+        for (int i = 0; i <= n; i += (FAST && i < 8) ? 1 : step) begin
             l = (order == 0) ? n - i : (order == 1) ? n - i : (i * 53) % (n + 1);
             op_wait(2'd1, f, a, l, $urandom);
-            if (!BIG || (i % 16) == 0) ladder(f, a);
+            if ((!BIG && !FAST) || (i % 16) == 0) ladder(f, a);
         end
         flush();
     endtask
@@ -522,14 +532,14 @@ module lpm_bench #(
         base  = rnd128();
         for (int i = 0; i <= c; i++) begin
             p = base ^ (128'(i) << (128 - above));
-            l = above + 1 + (i & 3);
+            l = above + ((BIG && FAST) ? 4 : 1 + (i & 3));          // /+4 changes the fewest entries
             op_wait(2'd0, f, p, l, i * 3 + k);
             if (strict && i == c - 1 && used[k] != c) fail("fill: level not full");
             if (strict && i == c && p_stat != 3) fail("fill: expected NO_SPACE");
         end
         for (int i = 0; i <= c; i += slow) look(f, base ^ (128'(i) << (128 - above)));
         p = base ^ (128'(c / 2) << (128 - above));
-        op_wait(2'd1, f, p, above + 1 + ((c / 2) & 3), 0);
+        op_wait(2'd1, f, p, above + ((BIG && FAST) ? 4 : 1 + ((c / 2) & 3)), 0);
         op_wait(2'd0, f, base ^ (128'(c) << (128 - above)), above + 4, 77);
         // the path number c may need one more node in the level above; if that level is full, the path of p must fit
         if (p_stat == 3 && used[k] < c) op_wait(2'd0, f, p, above + 4, 78);
@@ -597,6 +607,7 @@ module lpm_bench #(
             default: l = rnd(129);
         endcase
         if (!f && l > 32) l = 32 - (l & 15);
+        if (FAST && ROOT_W > 8 && l < ROOT_W - 8) l = l + ROOT_W - 8; // the shorter ones take up to 131000 clocks
         if (l > 0 && rnd(3) != 0) begin
             t = 127 - rnd(l);
             p[t] = ~p[t];
@@ -650,7 +661,7 @@ module lpm_bench #(
         int off, l;
         for (int kind = 0; kind < 5; kind++) begin
             busy = 1'b1;
-            for (off = 0; busy; off++) begin
+            for (off = 0; busy; off += RESETS) begin
                 rate = 100;
                 if (mcount != 0) fail("sweep: table not empty");
                 a = rnd128();
@@ -695,6 +706,97 @@ module lpm_bench #(
         end
     endtask
 
+    // Short run: the last slot of every level is in use and every free stack holds one node twice when the reset comes, then
+    // the same routes must be new and get nodes of their own. The first node taken after a clearing is the last of its level.
+    task automatic clear_check();
+        logic [127:0] a, ones;
+        ones = '1;
+        a = rnd128() & ~mask(1);                                      // another root entry, so no node in common
+        rate = 20;
+        pulse_reset();
+        wait_clear();
+        op_wait(2'd0, 1'b1, ones, 128, 1);
+        op_wait(2'd0, 1'b1, a, 128, 2);
+        op_wait(2'd1, 1'b1, ones, 128, 0);                            // the freed nodes are the next to be taken
+        for (int l = ROOT_W; l <= 128; l += 4) op_wait(2'd0, 1'b1, ones, l, l + 3);
+        pulse_reset();
+        wait_clear();
+        for (int l = ROOT_W; l <= 128; l += 4) begin
+            op_wait(2'd0, 1'b1, ones, l, l + 5);
+            if (p_stat != 0) fail("clear check: route not new");
+        end
+        op_wait(2'd0, 1'b1, a, 128, 4);
+        ladder(1'b1, ones);
+        ladder(1'b1, a);
+        flush();
+        pulse_reset();
+        wait_clear();
+    endtask
+
+    // Short run: a one-clock reset in every clock of an insert and a delete just below the root and of a new default route,
+    // apart from the middle of the wait for the lookups under way. Starts and ends with an empty table.
+    task automatic reset_fine();
+        logic [127:0] a;
+        int l, total;
+        rate = 20;
+        for (int kind = 0; kind < 3; kind++) begin
+            l = (kind == 2) ? 0 : ROOT_W + 4;
+            total = 0;
+            for (int off = -1; off <= total; off++) begin             // -1: no reset, counts the clocks
+                if (off == total - LATENCY + 2) off = total - 4;
+                a = rnd128();
+                if (kind == 1 || (off & 3) == 0) begin
+                    op_wait(2'd0, 1'b1, a, l, 11);
+                    look(1'b1, a);
+                    if (kind != 1) op_wait(2'd1, 1'b1, a, l, 0);
+                end
+                send((kind == 1) ? 2'd1 : 2'd0, 1'b1, a, l, 12);
+                if (off < 0) begin
+                    for (total = 0; total < OPLIMIT && pend; total++) @(negedge clk);
+                end else begin
+                    repeat (off) @(negedge clk);
+                    if (pend != (off < total)) fail("reset sweep: length of the update");
+                end
+                pulse_reset();
+                n_reset = n_reset + 1;
+                wait_clear();
+                op_wait(2'd2, 1'b1, a, l, 0);
+                look(1'b1, a);
+            end
+        end
+        flush();
+    endtask
+
+    // Short run at the default size: the design clears the first and the last 1000 or more addresses of every memory, what it
+    // would write in between is preset, and the sweep is moved over that part. CLEAR clocks become 2048.
+    logic preset = 1'b0;
+    if (BIG && FAST) begin : g_preset
+        initial begin
+            wait (preset);
+            for (int i = 1024; i < (2 << ROOT_W) - 1000; i++) dut.root_ent[i]  = '0;
+            for (int i = 1024; i < (4 << ROOT_W) - 1000; i++) dut.root_slot[i] = '0;
+        end
+        for (genvar k = 1; k <= LEVELS; k++) begin : g_lv
+            localparam int NB = (ROOT_W + 4 * k > 64) ? NB_C : (ROOT_W + 4 * k > 32) ? NB_B : NB_A;
+            initial begin
+                wait (preset);
+                for (int i = 1024; i < (16 << NB) - 1000; i++) dut.g_lv[k].ent[i]  = '0;
+                for (int i = 1024; i < (32 << NB) - 1000; i++) dut.g_lv[k].slot[i] = '0;
+                for (int i = 1024; i < (1 << NB) - 1000; i++) begin
+                    dut.g_lv[k].cnt[i] = '0;
+                    dut.g_lv[k].stk[i] = NB'(i);
+                end
+            end
+        end
+    end
+    task automatic skip_clearing();
+        repeat (1024) @(negedge clk);
+        preset = 1'b1;
+        #1;
+        dut.sweep = dut.sweep - 2048;                                 // through zero to the last addresses
+        clear_cnt = clear_cnt + CLEAR - 2048;
+    endtask
+
     int n_reset;
     initial begin
         done = 1'b0; errs = 0; checks = 0; started = 1'b0; cyc = 0; pend = 1'b0; clear_cnt = 0;
@@ -703,7 +805,7 @@ module lpm_bench #(
         for (int i = 0; i < 5; i++) n_stat[i] = 0;
         for (int i = 0; i < 8; i++) seed[i] = rnd128();
         for (int i = 4; i < 8; i++) seed[i] = (seed[i] & ~mask(12 * i)) | (seed[i - 4] & mask(12 * i));
-        rate = 100; dir_v = 1'b0; dir_f = 1'b0; dir_key = '0; hot_on = 1'b0; hot_new = 1'b0; hot_f = 1'b0; hot_key = '0;
+        rate = FAST ? 25 : 100; dir_v = 1'b0; dir_f = 1'b0; dir_key = '0; hot_on = 1'b0; hot_new = 1'b0; hot_f = 1'b0; hot_key = '0;
         cfg_valid = 1'b0; cfg_addr = 3'd0; cfg_data = 32'd0;
         rst = 1'b1;
         @(negedge clk);
@@ -715,6 +817,7 @@ module lpm_bench #(
             @(negedge clk);
         end
         cfg_valid = 1'b0;
+        if (BIG && FAST) skip_clearing();
         wait_clear();
         op_wait(2'd0, 1'b0, 128'd0, 32, 1);                           // 0.0.0.0/32
         look(1'b0, 128'd0);
@@ -722,7 +825,17 @@ module lpm_bench #(
         op_wait(2'd1, 1'b0, 128'd0, 32, 1);
         illegal();
 
-        if (BIG) begin
+        if (BIG && FAST) begin
+            // one clearing of the memories only; the first level of 512 nodes is filled up to the refusal
+            rate = 5;
+            all_lengths_big();
+            dense_node(1'b0, 1, 0);
+            rate = 5;
+            fill_level(1'b1, 13, 1);
+            if (n_stat[3] < 1) fail("default size: level not filled");
+            rate = 20;
+            random_ops(OPS, 50);
+        end else if (BIG) begin
             rate = 20;
             all_lengths_big();
             // the deepest level first, it leaves room above; the later fills meet nodes that are in use already
@@ -742,6 +855,39 @@ module lpm_bench #(
             dense_node(1'b1, 13, 2);
             dense_node(1'b1, LEVELS - 1, 0);
             random_ops(OPS, 70);
+        end else if (FAST) begin
+            // lengths far below ROOT_W take thousands of clocks, so all of them are left to the sizes with a small root
+            rate = 40;
+            all_lengths(1'b0, (ID == 2) ? 3 : 1, (ID == 2) ? 2 : ID);
+            all_lengths(1'b1, (ID == 1) ? 11 : (ID == 2) ? 10 : 7, (3 - ID) % 3);
+            // every level is filled with the 4-bit root, where the levels are smallest
+            for (int k = 1; k <= LEVELS; k++) if (ID == 1 || k == 1 + ID || k == LEVELS || (ID == 0 && k == 14)) begin
+                rate = rnd(101);
+                fill_level(1'b1, k, 1);
+                // emptied by deletes or, where the clearing is short, by a reset
+                if (k % 4 == 2 || ROOT_W > 8) clear_table();
+                else begin
+                    pulse_reset();
+                    wait_clear();
+                end
+                if (ROOT_W + 4 * k <= 32) begin
+                    fill_level(1'b0, k, 1);
+                    clear_table();
+                end
+            end
+            random_ops(OPS, 70);
+            random_ops(OPS, 30);
+            clear_table();
+            if (RESETS != 0) begin
+                reset_sweep();
+                clear_check();
+                reset_fine();
+            end
+            for (int k = 1; k <= LEVELS; k++) begin
+                rate = rnd(101);
+                if (k == KDENSE || (k == LEVELS && ID == 0)) dense_node(1'b1, k, k % 3);
+                if (k == 1 + ID && ID == 2) dense_node(1'b0, k, (k + 1) % 3);
+            end
         end else begin
             for (int o = 0; o < 3; o++) begin
                 all_lengths(1'b0, 1, o);
@@ -773,7 +919,7 @@ module lpm_bench #(
         flush();
         for (int i = 0; i < 5; i++) if (n_stat[i] == 0) fail($sformatf("status %0d never seen", i));
         // a node with 16 below it needs a level of at least 16 nodes
-        if (n_dense != ((MAXNB >= 4) ? 46 : 30 + (1 << MAXNB))) fail("no node had all its uses");
+        if ((!FAST || KDENSE != 0) && n_dense != ((MAXNB >= 4) ? 46 : 30 + (1 << MAXNB))) fail("no node had all its uses");
         if (n_old == 0 || n_new == 0 || n_hot == 0) fail("no lookup saw an update in progress");
         $display("[%0d] ROOT_W=%0d NB=%0d/%0d/%0d NH_W=%0d: checks=%0d errors=%0d status=%0d/%0d/%0d/%0d/%0d during updates old=%0d new=%0d hot=%0d resets=%0d uses=%0d clocks=%0d",
                  ID, ROOT_W, NB_A, NB_B, NB_C, NH_W, checks, errs, n_stat[0], n_stat[1], n_stat[2], n_stat[3], n_stat[4],
@@ -786,7 +932,7 @@ module lpm_bench #(
         logic [127:0] a;
         for (int f = 0; f < 2; f++) begin
             a = rnd128();
-            for (int l = 0; l <= (f ? 128 : 32); l += (l < 4) ? 4 : 1) op_wait(2'd0, 1'(f), a, l, l * 7 + 2);
+            for (int l = 0; l <= (f ? 128 : 32); l += (l == 0 && FAST) ? 8 : (l < 4) ? 4 : 1) op_wait(2'd0, 1'(f), a, l, l * 7 + 2);
             ladder(1'(f), a);
             for (int l = (f ? 128 : 32); l > 8; l -= 3) op_wait(2'd1, 1'(f), a, l, 0);
             ladder(1'(f), a);
@@ -798,18 +944,23 @@ module lpm_bench #(
     endtask
 endmodule
 
-module tb_lpm_router;
+module tb_lpm_router #(parameter bit EXTENDED = 0);
+    localparam bit F = !EXTENDED;
+
     logic [3:0] done;
     int errs [0:3];
     int checks [0:3];
 
-    lpm_bench #(.ID(0), .ROOT_W(8), .NB_A(4), .NB_B(4), .NB_C(3), .NH_W(10), .OPS(300)) b0
+    lpm_bench #(.ID(0), .ROOT_W(8), .NB_A(4), .NB_B(4), .NB_C(3), .NH_W(10), .OPS(F ? 50 : 300), .FAST(F), .KDENSE(12)) b0
         (.done(done[0]), .errs(errs[0]), .checks(checks[0]));
-    lpm_bench #(.ID(1), .ROOT_W(4), .NB_A(1), .NB_B(3), .NB_C(2), .NH_W(16), .TAG_W(3), .OPS(200), .RESETS(1)) b1
+    lpm_bench #(.ID(1), .ROOT_W(4), .NB_A(1), .NB_B(3), .NB_C(2), .NH_W(16), .TAG_W(3), .OPS(F ? 40 : 200), .RESETS(F ? 101 : 1), .FAST(F),
+                .KDENSE(0)) b1
         (.done(done[1]), .errs(errs[1]), .checks(checks[1]));
-    lpm_bench #(.ID(2), .ROOT_W(12), .NB_A(3), .NB_B(1), .NB_C(5), .NH_W(1), .TAG_W(12), .OPS(200)) b2
+    lpm_bench #(.ID(2), .ROOT_W(12), .NB_A(3), .NB_B(1), .NB_C(5), .NH_W(1), .TAG_W(12), .OPS(F ? 25 : 200), .FAST(F),
+                .KDENSE(15)) b2
         (.done(done[2]), .errs(errs[2]), .checks(checks[2]));
-    lpm_bench #(.ID(3), .ROOT_W(16), .NB_A(13), .NB_B(12), .NB_C(9), .NH_W(10), .BIG(1), .OPS(60), .M(9600)) b3
+    lpm_bench #(.ID(3), .ROOT_W(16), .NB_A(13), .NB_B(12), .NB_C(9), .NH_W(10), .BIG(1), .OPS(F ? 20 : 60), .M(9600),
+                .FAST(F)) b3
         (.done(done[3]), .errs(errs[3]), .checks(checks[3]));
 
     int e;
