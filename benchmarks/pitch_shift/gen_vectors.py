@@ -148,28 +148,31 @@ def small(n, osamp, voices, reps):
     s.save()
 
 
-def default(n, osamp, voices, ids):
+def default(n, osamp, first, second, third, fourth, fifth):
+    """The arguments are the voice numbers of each play(). Voices do not depend on each other, so the numbers appear in
+    the block headers only. At the default size every index bit has a pair of voices that differ in this bit alone and
+    run interleaved: an address without that bit mixes them in every memory that is kept per voice."""
     s = Stream(n, osamp)
     head(s)
     d = n - s.hop
     # tones up a fifth, down a fourth and an octave up; settled after 2N samples
     f = [0.0312, 0.0833, 0.0571]
     r = [24576, 12288, 32768]
-    y = s.play([[ids[i], tone(3 * n, f[i], 16000), r[i], True, 0] for i in range(3)]
-               + [[ids[3], speech(3 * n // 2, 0.021), ONE, True, 1]])
+    y = s.play([[first[i], tone(3 * n, f[i], 16000), r[i], True, 0] for i in range(3)]
+               + [[first[3], speech(3 * n // 2, 0.021), ONE, True, 1]])
     for i in range(3):
         x, g = np.floor(tone(3 * n, f[i], 16000) + 0.5), V.FloatVoice(n, osamp)
         z = np.concatenate([g.block(x[j:j + s.hop], r[i]) for j in range(0, 3 * n, s.hop)])
         (a, rest), (af, restf) = level(y[i][2 * n:], f[i] * r[i] / ONE), level(z[2 * n:], f[i] * r[i] / ONE)
         print(f"   tone {f[i]} x {r[i] / ONE}: level {a:.0f} of 16000, rest {rest:.1f} rms; double precision {af:.0f}, {restf:.1f}")
         assert abs(a - af) < 8 and abs(rest - restf) < 2 and a > 0.5 * 16000
-    s.play([[ids[1], aligned(n, False), 32768, True, 0], [ids[2], aligned(n, True), 32768, True, 0]])
-    s.play([[ids[0], rng.integers(-32768, 32768, d // 2 // s.hop * s.hop), [40000, 5000, 21000], True, 0],
-            [ids[1], signals(n, d // 2 // s.hop * s.hop)["slow square"], 8192, False, 0]])
+    s.play([[second[0], aligned(n, False), 32768, True, 0], [second[1], aligned(n, True), 32768, True, 0]])
+    s.play([[third, rng.integers(-32768, 32768, d // 2 // s.hop * s.hop), [40000, 5000, 21000], True, 0],
+            [second[0], signals(n, d // 2 // s.hop * s.hop)["slow square"], 8192, False, 0]])      # goes on without restart
     sig = signals(n, n)
-    s.play([[ids[2], sig["min"], 8192, True, 0], [ids[3], sig["alternate"], 18000, True, 0]])
+    s.play([[fourth[0], sig["min"], 8192, True, 0], [fourth[1], sig["alternate"], 18000, True, 0]])
     # repeated, the peaks of all frames meet: the largest overlap-add sums, about 9 times full scale
-    s.play([[ids[i], np.tile(aligned(n, i == 1), 3), 32768, True, 0] for i in (0, 1)])
+    s.play([[fifth[i], np.tile(aligned(n, i == 1), 3), 32768, True, 0] for i in (0, 1)])
     s.save()
 
 
@@ -189,11 +192,12 @@ compare_float()
 small(64, 4, 3, 3)
 small(64, 16, 2, 2)
 small(256, 8, 5, 1)
-default(1024, 16, 128, [127, 0, 64, 85])
+# index bits decided: head() 0; then 6, 5, 4 (127 against 63, 95, 111); 1; 6; 2; 3
+default(1024, 16, [63, 127, 95, 111], [0, 2], 64, [85, 81], [42, 34])
 small(64, 8, 20, 2)                         # more voices than N/4
 if "all" in sys.argv:                       # the other parameter sets, not delivered
     for n, osamp in ((256, 4), (256, 16)):
         small(n, osamp, 2, 1)
-    default(1024, 4, 5, [4, 0, 3, 2])
-    default(1024, 8, 9, [8, 0, 3, 2])
+    default(1024, 4, [4, 0, 3, 2], [0, 3], 4, [3, 2], [4, 0])
+    default(1024, 8, [8, 0, 3, 2], [0, 3], 8, [3, 2], [8, 0])
 print("   largest use of each width:", {k: round(v, 3) for k, v in V.MARG.items()})
