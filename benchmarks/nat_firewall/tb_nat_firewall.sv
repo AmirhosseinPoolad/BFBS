@@ -4,15 +4,27 @@
 // change during a script. The small size is then reset for one clock after every number of clocks of a short script,
 // which runs again in full after each reset. A second script for the small size holds resets of its own: at every clock
 // of a lookup, while sessions end, and after every register has been changed.
+// The normal run leaves out the size of 65536, takes a shorter script (c16) for the default size, without a sweep of the
+// whole table, and resets the short script at every third clock. NAT_EXTENDED runs everything.
 // Prints PASS or FAIL.
 `timescale 1ns/1ps
 
 module tb_nat_firewall;
   logic [3:0] fin;
+`ifdef NAT_EXTENDED
+  localparam int X = 1;
+`else
+  localparam int X = 0;
+`endif
   int e0, e1, e2, e3;
-  nat_bench #(.LSET(4),  .LBUF(9),  .RESETS(1), .IN("in_s4.hex"),  .OUT("out_s4.hex"))  b0 (.go(1'b1),   .fin(fin[0]), .errors(e0));
-  nat_bench #(.LSET(14), .LBUF(10), .RESETS(0), .IN("in_s14.hex"), .OUT("out_s14.hex")) b1 (.go(fin[0]), .fin(fin[1]), .errors(e1));
-  nat_bench #(.LSET(16), .LBUF(11), .RESETS(0), .IN("in_s16.hex"), .OUT("out_s16.hex")) b2 (.go(fin[1]), .fin(fin[2]), .errors(e2));
+  nat_bench #(.LSET(4),  .LBUF(9),  .RESETS(X ? 1 : 3), .IN("in_s4.hex"),  .OUT("out_s4.hex"))  b0 (.go(1'b1),   .fin(fin[0]), .errors(e0));
+  if (X) begin : g_full
+    nat_bench #(.LSET(14), .LBUF(10), .RESETS(0), .IN("in_s14.hex"), .OUT("out_s14.hex")) b1 (.go(fin[0]), .fin(fin[1]), .errors(e1));
+    nat_bench #(.LSET(16), .LBUF(11), .RESETS(0), .IN("in_s16.hex"), .OUT("out_s16.hex")) b2 (.go(fin[1]), .fin(fin[2]), .errors(e2));
+  end else begin : g_short
+    assign fin[1] = 1'b1, e1 = 0;
+    nat_bench #(.LSET(16), .LBUF(11), .RESETS(0), .IN("in_c16.hex"), .OUT("out_c16.hex")) b2 (.go(fin[0]), .fin(fin[2]), .errors(e2));
+  end
   nat_bench #(.LSET(4),  .LBUF(9),  .RESETS(0), .IN("in_r4.hex"),  .OUT("out_r4.hex"))  b3 (.go(1'b1),   .fin(fin[3]), .errors(e3));
   initial begin
     wait (&fin || e0 + e1 + e2 + e3 >= 20);
@@ -56,7 +68,7 @@ module nat_bench #(parameter int LSET = 4, LBUF = 9, RESETS = 0, parameter IN = 
   logic [79:0] c;
   logic [71:0] x, mask;
   int          since = 0;                              // clocks after the reset
-  int          calm = 500;                             // clocks without any beat after which nothing is under way
+  int          calm = 250;                             // clocks without any beat after which nothing is under way
   task automatic step(input logic reset, input logic offer);
     c = cmd[cp];
     in_valid = 0; tick = 0; cfg_we = 0; rst = reset;
@@ -213,19 +225,19 @@ module nat_bench #(parameter int LSET = 4, LBUF = 9, RESETS = 0, parameter IN = 
       len = n_clk - t0;
       restart(0);
       t0 = n_clk;
-      for (int off = 0; off < len && errors < 20; off++) begin
+      for (int off = 0; off < len && errors < 20; off += RESETS) begin
         while (cp != mark && n_clk - t0 < off) step(0, 0);
         if (quiet <= 45) begin                         // otherwise everything has left
           if (dut.p_ip) in_slot[dut.slot]++;
           if (out_valid) n_out_rst++;
-          restart(off % 2 == 0);
+          restart(off / RESETS % 2 == 0);
           n_rst++;
           while (cp != mark && errors < 20) step(0, 0);
-          restart(off % 3 == 0);
+          restart(off / RESETS % 3 == 0);
           t0 = n_clk;
         end
       end
-      if (n_out_rst < 20) bad("bench: too few resets during a frame that leaves");
+      if (n_out_rst < 20 / RESETS) bad("bench: too few resets during a frame that leaves");
       $display("  %0d resets under way, %0d while a frame left, %0d %0d %0d %0d %0d %0d %0d %0d in the clocks of a lookup, %0d errors", n_rst, n_out_rst,
         in_slot[0], in_slot[1], in_slot[2], in_slot[3], in_slot[4], in_slot[5], in_slot[6], in_slot[7], errors);
     end

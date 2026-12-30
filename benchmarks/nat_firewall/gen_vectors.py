@@ -9,7 +9,7 @@ Command, 80 bits: op[79:72] and
   02 beat             last[71] dir[70] empty[69:67] data[63:0]
   03 drain            beats that must have come out so far [31:0]
   04 ticks            number [15:0]
-  05 register check   addr[39:32] data[31:0]
+  05 register check   addr[39:32] data[31:0]; two clocks each
   06 wait for a sweep of the table
   07 speed test       [0]: 1 from here on no gaps and no stalls, and in_ready must stay high; 0 end
   08 tick now, without draining
@@ -178,6 +178,31 @@ class Script:
         for i, v in enumerate(self.cnt + [self.opened, self.opened - active, active, 0]):
             self.cmd(5, (0xC0 + i) << 32 | v)
 
+    def check_now(self, table=False):
+        """The counters that don't depend on how far the sweep has come: all but ended sessions and sessions in the table.
+        These two as well with table: every session that has ended must have been met by a packet for its set."""
+        self.drain()
+        for i, v in enumerate(self.cnt + [self.opened]):
+            self.cmd(5, (0xC0 + i) << 32 | v)
+        if table:
+            there = [x for s in self.sets.values() for x in s if x]
+            assert all(self.live(x) for x in there)
+            self.cmd(5, 0xCA << 32 | self.opened - len(there))
+            self.cmd(5, 0xCB << 32 | len(there))
+        self.clearing(0)
+
+    def clearing(self, v):
+        """Register cc: the table is being cleared, for 2^LSET clocks after a reset. A read takes two clocks."""
+        self.cmd(5, 0xCC << 32 | v)
+
+    def visit(self, n):
+        """The lookup of a packet clears what has ended in its set."""
+        ways = self.sets.setdefault(n, [None] * 4)
+        for w in range(4):
+            if ways[w] and not self.live(ways[w]):
+                ways[w] = None
+        return ways
+
     # ---- model ----
     def live(self, s):
         if s["proto"] == TCP:
@@ -207,7 +232,7 @@ class Script:
         if dir == 0:
             sport, dport = p.sport, 0 if p.proto == ICMP else p.dport
             n = self.hash(p.src, p.dst, sport, dport, p.proto)
-            ways = self.sets.setdefault(n, [None] * 4)
+            ways = self.visit(n)
             hit = [w for w in range(4) if ways[w] and self.live(ways[w]) and
                    ways[w]["id"] == (p.proto, p.src, sport, p.dst, dport)]
             syn = fl & (SYN | ACK | FIN | RST) == SYN
@@ -234,7 +259,7 @@ class Script:
             if port < 32768 or place >= 1 << self.li:
                 return "no session", None
             n, w = place >> 2, place & 3
-            s = self.sets.get(n, [None] * 4)[w]
+            s = self.visit(n)[w]
             rport = 0 if p.proto == ICMP else p.sport
             if not s or not self.live(s) or (s["proto"], s["id"][3], s["id"][4]) != (p.proto, p.src, rport):
                 return "no session", None
@@ -749,6 +774,9 @@ def headers(s, rng, base):
         x = Pkt(a, b, UDP, 6600, 7, b"0123456789") if dir == 0 else s.reply(q, data=b"0123456789")
         for cut in (33, 34):
             s.raw(x.frame(opt=b"\1" * 8, cut=cut), dir, "unsupported" if cut == 34 else "malformed")
+        for proto in (TCP, UDP, ICMP):                   # the longest IP length
+            y = Pkt(a, b, proto, 6600, 7, b"0123456789")
+            s.raw(y.frame(total=65535), dir, "malformed")
         for total in (19, 20):
             s.raw(x.frame(total=total, frag=0x2000), dir, "unsupported" if total == 20 else "malformed")
             f = bytearray(x.frame(total=total))
@@ -758,16 +786,17 @@ def headers(s, rng, base):
             s.raw(bytes(f), dir, "unsupported" if total == 20 else "malformed")
 
 
-def blocked(s, rng):
-    """The output stands still until nothing more is taken: many short frames fill the descriptors, long ones the buffer."""
+def blocked(s, rng, turns, long):
+    """The output stands still until nothing more is taken: many short frames fill the descriptors, long ones the buffer.
+    long is the number of long frames: more than the buffer holds, and less than there are descriptors."""
     a, b = NET | 11, ip("192.0.2.78")
     q = s.send(Pkt(a, b, UDP, 6400, 5), 0, "out")
-    for turn in range(3):
+    for turn in range(turns):
         for kind in range(3):
             s.drain()
             s.cmd(10, 0)
             s.send(Pkt(a, b, UDP, 6400, 5, bytes(rng.getrandbits(8) for _ in range(40 + turn))), 0, "out")
-            for i in range((70, 70, 6)[kind]):
+            for i in range((70, 70, long)[kind]):
                 if kind == 0:
                     # mostly one beat, with others between them, so that a lost descriptor shows
                     s.raw(Pkt(a, b, UDP, 6400, 5).frame()[:rng.choice((1, 3, 6, 8, 8, 14, 23))], i % 2, "malformed")
@@ -798,19 +827,93 @@ def whole_table(s, rng):
     s.check()
 
 
-def long_timeout(s):
-    """Close to the limit set by the 16 bits of the time."""
-    s.timeouts(9000, 9000, 65300, 9000)
+def long_timeouts(s):
+    """Close to the limit set by the 16 bits of the time, and the complement, so that each register has every bit 0 and 1."""
     a, b = NET | 12, ip("192.0.2.79")
-    q = s.send(Pkt(a, b, UDP, 6500, 5), 0, "out")
-    s.ticks(65300)
-    s.send(s.reply(q), 1, "in")
-    s.ticks(65301)
-    s.send(s.reply(q), 1, "no session")
+    for t in (65300, 65535 - 65300):
+        s.timeouts(t, t, t, t)
+        syn = Pkt(a, b, TCP, 6501, 5, flags=SYN)
+        q = [handshake(s, a, 6500, b, 5)] + [s.send(Pkt(a, b, p, 6502, 5), 0, "out") for p in (UDP, ICMP)]
+        s.send(syn, 0, "out")
+        s.ticks(t)
+        for x in q:
+            s.send(s.reply(x), 1, "in")
+        s.send(syn, 0, "out")
+        s.ticks(t + 1)
+        for x in q:
+            s.send(s.reply(x), 1, "no session")
+        s.send(Pkt(a, b, TCP, 6501, 5, flags=ACK), 0, "no session")
+        s.check()
+
+
+def registers(s, rng):
+    """Every bit of the addresses, masks and ports in the registers, as 0 and as 1. The neighbours that are dropped have
+    another identification: translated, they could otherwise look like the packet they differ from in one bit."""
+    full = 0xFFFFFFFF
+    pub, net, mask, b = (rng.getrandbits(32) for _ in range(4))
+    for inv in (0, full):
+        s.setup(pub ^ inv, net ^ inv, mask ^ inv, permit=1, arp=0)
+        src = net ^ inv ^ ~(mask ^ inv) & full           # differs from the register wherever the mask lets it
+        q = s.send(Pkt(src, b, UDP, 6700, 5), 0, "out")
+        r = s.reply(q)
+        s.send(r, 1, "in")
+        for i in range(32):
+            if (mask ^ inv) >> i & 1:
+                s.send(Pkt(src ^ 1 << i, b, UDP, 6700, 5, ident=1), 0, "address")
+            s.send(Pkt(r.src, r.dst ^ 1 << i, UDP, r.sport, r.dport, ident=1), 1, "address")
+    # rules that differ in all fields: the packet that matches, and with full masks its neighbours in every bit
+    s.setup(pub, 0, 0, permit=0, arp=0)
+    base = [(rng.getrandbits(32), rng.getrandbits(32), rng.randrange(1, 65535)) for _ in range(16)]
+    for inv, m in ((0, full), (full, full), (full, 0)):
+        for i, (src, dst, port) in enumerate(base):
+            port ^= inv & 0xFFFF
+            s.rule(i, 1, src ^ inv, m, dst ^ inv, m, port, port, UDP)
+        for i, (src, dst, port) in enumerate(base):
+            if m:
+                src, dst = src ^ inv, dst ^ inv          # with the masks at 0 all bits differ from the rule
+            port ^= inv & 0xFFFF
+            sp = next(x for x in range(1024, 65536) if s.hash(src, dst, x, port, UDP) == i % (1 << s.lset))
+            s.send(Pkt(src, dst, UDP, sp, port), 0, "out")
+            for d in (-1, 1):
+                s.send(Pkt(src, dst, UDP, sp, port + d, ident=1), 0, "rule")
+            if m and not inv:
+                for k in range(32):
+                    s.send(Pkt(src ^ 1 << k, dst, UDP, sp, port, ident=1), 0, "rule")
+                    s.send(Pkt(src, dst ^ 1 << k, UDP, sp, port, ident=1), 0, "rule")
+        s.ticks(max(s.tmo) + 1)
+    for i in range(16):
+        s.rule(i, v=0)
     s.check()
 
 
-def build(name, lset, seed, big):
+def wide(s, pub):
+    """For the larger tables, right after the reset: addresses and hash key with all bits in use, a rule, ARP, and
+    the sessions in the table and ended, known without a sweep since a packet has come for each that has ended."""
+    keep, s.rng = s.rng, random.Random(s.lset)
+    rng = s.rng
+    s.clearing(1)
+    s.setup(pub, 0, 0, permit=0)
+    s.raw(b"\xff" * 6 + b"\2" * 6 + b"\x08\x06" + bytes(28), 0, "arp", b"\xff" * 6 + b"\2" * 6 + b"\x08\x06" + bytes(28))
+    s.send(Pkt(NET | 1, ip("192.0.2.1"), TCP, 1110, 80, flags=SYN), 0, "rule")
+    s.rule(15, 1)
+    key = rng.getrandbits(128)
+    for k in (key, key ^ (1 << 128) - 1):
+        s.hashkey(k)
+        p = [Pkt(rng.getrandbits(32), rng.getrandbits(32), TCP, rng.getrandbits(16), rng.getrandbits(16), flags=SYN) for _ in range(40)]
+        for x in p:
+            s.send(x, 0, "out")
+        s.check_now(table=True)
+        s.ticks(241)
+        for x in p:
+            x.flags = ACK
+            s.send(x, 0, "no session")
+        s.check_now(table=True)
+    s.rule(15, v=0)
+    s.hashkey(KEY >> 192)
+    s.rng = keep
+
+
+def build(name, lset, seed, big, cut=False):
     s = Script(name, lset, seed)
     rng = s.rng
     pub = ip("203.0.112.0") + 8 * rng.randrange(8)
@@ -838,7 +941,8 @@ def build(name, lset, seed, big):
         s.cmd(9, 1)
         s.ticks(301)
     else:
-        s.checks = 1
+        s.checks = 0 if cut else 1                       # sweeps of the whole table before the one at the end
+        wide(s, pub)
         s.setup(pub, NET, MASK)
         # the timeouts after reset
         q = handshake(s, NET | 3, 1111, ip("192.0.2.1"), 80)
@@ -872,7 +976,7 @@ def build(name, lset, seed, big):
     speed(s, rng, 60)
     s.ticks(100)
     s.timeouts(400, 110, 170, 50)
-    traffic(s, rng, 400 if big else 900, 60 if big else 6, 50 if big else 4, long=not big)
+    traffic(s, rng, 200 if cut else 400 if big else 900, 60 if big else 6, 50 if big else 4, long=not big)
     # the time wraps
     if not big:
         for _ in range(4):
@@ -890,20 +994,26 @@ def build(name, lset, seed, big):
     if not big:
         neighbours(s, rng)
         headers(s, rng, 0x0901)
-    s.checks = max(s.checks, 1)
-    s.check()
-    if not big:
-        s.timeouts(9000, 9000, 9000, 9000)
-        blocked(s, rng)
+    if cut:
+        s.check_now()                                    # a sweep takes 2^19 clocks
+    else:
+        s.checks = max(s.checks, 1)
+        s.check()
+    s.timeouts(9000, 9000, 9000, 9000)
+    if big:
+        blocked(s, rng, 1, 16)
+    else:
+        blocked(s, rng, 3, 6)
         s.ticks(9001)
         whole_table(s, rng)
-        long_timeout(s)
+        long_timeouts(s)
+        registers(s, rng)
     # long against the 24 frames that may wait for their lookup before in_ready falls
     s.setup(pub, NET, MASK)
     speed(s, rng, 400)
     s.write_files()
     for r in REASONS:
-        assert any(k[0] == r for k in s.seen) or (big and r in ("arp", "rule")), r
+        assert any(k[0] == r for k in s.seen), r
 
 
 def resets(name, lset, seed):
@@ -924,6 +1034,7 @@ def resets(name, lset, seed):
             s.send(p, 0, "out")
             s.reset(max(d - 8, 0) & ~7, d & 7, offer=d % 2, packet=d < 8)
             s.setup(pub, NET, MASK)
+            s.clearing(1)
             s.check()
     # every place taken, and none of it left after the reset
     s.setup(pub, NET, MASK)
@@ -949,6 +1060,9 @@ def resets(name, lset, seed):
                     s.send(p, 0, "out")
             s.ticks(10)
             s.reset(turn * 8, slot, offer=turn % 2)
+            for i in range(1 << lset - 1):               # for as long as it takes to clear the table, and no longer
+                s.clearing(1)
+            s.clearing(0)
             s.check()
     # every register changed, then the values after a reset
     for turn in range(2):
@@ -998,4 +1112,5 @@ if __name__ == "__main__":
     build("s4", 4, 4, False)
     build("s14", 14, 14, True)
     build("s16", 16, 16, True)
+    build("c16", 16, 17, True, cut=True)                 # for the normal run
     resets("r4", 4, 5)
