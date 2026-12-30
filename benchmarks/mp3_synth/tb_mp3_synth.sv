@@ -4,8 +4,14 @@
 // taken 576 samples with the right channel, value and last flag, in the order of the input.
 // Parts: full speed with all voices, clocks checked; random idle clocks and stalls; one-clock resets at many offsets, each
 // followed at once by checked granules on the channels that were in use. Values of the first beat are wrong in all other beats.
+// FULL_SUITE = 0 (default): 5 channels with every voice once, shorter voices in the runs with stalls, resets at places 21, 28, 29 and 32 (with
+// and without a beat taken in the clock of the reset, output free and stalled, subband 31 in the transform at 28, a full page at 29, a sample in the
+// last stages at 32); 128 channels with a reset while a sample waits at the output and three
+// granules on channels 0, 13, 64, 77 and 127 in turn, so that channels whose addresses differ in one upper bit alternate.
+// FULL_SUITE = 1: 5, 2 and 128 channels, every channel, all resets.
 `timescale 1ns/1ps
-module tb_core #(parameter int CHANNELS = 4, SHARE = 1, R0 = 0, R1 = 0, LEN = 99) (
+module tb_core #(parameter int CHANNELS = 4, SHARE = 1, R0 = 0, R1 = 0, LEN = 99, SL = LEN, SKIP = 1, ONCE = 0, BLOCK = 60000, ALIGN = 0,
+                 bit [63:0] PLACES = '1) (
     input  logic go,
     output logic done,
     output int   errs, checks
@@ -125,20 +131,26 @@ module tb_core #(parameter int CHANNELS = 4, SHARE = 1, R0 = 0, R1 = 0, LEN = 99
     endtask
 
     // --- voices on channels: every channel gets `share` voices, at most LEN granules of each; the next granule comes from a random channel ---
+    // ONCE: no voice twice in one call. SKIP > 1: only channels 0, SKIP, 64, 64 + SKIP and the last one, one granule on each in turn
     int cv [0:CHANNELS-1], cg [0:CHANNELS-1], cl [0:CHANNELS-1];
-    int nextv = 0, left, pick;
-    task automatic play(input int share);
-        left = 0;
-        for (int i = 0; i < CHANNELS; i++) begin cl[i] = share; cg[i] = 0; cv[i] = nextv % nv; nextv++; left += share; end
+    int nextv = 0, startv, left, pick = 0;
+    task automatic play(input int share, input int len);
+        left = 0; startv = nextv;
+        for (int i = 0; i < CHANNELS; i++) begin
+            cl[i] = (SKIP == 1 || i % 64 == 0 || i % 64 == SKIP || i == CHANNELS - 1) ? share : 0;
+            cg[i] = 0; cv[i] = nextv % nv; nextv++; left += cl[i];
+        end
         while (left > 0) begin
-            pick = $urandom_range(CHANNELS - 1);
+            if (SKIP == 1) pick = $urandom_range(CHANNELS - 1); else pick = (pick + 1) % CHANNELS;
             // now and then the same channel again, so that neighbouring granules belong together
             while (cl[pick] == 0) pick = (pick + 1) % CHANNELS;
-            repeat ($urandom_range(1, 3)) if (cl[pick] != 0) begin
+            repeat (SKIP == 1 ? $urandom_range(1, 3) : 1) if (cl[pick] != 0) begin
                 send(vfirst[cv[pick]] + cg[pick], pick, cg[pick] == 0, 576);
                 cg[pick]++;
-                if (cg[pick] == LEN || vfirst[cv[pick]] + cg[pick] == vfirst[cv[pick]+1]) begin
-                    cg[pick] = 0; cl[pick]--; left--; cv[pick] = nextv % nv; nextv++;
+                if (cg[pick] == len || vfirst[cv[pick]] + cg[pick] == vfirst[cv[pick]+1]) begin
+                    cg[pick] = 0; cl[pick]--; left--;
+                    if (ONCE != 0 && nextv - startv >= nv) begin left -= cl[pick]; cl[pick] = 0; end
+                    else begin cv[pick] = nextv % nv; nextv++; end
                 end
             end
         end
@@ -163,14 +175,14 @@ module tb_core #(parameter int CHANNELS = 4, SHARE = 1, R0 = 0, R1 = 0, LEN = 99
         @(posedge clk); #1 rst = 0;
         // full speed, first granule alone in the design, then as fast as they are taken
         speed = 1; isolated = 1;
-        play(SHARE);
+        play(SHARE, LEN);
         drain();
         speed = 0;
         // idle clocks, stalls
         if (SHARE > 1 || CHANNELS < 16) begin
-            pgap = 40; pstall = 60; play(1);
-            pgap = 92; pstall = 5;  play(1);
-            pgap = 0;  pstall = 92; play(1);
+            pgap = 40; pstall = 60; play(1, SL);
+            pgap = 92; pstall = 5;  play(1, SL);
+            pgap = 0;  pstall = 92; play(1, SL);
             pstall = 0; pgap = 0;
             drain();
         end
@@ -178,14 +190,14 @@ module tb_core #(parameter int CHANNELS = 4, SHARE = 1, R0 = 0, R1 = 0, LEN = 99
         pstall = 100;
         fork
             for (int i = 0; i < 9; i++) send(vfirst[i], i % CHANNELS, 1'b1, 576);
-            begin repeat (60000) @(posedge clk); #1 if (in_ready) fail("input open although all pages are full");
+            begin repeat (BLOCK) @(posedge clk); #1 if (in_ready) fail("input open although all pages are full");
                   checks = checks + 1; if (!out_valid) fail("out_valid waits for out_ready"); pstall = 0; end
         join
         drain();
-        // one-clock resets R0 .. R1-1: granules under way on all channels, reset, new voices at once. The first 22 come while
+        // one-clock resets R0 .. R1-1, those in PLACES: granules under way on all channels, reset, new voices at once. The first 22 come while
         // the first granule is loaded, the next 12 in one subband slot each, from the 26th of the first granule until its last
         // one is through, the others anywhere
-        for (int r = R0; r < R1; r++) begin
+        for (int r = R0; r < R1; r++) if (PLACES[r]) begin
             off = r < 22 ? 27 * r + $urandom_range(26) : r < 34 ? 577 + 168 * (r + 4) + $urandom_range(5, 160) : $urandom_range(1, 45000);
             pstall = r % 3 == 0 ? 95 : 0;
             abort = 0;
@@ -193,6 +205,12 @@ module tb_core #(parameter int CHANNELS = 4, SHARE = 1, R0 = 0, R1 = 0, LEN = 99
                 for (int i = 0; !abort; i++) send(vfirst[$urandom_range(nv - 1)], i % CHANNELS, 1'b1, 576);
                 begin
                     repeat (off) @(posedge clk);
+                    // ALIGN: the late resets come at a chosen place between two samples, which are 8 clocks apart: with the output
+                    // stalled while a sample waits, else 5 clocks after a sample was taken, when the next one is in the last stages
+                    if (ALIGN != 0 && r > 29) begin
+                        if (pstall != 0) do begin @(posedge clk); #2; end while (!out_valid || out_ready);
+                        else begin do @(posedge clk); while (!(out_valid && out_ready)); repeat (4) @(posedge clk); end
+                    end
                     #1 rst = 1; abort = 1; in_valid = r % 2; pstall = 0;       // a beat offered in the clock of the reset is lost
                     for (int i = 0; i < CHANNELS; i++) first_of[i] = 1;
                     @(posedge clk); #1 rst = 0; in_valid = 0;
@@ -217,15 +235,21 @@ module tb_core #(parameter int CHANNELS = 4, SHARE = 1, R0 = 0, R1 = 0, LEN = 99
     end
 endmodule
 
-module tb_mp3_synth;
-    localparam int K = 3;
+module tb_mp3_synth #(parameter bit FULL_SUITE = 0);
+    localparam int K = FULL_SUITE ? 3 : 2;
     logic [K:0] go = 1;
     logic [K-1:0] done;
     int errs [K], checks [K];
     int e, c;
-    tb_core #(.CHANNELS(5), .SHARE(2), .R1(60)) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
-    tb_core #(.CHANNELS(2), .SHARE(4), .R0(20), .R1(37)) b (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
-    tb_core #(.CHANNELS(128), .SHARE(1), .R0(31), .R1(35), .LEN(3)) d (.go(go[2]), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+    if (FULL_SUITE) begin : extended
+        tb_core #(.CHANNELS(5), .SHARE(2), .R1(60)) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+        tb_core #(.CHANNELS(2), .SHARE(4), .R0(20), .R1(37)) b (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+        tb_core #(.CHANNELS(128), .SHARE(1), .R0(31), .R1(35), .LEN(3)) d (.go(go[2]), .done(done[2]), .errs(errs[2]), .checks(checks[2]));
+    end else begin : quick
+        tb_core #(.CHANNELS(5), .SHARE(13), .R0(21), .R1(43), .SL(2), .ONCE(1), .BLOCK(35000), .ALIGN(1),
+                  .PLACES(64'd1 << 21 | 64'd1 << 28 | 64'd1 << 29 | 64'd1 << 32)) a (.go(go[0]), .done(done[0]), .errs(errs[0]), .checks(checks[0]));
+        tb_core #(.CHANNELS(128), .SHARE(1), .R0(33), .R1(34), .LEN(3), .SKIP(13), .BLOCK(35000), .ALIGN(1)) d (.go(go[1]), .done(done[1]), .errs(errs[1]), .checks(checks[1]));
+    end
     always @(done) for (int i = 0; i < K; i++) if (done[i]) go[i+1] = 1;
     initial begin
         #2000ms;
