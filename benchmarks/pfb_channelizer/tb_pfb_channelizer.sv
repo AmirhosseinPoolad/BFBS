@@ -5,8 +5,12 @@
 //   - for some channels, the defining sums evaluated directly in double precision,
 //   - the clock at which the beat has to appear, and the number of beats.
 // Saturation flags are compared with the model, including the number of clocks they are set for.
+// FULL_SUITE = 0 (default): all four configurations with shorter lists: fewer random runs, every saturation source alone in four streams
+// with idle clocks (fewer once each of its components has been alone), which pins the clock of its flag, resets at every fifth pipeline offset, at the default
+// parameters the largest filter sums and one tone.
+// FULL_SUITE = 1: everything.
 `timescale 1ns/1ps
-module pfb_harness #(parameter int N = 64, T = 8, FULL = 1, ID = 0) (input logic go, output logic fin, output integer errors, output integer checks);
+module pfb_harness #(parameter int N = 64, T = 8, FULL = 1, ID = 0, QUICK = 0) (input logic go, output logic fin, output integer errors, output integer checks);
     localparam int M = N / 4, LN = $clog2(N), LM = LN - 2;
     localparam int LAT = 13 + $clog2(T) + 3 * LM + 5 * (LM / 2) - 2;
     localparam int MAXF = 40, MAXB = MAXF * M;
@@ -57,6 +61,7 @@ module pfb_harness #(parameter int N = 64, T = 8, FULL = 1, ID = 0) (input logic
     integer lone [0:8*NS+15];                   // beats of this stream in which only this component saturates
     integer seen [0:8*NS+15];                   // the same, summed over the streams that can tell
     integer single;                             // the only source that saturates, -1 none, -2 several
+    integer nrun [0:NS];                        // streams run so far in which this source is the only one
 
     // butterfly between entries p and q of the working frame, lower input times -j if rot
     task automatic fly(input integer p, input integer q, input integer rot, input integer s);
@@ -220,7 +225,8 @@ module pfb_harness #(parameter int N = 64, T = 8, FULL = 1, ID = 0) (input logic
     endfunction
     function automatic integer sample(input integer kind, input integer t, input integer im);
         // kinds: 0 noise, 1 zero, 2..10 constants (re, im each from {-32768, 0, 32767}), 11 random extremes,
-        // 12 small noise, 13 alternating extremes, 14 noise at noise/256 of full scale,
+        // 12 small noise, 13 extremes that change sign from beat to beat and lane to lane (im opposite),
+        // 14 noise at noise/256 of full scale,
         // 15 energy of lane p_l that the butterflies before a twiddle multiplication collect in one entry
         integer b; real a;
         case (kind)
@@ -228,6 +234,7 @@ module pfb_harness #(parameter int N = 64, T = 8, FULL = 1, ID = 0) (input logic
         1: return 0;
         11: return ($urandom(seed) & 32'h100) ? 32767 : -32768;
         12: return $signed(16'($urandom(seed))) >>> 6;
+        13: return ((t / 4 + t + im) % 2) ? 32767 : -32768;
         14: return ($signed(16'($urandom(seed))) * noise) >>> 8;
         15: begin
             b = (t / 4) % M;
@@ -369,6 +376,7 @@ module pfb_harness #(parameter int N = 64, T = 8, FULL = 1, ID = 0) (input logic
     integer i, k, j0, j1, j2;
     initial begin
         for (i = 0; i < 8 * NS + 16; i = i + 1) seen[i] = 0;
+        for (i = 0; i <= NS; i = i + 1) nrun[i] = 0;
         fin = 0; errors = 0; checks = 0; seed = 1234 + ID; gseed = 77 + ID; pi2 = 8.0 * $atan(1.0); worst = 0.0;
         hit[0] = 0; hit[1] = 0; hit[2] = 0;
         for (i = 0; i < N; i = i + 1) begin
@@ -380,7 +388,7 @@ module pfb_harness #(parameter int N = 64, T = 8, FULL = 1, ID = 0) (input logic
         fft_shift = '1;               full_run(0, 3, 0, 0);
         fft_shift = LN'($urandom(seed)); full_run(12, 3, 40, 0);
         if (FULL) begin
-            for (i = 0; i < (T == 8 ? 40 : 16); i = i + 1) begin
+            for (i = 0; i < (QUICK ? 10 : T == 8 ? 40 : 16); i = i + 1) begin
                 fft_shift = LN'($urandom(seed)); if (i % 4 == 0) load_coefs(0);
                 full_run(i % 3 == 0 ? 12 : i % 3 == 1 ? 0 : 11, pick(1, T + 3), i % 5 == 0 ? 0 : i % 5 == 1 ? 101 : pick(5, 90), i % 2);
             end
@@ -388,7 +396,8 @@ module pfb_harness #(parameter int N = 64, T = 8, FULL = 1, ID = 0) (input logic
         end
         // Every saturation source on its own, and in it every component on its own: noise in which few values
         // saturate. Noise grows by sqrt(2) with each butterfly level that does not divide and shrinks by it with
-        // each one that does, so it peaks where the scaling starts.
+        // each one that does, so it peaks where the scaling starts. The default run stops at four streams per source at the latest: one may
+        // not show a flag taken from the wrong clock.
         if (FULL && T == 8) begin
             load_coefs(1);
             for (i = 0; i < 4000; i = i + 1) begin
@@ -398,6 +407,8 @@ module pfb_harness #(parameter int N = 64, T = 8, FULL = 1, ID = 0) (input logic
                     if (seen[8*k+j0] == 0 && !(k == NS - 3 && j0 < 2)) j2 = j0;
                     if (k == NS - 1 && seen[8*NS+8+j0] == 0) j2 = j0;       // output rounding goes with the last level
                 end
+                if (QUICK && nrun[k] >= 4) for (j0 = 0; j0 < 8; j0 = j0 + 1) if (seen[8*k+j0] != 0 && (k != NS - 1 || seen[8*NS+8] + seen[8*NS+9] + seen[8*NS+10]
+                    + seen[8*NS+11] + seen[8*NS+12] + seen[8*NS+13] + seen[8*NS+14] + seen[8*NS+15] != 0)) j2 = -1;     // then one component is enough
                 if (j2 >= 0) begin
                     j0 = k == NS ? -1 : k >= NS - 3 ? LN - 2 + (k == NS - 1) : 2 * (k / 3) + (k % 3 != 0);
                     if (k == NS - 3) j0 = LN - 3;                           // the twiddles follow this level
@@ -408,26 +419,31 @@ module pfb_harness #(parameter int N = 64, T = 8, FULL = 1, ID = 0) (input logic
                     p_a = 1.41421356 * 16384.0 / (1 << (j0 + 1)) * pick(80, 99) / 100.0;
                     fill(k == 2 || k == NS - 3 ? 15 : 14, (2 * T + 3) * M, (T + 2) * M); model((2 * T + 3) * M);
                     // idle clocks between the beats: a flag taken from the wrong clock then changes the count
-                    if (single == k || k == NS) full_run(-1, T + 2, 30, 1);
+                    if (single == k || k == NS) begin nrun[k] = nrun[k] + 1; full_run(-1, T + 2, 30, 1); end
                 end
             end
             // lane 0 has no twiddle before the last DFT
-            for (i = 0; i < 8 * NS + 16; i = i + 1) if (seen[i] == 0 && i / 2 != 4 * (NS - 3)) fail("lone saturation", i);
+            for (i = 0; i < 8 * NS + 16; i = i + 1) if (!QUICK && seen[i] == 0 && i / 2 != 4 * (NS - 3)) fail("lone saturation", i);
+            if (QUICK) for (i = 0; i < NS + 2; i = i + 1) begin
+                k = 0;
+                for (j0 = 0; j0 < 8; j0 = j0 + 1) k = k + seen[8*i+j0];
+                if (k == 0) fail("source never alone", i);
+            end
         end
         // extremes of the filter sums, both components and signs, and of the butterflies
         for (k = 1; k <= 4; k = k + 1) if (k != 3 && (FULL || k != 2)) begin
             load_coefs(k);
-            for (i = 2; i <= 13; i = i + 1) if (FULL || i == 8 || i == 11 || i == 13) begin
+            for (i = 2; i <= 13; i = i + 1) if ((FULL && !(QUICK && k == 1 && i[0])) || i == 8 || (!(QUICK && k == 1) && i == 11) || (!(QUICK && k == 4 && !FULL) && i == 13)) begin
                 fft_shift = i[0] ? '1 : FULL ? LN'($urandom(seed)) : '0;
                 full_run(i, T, 0, i[1]);
             end
         end
         load_coefs(3);
-        if (T >= 8) begin tone(N / 4 + 3, 0, 30000); tone(N - 5, 16, 30000); end     // fewer taps make no useful filter
+        if (T >= 8) begin tone(N / 4 + 3, 0, 30000); if (!QUICK || FULL) tone(N - 5, 16, 30000); end     // fewer taps make no useful filter
         if (T >= 8 && FULL) begin tone(0, 0, 30000); tone(N / 2, -16, 20000); end
         // one-clock resets while beats are at every place of the pipeline; the next stream starts at once
         load_coefs(0); fft_shift = '1;
-        for (i = 0; i < (FULL ? LAT + 12 : 3); i = i + 1) begin
+        for (i = 0; i < (FULL ? LAT + 12 : 3); i = i + (QUICK && FULL ? 5 : 1)) begin
             runs = runs + 1;
             fill(0, 3 * M, 3 * M); model(3 * M);
             feed(2 * M + (FULL ? i : 29 * i), 0);
@@ -446,17 +462,16 @@ module pfb_harness #(parameter int N = 64, T = 8, FULL = 1, ID = 0) (input logic
     end
 endmodule
 
-module tb_pfb_channelizer;
-    parameter int BIG = 1;                      // 0: leave out N = 1024
+module tb_pfb_channelizer #(parameter bit FULL_SUITE = 0);
     logic [3:0] go = 0, fin;
     integer e [0:3], c [0:3];
-    pfb_harness #(.N(64),   .T(8), .FULL(1), .ID(0)) h0 (.go(go[0]), .fin(fin[0]), .errors(e[0]), .checks(c[0]));
-    pfb_harness #(.N(64),   .T(3), .FULL(1), .ID(1)) h1 (.go(go[1]), .fin(fin[1]), .errors(e[1]), .checks(c[1]));
-    pfb_harness #(.N(256),  .T(2), .FULL(0), .ID(2)) h2 (.go(go[2]), .fin(fin[2]), .errors(e[2]), .checks(c[2]));
-    pfb_harness #(.N(1024), .T(8), .FULL(0), .ID(3)) h3 (.go(go[3]), .fin(fin[3]), .errors(e[3]), .checks(c[3]));
+    pfb_harness #(.N(64),   .T(8), .FULL(1), .ID(0), .QUICK(!FULL_SUITE)) h0 (.go(go[0]), .fin(fin[0]), .errors(e[0]), .checks(c[0]));
+    pfb_harness #(.N(64),   .T(3), .FULL(1), .ID(1), .QUICK(!FULL_SUITE)) h1 (.go(go[1]), .fin(fin[1]), .errors(e[1]), .checks(c[1]));
+    pfb_harness #(.N(256),  .T(2), .FULL(0), .ID(2), .QUICK(!FULL_SUITE)) h2 (.go(go[2]), .fin(fin[2]), .errors(e[2]), .checks(c[2]));
+    pfb_harness #(.N(1024), .T(8), .FULL(0), .ID(3), .QUICK(!FULL_SUITE)) h3 (.go(go[3]), .fin(fin[3]), .errors(e[3]), .checks(c[3]));
     integer i, te = 0, tc = 0;
     initial begin
-        for (i = 0; i < 3 + BIG; i = i + 1) begin
+        for (i = 0; i < 4; i = i + 1) begin
             go[i] = 1; #1;
             wait (fin[i]);
             te = te + e[i]; tc = tc + c[i];
