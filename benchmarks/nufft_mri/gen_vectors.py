@@ -304,8 +304,28 @@ def lattices(s):
         s.add("lattice, outputs %d %d" % (k, l), f)
 
 
+def neighbours(s, seed):
+    """samples 1, 2 and 3 places apart whose windows lie in tiles that differ in one bit of the column or row only, for every bit; the
+    second round goes through the same tiles again in the other order, so that each one is also read back from the memory"""
+    rng, h = np.random.default_rng(seed), s.G * 512
+    top = s.G // 4 - 1                                         # largest tile number
+    bx, by = top // 3, top - top // 3                          # 0101.. and 1010..
+    f = []
+    for turn in range(2):
+        for axis in range(2):
+            for k in range(top.bit_length()):
+                pair = [(bx, by), (bx ^ (axis == 0) << k, by ^ (axis == 1) << k)]
+                for place in (1, 2, 3):
+                    others = [(top - bx, top - by), (top - bx, top - by ^ 1)][:place - 1]
+                    for x, y in [pair[turn]] + others + [pair[1 - turn]]:
+                        # position 1.5 cells into the tile: the four points of the window are its four columns or rows
+                        data = [tuple(int(v) for v in rng.integers(-9000, 9001, 2)) for _ in range(s.nc)]
+                        f.append(((4 * x + 1) * 1024 + 512, (4 * y + 1) * 1024 + 512, 65535, data))
+    return [((x + h) % (2 * h) - h, (y + h) % (2 * h) - h, w, d) for x, y, w, d in f]
+
+
 def main():
-    which = sys.argv[1:] or ["a", "b", "c", "d"]
+    which = sys.argv[1:] or ["a", "b", "c", "d", "e", "f"]
     if "a" in which:
         s = Set("a", 16, 4, 1)
         directed(s)
@@ -337,10 +357,24 @@ def main():
     if "d" in which:
         s = Set("d", 256, 4, 4)
         s.phantom("discs, 24 radial lines", radial(256, 24), 32000)
-        s.noise("noise", 1200)
+        s.noise("noise, neighbours", 1200)
+        s.frames[1] += neighbours(s, 6)
         # 65536 samples or more would be needed for the largest exponents; the bench writes the grid instead
         s.preset[2] = 8000000
         s.add("full grid", [(0, 0, 65535, s.data(9000)), (5000, -70000, 65535, s.data(9000))])
+        s.write(WINDOW_ERROR)
+    if "e" in which:
+        # for the ordinary run: one line of k-space along kx, four single samples and the pairs of neighbours; most rows of the grid stay
+        # zero until the passes along y
+        s = Set("e", 256, 4, 5)
+        s.phantom("discs, one line", [(i - 127.75, 0.3, 0.9) for i in range(256)], 32000)
+        s.frames[0] += [(x, y, 65535, s.data()) for x, y in ((-131072, -131072), (131071, 131071), (70000, 1023), (-70001, -1))]
+        s.frames[0] += neighbours(s, 7)
+        s.write(WINDOW_ERROR)
+    if "f" in which:
+        s = Set("f", 16, 2, 8)
+        directed(s)
+        s.phantom("discs, radial", radial(16, 26, 0.5), 30000)
         s.write(WINDOW_ERROR)
 
 
