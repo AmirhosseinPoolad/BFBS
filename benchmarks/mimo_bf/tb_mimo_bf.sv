@@ -4,8 +4,10 @@
 // a [group][pass][beam] table; it knows nothing about panels, passes in time or buffers. Every output beat and
 // every report word is compared; missing, surplus or unstable words are errors.
 // Runs: four small sizes (random traffic, corner cases, resets, blocked outputs, timing), one of them also with the
-// longest allowed power sum, then the default size with the scene of gen_scene.py (expected values from Python)
-// and random traffic over all weight sets. +full=0 leaves out the last two.
+// largest allowed power sum, then the default size with the scene of gen_scene.py (expected values from Python)
+// and random traffic. In the default run most weights of the two large sizes are copied into the memories, the third size
+// gets fewer random symbols and resets, and the power sum starts close to its limit. +extended runs the long selection:
+// all weights of the small sizes through the port, 2^17 - 1 vectors in one sum, every weight set of the default size.
 `timescale 1ns/1ps
 
 module bf_env #(
@@ -39,6 +41,7 @@ module bf_env #(
     task automatic err(input string s);
         errors++;
         if (errors <= 20) $display("env %0d @%0t ERROR %s", ID, $time, s);
+        if (errors == 1000) begin $display("FAIL: env %0d stopped after 1000 errors", ID); $finish; end
     endtask
 
     // ------------------------------------------------------------ model
@@ -64,9 +67,10 @@ module bf_env #(
         if (re_max < RANGE || re_min > -RANGE || im_max < RANGE || im_min > -RANGE)
             err($sformatf("coverage: sums not driven to full scale, re %0d..%0d im %0d..%0d", re_min, re_max, im_min, im_max));
     endtask
+    int limit = 60*NGRP*NBEAM + 20000;                          // clocks without progress; two reports at 95% stall fit in
     task automatic hang(input string s);
         err(s);
-        $display("FAIL: env %0d stopped", ID);
+        $display("FAIL: env %0d stopped: %s", ID, s);
         $finish;
     endtask
 
@@ -245,6 +249,7 @@ module bf_env #(
     // ------------------------------------------------------------ stimulus, driven at the falling edge
     int  p_gap = 0, p_ostall = 0, p_rstall = 0, p_wr = 0;       // percent
     int  xmode = 0;                                             // sample pattern
+    int  hot = 0;                                               // the only antenna with a signal in pattern 5
     bit  abort = 0;
     int  n_wr = 0, bk;
     always @(negedge clk) begin
@@ -269,6 +274,7 @@ module bf_env #(
             1: sample = {3'd7, 9'h100, 9'h100};                 // -32768 - 32768i
             2: sample = a % 2 ? {3'd7, 9'h100, 9'h0ff} : {3'd7, 9'h0ff, 9'h100};
             3: sample = 21'd0;
+            5: sample = (a == hot) ? $urandom | 21'h100201 : 21'd0;
             default: begin sample = $urandom; sample[20] = 0; end
         endcase
     endfunction
@@ -282,6 +288,7 @@ module bf_env #(
         for (int i = 0; i < n && !abort; i++) begin
             @(negedge clk);
             while (($urandom % 100) < p_gap && !abort) begin in_valid = 0; in_data = 'x; @(negedge clk); end
+            hot = (i / NPAN) % NA;
             for (int k = 0; k < PA; k++) d[21*k +: 21] = sample((i % NPAN)*PA + k);
             in_valid = 1;
             in_data  = d;
@@ -299,16 +306,25 @@ module bf_env #(
                 @(posedge clk);
                 ok = in_ready;
                 w++;
-                if (w > 60*NGRP*NBEAM + 20000) hang("input stuck");     // two reports at 95% stall fit in
+                if (w > limit) hang("input stuck");
             end
         end
         @(negedge clk) in_valid = 0;
     endtask
 
+    // all expected beats have come out, the input may go on
+    task automatic flush(input string what);
+        int n;
+        n = 0;
+        while (eo.size() != 0 && n < limit) begin @(posedge clk); n++; end
+        if (eo.size() != 0) hang({"output missing: ", what});
+        repeat (20) @(posedge clk);
+    endtask
+
     task automatic drain(input string what);
         int n;
         n = 0;
-        while ((eo.size() != 0 || er.size() != 0) && n < 60*NGRP*NBEAM + 20000) begin @(posedge clk); n++; end
+        while ((eo.size() != 0 || er.size() != 0) && n < limit) begin @(posedge clk); n++; end
         if (eo.size() != 0 || er.size() != 0) hang({"output missing: ", what});
         repeat (4*NPAN + 40) @(posedge clk);                    // surplus words would show up here
         checks++;
@@ -331,9 +347,43 @@ module bf_env #(
         endcase
     endfunction
 
+    // back-door copy of the model's weights into the DUT
+    event copy;
+    genvar gp, gb, ga;
+    generate for (gp = 0; gp < NPAN; gp = gp + 1) begin : g_cp
+        for (gb = 0; gb < NB; gb = gb + 1) begin : g_cb
+            for (ga = 0; ga < PA; ga = ga + 1) begin : g_ca
+                always @(copy) for (int s = 0; s < 2*NSET; s++)
+                    dut.g_pan[gp].g_b[gb].u.g_a[ga].u.mem[s] = wm[(s*NB + gb)*NA + PA*gp + ga];
+            end
+        end
+    end endgenerate
+    task automatic copy_weights();
+        @(negedge clk);
+        -> copy;
+        @(negedge clk);
+    endtask
+
+    // a power sum that is under way is raised by the same amount in the DUT (the buffer in use) and in the model
+    logic [47:0] jump = 0;
+    int          jgrp = 0;
+    event        raise;
+    generate for (gb = 0; gb < NB; gb = gb + 1) begin : g_pw
+        always @(raise) for (int p = 0; p < NPAN; p++)
+            if (dut.wbuf) dut.g_beam[gb].u_p.mem1[jgrp*NPAN + p] = dut.g_beam[gb].u_p.mem1[jgrp*NPAN + p] + jump;
+            else          dut.g_beam[gb].u_p.mem0[jgrp*NPAN + p] = dut.g_beam[gb].u_p.mem0[jgrp*NPAN + p] + jump;
+    end endgenerate
+    task automatic raise_power(input int grp, input longint by);
+        @(negedge clk);
+        jgrp = grp; jump = by[47:0];
+        -> raise;
+        for (int i = 0; i < NBEAM; i++) pw[grp*NBEAM + i] = pw[grp*NBEAM + i] + by;
+        @(negedge clk);
+    endtask
+
     // mode 0 random, 1 all -32768-32768i, 2 -32768 / 32767 alternating by antenna, 3 pairs of equal sweep beams,
     // 4 all 32767, 5 full scale of all four kinds, rotating over beams and sets
-    task automatic load(input int bank, input int lo, input int hi, input int mode);
+    task automatic load(input int bank, input int lo, input int hi, input int mode, input bit port = 1);
         logic [31:0] v;
         for (int s = lo; s <= hi; s++) for (int b = 0; b < NB; b++) for (int a = 0; a < NA; a++) begin
             case (mode)
@@ -344,10 +394,13 @@ module bf_env #(
                 5: v = full_scale(b + s);
                 default: v = 32'h7fff_0000;
             endcase
-            @(negedge clk);
-            wr_en = 1; wr_set = bank*NSET + s; wr_beam = b; wr_ant = a; wr_data = v;
+            if (port) begin
+                @(negedge clk);
+                wr_en = 1; wr_set = bank*NSET + s; wr_beam = b; wr_ant = a; wr_data = v;
+            end else wm[((bank*NSET + s)*NB + b)*NA + a] = v;
         end
-        @(negedge clk) wr_en = 0;
+        if (port) @(negedge clk) wr_en = 0;
+        else copy_weights();
     endtask
 
     task automatic random_symbols(input int n, input int maxvec);
@@ -380,9 +433,9 @@ module bf_env #(
     endtask
 
     // reset at every clock from the first beat to the middle of the second report, then a window on another group
-    task automatic reset_sweep();
+    task automatic reset_sweep(input int step);
         xmode = 0;
-        for (int c = 1; c <= 6*NPAN + 40 + 3*NBEAM/2; c++) begin
+        for (int c = 1; c <= 6*NPAN + 40 + 3*NBEAM/2; c += step) begin
             fork
                 begin
                     beats(NPAN, 0, 1, 18, 1, c % 2, 1);
@@ -403,12 +456,16 @@ module bf_env #(
         end
     endtask
 
-    // Everything that does not depend on the size
-    task automatic suite();
+    // Everything that does not depend on the size. d > 1: weights copied except two sets, 1/d of the random symbols and of
+    // the resets under load, every step-th reset offset
+    task automatic suite(input int d, input int step);
         int n0, n1;
+        bit brief;
+        brief = d > 1;
         reset();
-        load(0, 0, NSET-1, 0);
-        load(1, 0, NSET-1, 0);
+        load(0, 0, NSET-1, 0, !brief);
+        load(1, 0, NSET-1, 0, !brief);
+        if (brief) begin load(0, 0, 0, 0); load(1, NSET-1, NSET-1, 0); end
         // latency and rate: one symbol without gaps
         for (int i = 0; i < 2; i++) begin
             timing = 1; n_nrdy = 0;
@@ -419,12 +476,12 @@ module bf_env #(
             if (n_nrdy != 0) err("input was stalled at the full rate");
         end
         // random traffic at several stall levels, with weight updates of the idle bank
-        random_symbols(40, 12);
+        random_symbols(40/d, 12);
         drain("random, free running");
-        p_gap = 40; p_wr = 60; random_symbols(40, 6);
-        p_gap = 0; p_ostall = 60; p_rstall = 60; random_symbols(40, 8);
-        p_gap = 20; p_ostall = 30; p_rstall = 95; random_symbols(25, 8);
-        p_gap = 80; p_ostall = 0; p_rstall = 0; random_symbols(30, 3);
+        p_gap = 40; p_wr = 60; random_symbols(40/d, 6);
+        p_gap = 0; p_ostall = 60; p_rstall = 60; random_symbols(40/d, 8);
+        p_gap = 20; p_ostall = 30; p_rstall = 95; random_symbols(25/d, 8);
+        p_gap = 80; p_ostall = 0; p_rstall = 0; random_symbols(30/d, 3);
         beats(NPAN, 0, 1, 18, 1, 0, 1);
         drain("random, stalls");
         p_gap = 0; p_wr = 0; @(negedge clk); wr_en = 0;
@@ -442,13 +499,13 @@ module bf_env #(
         end
         // more vectors than traffic weight sets; bundle 0 = 64
         beats((TS + 6)*NPAN, 1, 1, 17, 1, 0, 0);
-        beats(130*NPAN, 0, 0, 17, 0, 0, 1);
+        if (!brief) beats(130*NPAN, 0, 0, 17, 0, 0, 1);
         // windows without measurements, zero powers, equal powers
         beats(2*NPAN, 0, 1, 17, 0, 1, 1);
         beats(NPAN, 0, 1, 17, 0, 0, 1);
         xmode = 3; beats(3*NPAN, 0, 1, 0, 1, NGRP-1, 1);
         drain("empty windows");
-        load(0, TS, NSET-1, 3);
+        load(0, TS, NSET-1, 3, !brief);
         xmode = 4; beats(5*NPAN, 0, 1, 12, 1, 0, 0); beats(3*NPAN, 0, 1, 12, 1, NGRP-1, 1);
         drain("equal powers");
         // blocked beam output: input stops, nothing is lost
@@ -481,24 +538,24 @@ module bf_env #(
         checks++;
         if (n_win != n1 + 4) err("windows");
         // extreme operands, partly cancelling, at the shifts around the largest sum
-        load(0, 0, 3, 1);           load(0, TS, TS + NPAN - 2, 2);
-        load(1, 0, 3, 2);           load(1, TS, TS + NPAN - 2, 1);
+        load(0, 0, 3, 1, !brief);   load(0, TS, TS + NPAN - 2, 2, !brief);
+        load(1, 0, 3, 2, !brief);   load(1, TS, TS + NPAN - 2, 1, !brief);
         for (int m = 1; m <= 2; m++) for (int k = 0; k < 2; k++) for (int s = 14 + KW; s <= 18 + KW; s++) begin
             xmode = m;
             beats(4*NPAN, k, 1, s, 1, 0, 1);
         end
         drain("extreme operands");
         // largest sums: real and imaginary part, both signs
-        load(0, 0, 3, 5);           load(0, TS, TS + NPAN - 2, 5);
+        load(0, 0, 3, 5, !brief);   load(0, TS, TS + NPAN - 2, 5, !brief);
         xmode = 1;
         for (int s = 14 + KW; s <= 18 + KW; s++) beats(4*NPAN, 0, 1, s, 1, 0, 1);
         drain("full scale");
-        load(0, 0, NSET-1, 0); load(1, 0, 3, 0);
-        for (int i = 0; i < 25; i++) begin
+        load(0, 0, NSET-1, 0, !brief); load(1, 0, 3, 0, !brief);
+        for (int i = 0; i < 25/d; i++) begin
             p_ostall = (i % 3) * 40; p_rstall = (i % 2) * 50; p_gap = (i % 4) * 10;
             reset_under_load(1 + $urandom % (40*NPAN));
         end
-        reset_sweep();
+        reset_sweep(step);
         check_range();
         $display("env %0d: PA=%0d NPAN=%0d NB=%0d NSET=%0d NGRP=%0d: %0d checks %0d errors; %0d vectors %0d windows (%0d empty, %0d tied) %0d saturated %0d exact beams, %0d at last set, %0d live weight writes",
                  ID, PA, NPAN, NB, NSET, NGRP, checks, errors, n_vec, n_win, n_empty, n_tie, n_sat, n_exact, n_tsmax, n_wr);
@@ -520,23 +577,12 @@ module tb_mimo_bf;
     bf_env #(.ID(4), .PA(1), .NPAN(4), .NB(4),  .NSET(8),   .NGRP(2),  .IDEPTH(16),  .ODEPTH(64))  e4 (.clk(clk4));
     bf_env #(.ID(5), .PA(8), .NPAN(8), .NB(16), .NSET(512), .NGRP(32), .IDEPTH(512), .ODEPTH(512)) e5 (.clk(clk5));
 
-    // back-door copy of the model's weights into the default-size DUT (the port would need 10^6 clocks)
-    event copy;
-    genvar p, b, a;
-    generate for (p = 0; p < 8; p = p + 1) begin : g_p
-        for (b = 0; b < 16; b = b + 1) begin : g_b
-            for (a = 0; a < 8; a = a + 1) begin : g_a
-                always @(copy) for (int s = 0; s < 1024; s++)
-                    e5.dut.g_pan[p].g_b[b].u.g_a[a].u.mem[s] = e5.wm[(s*16 + b)*64 + 8*p + a];
-            end
-        end
-    end endgenerate
-
     logic [31:0]  sw [0:10239];
     logic [167:0] sx [0:575];
     logic [67:0]  sy [0:575];
     logic [59:0]  sp [0:128];
     int           total = 0, bad = 0, ny = 0, np = 0;
+    bit           extended;
     bit           scene = 0;
     // scene outputs against the Python results, next to the comparison with the model in bf_env
     always @(posedge clk5) if (scene) begin
@@ -559,17 +605,27 @@ module tb_mimo_bf;
 
     task automatic scene_test();
         bit ok;
-        int set;
+        int set, w;
         $readmemh("scene_w.hex", sw);
         $readmemh("scene_x.hex", sx);
         $readmemh("scene_y.hex", sy);
         $readmemh("scene_p.hex", sp);
         e5.reset();
+        // sets 0..2 of the traffic beams and 505..511 of the sweep; in the default run the last and a part of the first go through the port
+        if (!extended) begin
+            for (int i = 0; i < 9216; i++) if (i >= 1024 || i % 7 != 0) begin
+                set = i / 1024;
+                e5.wm[(512 + (set < 3 ? set : 502 + set))*1024 + i % 1024] = sw[i];
+            end
+            e5.copy_weights();
+        end
         for (int i = 0; i < 10240; i++) begin
             set = i / 1024;
-            @(negedge clk5);
-            e5.wr_en = 1; e5.wr_set = 512 + (set < 3 ? set : 505 + set - 3);
-            e5.wr_beam = (i / 64) % 16; e5.wr_ant = i % 64; e5.wr_data = sw[i];
+            if (extended || (set == 0 && i % 7 == 0) || set == 9) begin
+                @(negedge clk5);
+                e5.wr_en = 1; e5.wr_set = 512 + (set < 3 ? set : 502 + set);
+                e5.wr_beam = (i / 64) % 16; e5.wr_ant = i % 64; e5.wr_data = sw[i];
+            end
         end
         @(negedge clk5) e5.wr_en = 0;
         scene = 1;
@@ -580,7 +636,13 @@ module tb_mimo_bf;
             e5.in_bank = 1; e5.in_bundle = 12; e5.in_shift = 15; e5.in_meas = 1; e5.in_group = 31;
             e5.in_wlast = (i >= 288);
             ok = 0;
-            while (!ok) begin @(posedge clk5); ok = e5.in_ready; end
+            w  = 0;
+            while (!ok) begin
+                @(posedge clk5);
+                ok = e5.in_ready;
+                w++;
+                if (w > e5.limit) e5.hang("input stuck in the scene");
+            end
         end
         @(negedge clk5) e5.in_valid = 0;
         e5.drain("scene");
@@ -594,9 +656,7 @@ module tb_mimo_bf;
 
     task automatic default_random();
         for (int i = 0; i < 1024*1024; i++) e5.wm[i] = $urandom;
-        @(negedge clk5);
-        -> copy;
-        @(negedge clk5);
+        e5.copy_weights();
         // every traffic set of both banks, more vectors than sets
         e5.beats(295*8, 0, 1, 21, 1, 0, 0);
         e5.beats(295*8, 1, 1, 21, 1, 31, 1);
@@ -609,9 +669,7 @@ module tb_mimo_bf;
         e5.p_gap = 0; e5.p_ostall = 0; e5.p_rstall = 0;
         for (int i = 0; i < 1024*1024; i++)
             e5.wm[i] = i >= 512*1024 ? 32'h8000_8000 : i % 2 ? 32'h7fff_8000 : 32'h8000_7fff;
-        @(negedge clk5);
-        -> copy;
-        @(negedge clk5);
+        e5.copy_weights();
         for (int m = 1; m <= 2; m++) for (int k = 0; k < 2; k++) for (int s = 20; s <= 24; s++) begin
             e5.xmode = m;
             e5.beats(8, k, 1, s, 1, 3, s == 24);
@@ -619,9 +677,7 @@ module tb_mimo_bf;
         e5.drain("default size, extreme operands");
         // largest sums: real and imaginary part, both signs
         for (int i = 0; i < 1024*1024; i++) e5.wm[i] = e5.full_scale((i/1024) + (i/64) % 16);
-        @(negedge clk5);
-        -> copy;
-        @(negedge clk5);
+        e5.copy_weights();
         e5.xmode = 1;
         for (int s = 20; s <= 24; s++) e5.beats(4*8, s, 1, s, 1, 3, s == 24);
         e5.drain("default size, full scale");
@@ -630,28 +686,93 @@ module tb_mimo_bf;
         $display("env 5 (default size): %0d checks %0d errors, %0d vectors %0d windows", e5.checks, e5.errors, e5.n_vec, e5.n_win);
     endtask
 
-    // 2^17 - 1 vectors at the largest power per vector
+    // the short form: the last traffic sets and their limit, both FIFOs filled, weight writes in service, some sweep groups
+    task automatic default_brief();
+        for (int i = 0; i < 1024*1024; i++) e5.wm[i] = $urandom;
+        e5.copy_weights();
+        // behind a blocked output 512 beats collect in each FIFO, while the bank that is not used gets new weights through the port.
+        // One antenna at a time has a signal. After the first vector of the symbol the vectors up to set 279 are skipped
+        e5.p_wr = 90; e5.xmode = 5;
+        fork
+            e5.beats(134*8, 0, 1, 14, 0, 0, 0);
+            begin
+                do @(posedge clk5); while (!(e5.m_vec == 1 && e5.m_beat == 0));
+                e5.p_gap = 100;
+                e5.flush("default size, before the jump of the set number");
+                @(negedge clk5);
+                e5.dut.tset = 280; e5.m_vec = 280;
+                e5.p_ostall = 100;
+                @(negedge clk5);
+                e5.p_gap = 0;
+                repeat (1100) @(posedge clk5);
+                e5.checks++;
+                if (e5.in_ready || e5.eo.size() < 1024) e5.err("default size: FIFOs not filled behind a blocked output");
+                e5.p_ostall = 0;
+            end
+        join
+        e5.p_wr = 0; @(negedge clk5); e5.wr_en = 0;
+        e5.drain("default size, FIFOs");
+        // the bank written in service, sweep groups with each bit of the number
+        e5.xmode = 0; e5.p_ostall = 20; e5.p_rstall = 10;
+        e5.beats(4*8, 1, 1, 21, 1, 0, 0);
+        for (int i = 0; i < 6; i++) e5.beats(8, i, 1, 20 + i % 3, 1, (i < 5) ? 1 << i : 31, i == 5);
+        e5.drain("default size, sweep groups");
+        // largest sums: real and imaginary part, both signs
+        e5.p_ostall = 0; e5.p_rstall = 0;
+        for (int k = 0; k < 2; k++) for (int i = 0; i < 1024*8; i++)
+            e5.wm[(512*k + ((i < 1024) ? 0 : 308 + i/1024))*1024 + i % 1024] = e5.full_scale(i/1024 + (i/64) % 16);
+        e5.copy_weights();
+        e5.xmode = 1;
+        for (int s = 20; s <= 24; s++) e5.beats(8, s, 1, s, 1, 3, s == 24);
+        e5.drain("default size, full scale");
+        e5.check_range();
+        // reset under load, then a window with two groups
+        fork
+            e5.random_symbols(1000, 6);
+            begin
+                repeat (150) @(posedge clk5);
+                @(negedge clk5);
+                e5.abort = 1; e5.rst = 1;
+            end
+        join
+        @(negedge clk5);
+        e5.abort = 0; e5.rst = 0; e5.xmode = 0;
+        e5.beats(8, 1, 1, 20, 1, 2, 0);
+        e5.beats(8, 0, 1, 20, 1, 9, 1);
+        e5.drain("default size, after reset");
+        $display("env 5 (default size): %0d checks %0d errors, %0d vectors %0d windows, %0d at last set, %0d live weight writes",
+                 e5.checks, e5.errors, e5.n_vec, e5.n_win, e5.n_tsmax, e5.n_wr);
+        if (e5.n_wr < 300 || e5.n_tsmax < 5) e5.err("coverage");
+    endtask
+
+    // 2^17 - 1 vectors at the largest power per vector; in the default run all but 48 of them are added to the stored sums
     task automatic long_sum();
         e4.reset();
         e4.load(0, 0, 7, 4);
         e4.xmode = 1;
-        e4.beats(4*131071, 0, 0, 0, 1, 1, 1);
+        if (extended) e4.beats(4*131071, 0, 0, 0, 1, 1, 1);
+        else begin
+            e4.beats(4*24, 0, 0, 0, 1, 1, 0);
+            e4.flush("long power sum, before the jump");
+            e4.raise_power(1, 64'sd131023 <<< 31);
+            e4.beats(4*24, 0, 0, 0, 1, 1, 1);
+        end
         e4.drain("long power sum");
         $display("long sum: %0d checks %0d errors, largest %h", e4.checks, e4.errors, e4.maxp);
         if (e4.maxp != 48'hffff_8000_0000) begin bad++; $display("long sum: not at the limit"); end
     endtask
 
-    int full = 1;
     initial begin
-        void'($value$plusargs("full=%d", full));
-        on = 5'b00001; e1.suite();
-        on = 5'b00010; e2.suite();
-        on = 5'b00100; e3.suite();
-        on = 5'b01000; e4.suite();
-        if (full != 0) begin
-            long_sum();
-            on = 5'b10000; scene_test(); default_random();
-        end
+        extended = $test$plusargs("extended");
+        on = 5'b00001; e1.suite(1, 1);
+        on = 5'b00010; e2.suite(1, extended ? 1 : 9);
+        on = 5'b00100; e3.suite(extended ? 1 : 10, extended ? 1 : 59);
+        on = 5'b01000; e4.suite(1, 1);
+        long_sum();
+        on = 5'b10000;
+        if (!extended) e5.limit = 4000;                         // the short form has at most 1100 blocked clocks and 903 report words
+        scene_test();
+        if (extended) default_random(); else default_brief();
         total += e1.checks + e2.checks + e3.checks + e4.checks + e5.checks;
         bad   += e1.errors + e2.errors + e3.errors + e4.errors + e5.errors;
         if (bad == 0 && total > 1000) $display("PASS (%0d checks)", total);
