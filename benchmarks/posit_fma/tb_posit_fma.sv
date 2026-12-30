@@ -1,10 +1,12 @@
 // Self-checking bench for posit_fma.
 //
-// posit8: every pair of a and b, each with one c out of every STEP consecutive ones (STEP = 1: all combinations), against a model in this file: integers wide enough for the exact
-// result, a table of the 256 values, and the border between two neighbours taken from the 9-bit posits.
+// posit8: every pair of a and b, each with one c out of every STEP consecutive ones (STEP = 1: all combinations),
+// against a model in this file: integers wide enough for the exact result, a table of the 256 values, and the border
+// between two neighbours taken from the 9-bit posits.
 // 13, 16, 32 and 64 bits: vectors of gen_vectors.py (exact fractions).
 // In all of them the handshake is compared with a model in every clock: in_ready, out_valid (8 clocks that were not
-// stalled after the operands), and each result against its own operation.
+// stalled after the operands), and each result against its own operation. In gaps the operands are random.
+// Resets of one clock meet every stage occupied, the full pipeline stalled, and an operation offered; this is counted.
 // Prints PASS or FAIL.
 `timescale 1ns/1ps
 
@@ -33,8 +35,9 @@ module posit_bench #(parameter int N = 32, parameter FILE = "", parameter int ST
   logic [N-1:0] a = '0, b = '0, c = '0, r;
   posit_fma #(.N(N)) dut (.*);
 
-  initial begin errors = 0; fin = 0; end
-  int n_clk = 0, n_done = 0, n_taken = 0, n_stall = 0, n_gap = 0, n_rst = 0, n_lost = 0, n_offer = 0;
+  initial begin errors = 0; fin = 0; for (int i = 1; i <= 8; i++) n_at[i] = 0; end
+  int n_clk = 0, n_done = 0, n_taken = 0, n_stall = 0, n_gap = 0, n_rst = 0, n_lost = 0, n_offer = 0, n_full = 0, n_rfull = 0, low;
+  int n_at [1:8];                                      // operations a reset met in each stage
   task automatic bad(input string s);
     errors++;
     if (errors < 20) $display("posit%0d: %s, clock %0d", N, s, n_clk);
@@ -57,6 +60,8 @@ module posit_bench #(parameter int N = 32, parameter FILE = "", parameter int ST
       bad("wrong result");
       if (errors < 20) $display("  op %b a %h b %h c %h: %h, expected %h", last.op, last.a, last.b, last.c, r, last.r);
     end
+    if (pv[8] === 1'b1 && ^last === 1'bx) bad("bench: unknown bits in the expected result");
+    if (&pv === 1'b1 && !ready) begin n_full++; if (reset) n_rfull++; end
     taken = valid && !reset && (ready || !pv[8]);
     if (pv[8] === 1'b1 && !ready) n_stall++;
     if (!valid) n_gap++;
@@ -65,7 +70,7 @@ module posit_bench #(parameter int N = 32, parameter FILE = "", parameter int ST
     if (reset) begin
       n_rst++;
       if (valid && in_ready) n_offer++;
-      for (int i = 1; i <= 8; i++) if (pv[i] === 1'b1) n_lost++;
+      for (int i = 1; i <= 8; i++) if (pv[i] === 1'b1) begin n_lost++; n_at[i]++; end
       pv = '0;
     end else if (ready || !pv[8]) begin
       for (int i = 8; i > 1; i--) pipe[i] = pipe[i-1];
@@ -76,9 +81,14 @@ module posit_bench #(parameter int N = 32, parameter FILE = "", parameter int ST
     #5 clk = 0;
     n_clk++;
   endtask
+  function automatic item_t junk();
+    logic [3+4*64:0] w;
+    for (int i = 0; i < 9; i++) w = {w, 32'($urandom)};
+    return item_t'(w);
+  endfunction
   // an operation, offered until it is taken; idle and stall are chances in percent
   task automatic send(input item_t x, input int idle, input int stall);
-    while ($urandom_range(99) < idle) tick(0, item_t'({4{32'($urandom)}}), $urandom_range(99) >= stall, 0);
+    while ($urandom_range(99) < idle) tick(0, junk(), $urandom_range(99) >= stall, 0);
     taken = 0;
     while (!taken) tick(1, x, $urandom_range(99) >= stall, 0);
   endtask
@@ -155,6 +165,18 @@ module posit_bench #(parameter int N = 32, parameter FILE = "", parameter int ST
         repeat (12) begin tick(1, item(k), 1, 0); k++; end
         drain();
       end
+    // the full pipeline, stalled for some clocks before the reset
+    for (int i = 0; i < 24; i++) begin
+      repeat (8 + i % 3) begin tick(1, item(k), 1, 0); k++; end
+      repeat (i % 4) tick(i[2], item(k), 0, 0);
+      tick(i[3], item(k), 0, 1);
+      k++;
+      repeat (12) begin tick(1, item(k), 1, 0); k++; end
+      drain();
+    end
+    low = n_at[1];
+    for (int i = 2; i <= 8; i++) if (n_at[i] < low) low = n_at[i];
+    if (low < 40 || n_rfull < 24 || n_offer < 20) bad("bench: resets met too little");
   endtask
   function automatic item_t item(input int k);
     logic [25:0] y;
@@ -197,8 +219,8 @@ module posit_bench #(parameter int N = 32, parameter FILE = "", parameter int ST
       if (n_done != (1 << 24) / STEP) bad("number of results");
     end
     resets();
-    $display("posit%0d: %0d results, %0d stalled clocks, %0d gaps, %0d resets (%0d operations dropped, %0d offered in the reset clock), %0d errors",
-      N, n_done, n_stall, n_gap, n_rst, n_lost, n_offer, errors);
+    $display("posit%0d: %0d results, %0d stalled clocks (%0d with the pipeline full), %0d gaps, %0d resets (%0d operations dropped, at least %0d in each stage, %0d offered in the reset clock, %0d with the pipeline full and stalled), %0d errors",
+      N, n_done, n_stall, n_full, n_gap, n_rst, n_lost, low, n_offer, n_rfull, errors);
     fin = 1;
   end
 endmodule
