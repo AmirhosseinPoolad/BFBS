@@ -163,8 +163,16 @@ def reset():
     if lines: line(2)
 
 
-def cmd(op, axis=0, data=0, var=0, track=False):
-    data = int(data)
+FIELD = {0: 35, 1: 48, 2: 35, 3: 26, 4: 24, 5: 24, 6: 24, 7: 12, 8: 48, 9: 35, 10: 35}      # bits of in_data that an op reads
+
+
+def cmd(op, axis=0, data=0, var=0, track=False, above=None):    # above: its bits beyond the field of the op go to in_data
+    data, port = int(data), int(data)
+    if op in FIELD and (axis < 3 or 3 <= op <= 7):
+        n = FIELD[op]
+        if 3 <= op <= 7: data &= (1 << n) - 1
+        assert (3 <= op <= 7 or -1 << n - 1 <= data < 1 << n - 1) and 0 <= var < 2**34, (op, data, var)
+        if above is not None: port = data & (1 << n) - 1 | above >> n << n
     answer, flags = op < 3 and axis < 3, 0
     if answer:
         flags = kf.predict(axis, data) if op == 0 else kf.fix(axis, op - 1, data, var)
@@ -182,7 +190,7 @@ def cmd(op, axis=0, data=0, var=0, track=False):
         for j in range(3): kf.P[axis][i][j] = kf.P[axis][j][i] = tb.P[axis, i, j] = tb.P[axis, j, i] = 0
         kf.P[axis][i][i], tb.P[axis, i, i] = var, var / 2.0**FP[i][i]
     P = kf.P[axis] if axis < 3 else None
-    line(1 if answer else 0, op, axis, data, var, kf.x[axis] + [P[0][0], P[0][1], P[0][2], P[1][1], P[1][2], P[2][2]] if answer else None, flags)
+    line(1 if answer else 0, op, axis, port, var, kf.x[axis] + [P[0][0], P[0][1], P[0][2], P[1][1], P[1][2], P[2][2]] if answer else None, flags)
     if answer and track and flags == 0:
         if op == 0: tb.predict(axis, data / 2**FA)
         else: tb.fix(axis, op - 1, data / 2.0**FX[op - 1], max(var, 1) / 2.0**FP[op - 1][op - 1])
@@ -317,7 +325,7 @@ for s in (1, -1):                                       # b limited by a fix
     for _ in range(3): cmd(0, 2, s * (1 << 27))
     cmd(2, 2, -s * (2**34 - 1), 1 << 26)
     cmd(1, 2, -s * 2**46, 1 << 30)
-cmd(3, data=1 << 26 - 2)                                # each word of the covariance over its limit alone, then a prediction that fits again
+cmd(3, data=1 << 26 - 2)                                # variances over their limits, one alone and together, then a prediction that fits again
 for var in ((2**34 - 1, 0, 0), (0, 2**34 - 1, 0), (0, 0, 2**34 - 1), (2**34 - 2, 2**20, 0), (2**34 - 1, 2**34 - 1, 2**34 - 1)):
     for i in range(3): cmd(4 + i, data=1 if var[i] >= 2**34 - 2 else 0)
     for i in range(3): cmd(8 + i, 0, 1000 * i, var[i])
@@ -444,12 +452,104 @@ for axis, k, d, n, every, last in ((0, 1, 65530713, 65, 0, 35470948), (1, 2, 398
     assert cmd(3 - k, axis, kf.x[axis][2 - k] + (3 << 24), 2**30) == 0
     cmd(0, axis, 0)
 
+# ------------------------------------------------------------------ 7: one covariance alone beyond its format; in_data and in_var beyond what an op reads
+def six_words(axis):                                    # of the next prediction, before the check of their range
+    N = kf.times_f([list(r) for r in zip(*kf.times_f(kf.P[axis]))])
+    return {(i, j): N[i][j] + (kf.q[i] if i == j else 0) for i in range(3) for j in range(i, 3)}
+
+
+reset()
+# the variances fit, and rounding takes p01 to 2^34, p02 to -2^34 - 5, p12 to -2^34 - 2 (start values found by a search)
+for axis, word, var, d, n, every, last in ((0, (0, 1), (0, 2**34 - 1, 0), 24283629, 44, 0, 5262148),
+                                           (1, (0, 2), (0, 0, 2**34 - 1), 33894608, 126, 0, 24246685),
+                                           (2, (1, 2), (0, 0, 2**34 - 1), 35262074, 243, 8, 21250611)):
+    for i in range(3): cmd(8 + i, axis, 0, var[i])
+    cmd(3, data=d)
+    for i in range(n):
+        if every and i % every == 0: cmd(8, axis, 0, 0)
+        assert cmd(0, axis, 1 << 20) == 0
+    if every: cmd(8, axis, 0, 0)
+    cmd(3, data=last)
+    assert [w for w, v in six_words(axis).items() if clip(v, 35) != v] == [word]
+    assert cmd(0, axis, 1 << 20) == 4
+    kf.note("P%d%d alone beyond its format" % word)
+    assert cmd(1, axis, kf.x[axis][0] + (3 << 27), 2**30) == 0      # these show the covariance that was kept
+    assert cmd(2, axis, kf.x[axis][1] - (1 << 24), 2**30) == 0
+    cmd(0, axis, 1 << 20)
+ONES, EVEN, ODD = 2**48 - 1, 0x555555555555, 0xaaaaaaaaaaaa
+for axis, above, sign in ((0, ONES, 1), (1, EVEN, -1), (2, ODD, 1)):    # bit 35 is not the sign
+    other = above & 2**34 - 1                           # in_var where it has no meaning
+    cmd(3, axis, round(0.05 * 2**FD), other, above=above)
+    for i in range(3): cmd(4 + i, axis, 1000 + i, other, above=above)
+    cmd(7, axis, 0, other, above=above)                 # the gate stays off
+    cmd(8, axis, 0, 1 << 24)
+    cmd(9, axis, sign * (3 << 24), 1 << 24, above=above)
+    cmd(10, axis, sign * (1 << 30), 1 << 24, above=above)
+    cmd(0, axis, sign << 27, other, above=above)
+    assert cmd(1, axis, kf.x[axis][0] + (1000 << 27), 1) == 0
+    for a in (5 << 24, -(7 << 24), 2**34 - 1, -2**34):  # both signs and both ends of the field, bits 47:35 all wrong, then one wrong or mixed
+        for hi in (0 if a < 0 else ONES, ONES ^ 1 << 35 if a < 0 else 1 << 35, ODD if a > 0 else EVEN):
+            cmd(0, axis, a, other, above=hi)
+            cmd(9, axis, 0, 1 << 24)
+            assert cmd(2, axis, a, 1 << 22, above=hi) == 0
+    cmd(7, axis, 1 << 4, other, above=above)            # g = 1: 3 sigma are too much
+    cmd(9, axis, 0, 1 << 24)
+    assert cmd(2, axis, 6 << 24, 3 << 24) == 1
+cmd(7, data=4095)                                       # the gate with y at both ends of its range
+for k in (1, 2):
+    for sign in (1, -1):
+        cmd(7 + k, 0, 0, 1 << 20)
+        assert cmd(k, 0, sign * (2**47 - 1 if k == 1 else 2**34 - 1) - (sign < 0), 1 << 20) == 1
+cmd(7)
+
+# ------------------------------------------------------------------ 8: every input that an op ignores, on every axis number, each shown before the next one
+def near(k, a, y, R, noise=0):                          # a fix at a distance y from the state
+    z = kf.x[a][k - 1] + round(y * 2**FX[k - 1])
+    return cmd(k, a, z, R, above=noise if k == 2 else None)
+
+
+def show(noise=0):                                      # all settings and the whole state of the three axes; the gate is 16
+    for a in range(3):
+        assert cmd(0, a, (a + 1) << 26, noise & 2**34 - 1, above=noise) == 0
+        assert near(1, a, 5, 2 << 20) == 0 and near(2, a, -4, 2 << 24, noise) == 0
+
+
+reset()
+NOISE = (ONES, EVEN, ODD, 0x9c3a5f0e7b1d)
+for a in range(3): cmd(8, a, (-1)**a * (a + 2) << 27, 3 << 18)
+for axis in range(4):                                   # in_axis, in_var and the bits above the field of a setting
+    noise = NOISE[axis]
+    other = noise & 2**34 - 1
+    cmd(3, axis, round(0.04 * 2**FD) + (axis << 20), other, above=noise)
+    for i in range(3): cmd(4 + i, axis, 3000 + 500 * axis + i, other, above=noise)
+    cmd(7, axis, (axis + 2) << 4, other, above=noise)   # g = 2 to 5
+    for a in range(3):
+        cmd(9, a, (-1)**(a + axis) << 24, 1 << 24, above=noise)
+        cmd(10, a, (-1)**axis << 32, 1 << 30, above=NOISE[axis - 1])
+        assert cmd(0, a, (-1)**a << 27, other, above=noise) == 0
+        cmd(9, a, 0, 1 << 24)                           # S = 4: y^2 / S just above g, then just below
+        assert near(2, a, 2 * math.sqrt(axis + 2.2), 3 << 24) == 1
+        assert near(2, a, 2 * math.sqrt(axis + 1.8), 3 << 24) == 0
+    cmd(7, axis, 0, other, above=noise)                 # off
+    for a in range(3): assert near(1, a, 1000, 1 << 20) == 0
+cmd(7, 0, 16 << 4)
+assert near(1, 0, 100, 1 << 20) == 1
+show()
+# axis 3 where an axis is needed, and the ops without a meaning on every axis number: in_data and in_var would change the state or a setting
+for op, axis in [(op, 3) for op in (0, 1, 2, 8, 9, 10)] + [(op, axis) for op in range(11, 16) for axis in range(4)]:
+    for a in range(3):                                  # near enough for the word to pass the gate as a fix
+        cmd(8, a, 0, 1 << 20)
+        cmd(9, a, (a + 2) << 24, 1 << 24)
+    cmd(op, axis, (5 << 24) + 0x15011, 3 << 20)         # as a gate 1.06, as a time step 0.0628 s
+    show(NOISE[(op + axis) % 4])
+
 line(15, data=len(lines))
 Path(__file__).with_name("vectors.hex").write_text("\n".join(lines) + "\n")
 print(len(lines), "lines, first segment", FIRST)
 for k in ["a - b limited", "covariance kept", "gain 0 1", "gain 0 2", "gain 1 0", "gain 1 2", "gate 0", "gate 1", "largest qp, qv, qb",
           "fix 0 with P01 of 34 bits", "fix 0 with P02 of 34 bits", "fix 1 with P01 of 34 bits", "fix 1 with P12 of 34 bits",
-          "fix 0 with P02 = -2^34", "fix 1 with P12 = -2^34"] + [f"F P {w} beyond 35 bits" for w in ("00", "01", "02", "11", "12")] + [
+          "fix 0 with P02 = -2^34", "fix 1 with P12 = -2^34", "P01 alone beyond its format", "P02 alone beyond its format",
+          "P12 alone beyond its format"] + [f"F P {w} beyond 35 bits" for w in ("00", "01", "02", "11", "12")] + [
         f"{w} {i} {e}" for w, e in (("variance", "below 0"), ("state", "limited at the top"), ("state", "limited at the bottom")) for i in range(3)]:
     assert k in kf.seen, k
 for k in sorted(kf.seen): print(f"  {k}: {kf.seen[k]}")
