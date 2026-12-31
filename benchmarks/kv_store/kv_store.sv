@@ -29,8 +29,9 @@
 // Timing: response 11 clocks after acceptance when rsp_ready is high. GET and DEL are accepted every
 //   clock as long as responses are taken; PUT and ADD too until the stash fills. Stash entries
 //   are only put back in clocks that accept no request.
-// Reset (synchronous) empties the store: the valid bits are swept in 2^LGB clocks, req_ready is low
-//   until then.
+// Reset (synchronous) empties the store: the valid bits are swept in 2^LGB clocks after it, req_ready
+//   is low until the sweep ends. In a clock with rst high req_ready can still be high; a request
+//   offered there is dropped.
 // entries: number of stored entries, stash included. stash_used: entries now in the stash. Both
 //   follow the pipeline, not the response port.
 //
