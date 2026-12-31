@@ -69,7 +69,9 @@ module inf_check (
     logic [31:0] c, c_n;
     logic [63:0] x;
     assign x = d ^ {32'd0, c};
-    always_comb for (int j = 0; j < 32; j++) c_n[j] = ^(x & MASK[64*j +: 64]);
+    for (genvar j = 0; j < 32; j++) begin : g_crc
+        assign c_n[j] = ^(x & MASK[64*j +: 64]);
+    end
     assign crc = ~c;
 
     // a' = a + sum b_i,  b' = b + 8 a + sum (8 - i) b_i,  modulo 65521 (65536 = 15 modulo 65521)

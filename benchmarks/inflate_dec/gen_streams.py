@@ -8,8 +8,10 @@ stream its decision and, if there is no error, its output are compared with zlib
 usage: gen_streams.py [seed]
 
 Words of 32 bits: per stream  mode, input bytes, output bytes, error code, clock limit (0: none,
-ffffffff: used in the reset test), then the input and the output, 4 bytes per word with the first one in
-[7:0], each padded to whole words.
+ffffffff: used in the reset tests, fffffffe: in the directed ones only, fffffffd: first
+after many of the directed ones, fffffffc: sent with gaps in the input, fffffffb: with long ones), then the input and the output, 4 bytes per word with the first one in
+[7:0], each padded to whole words. Mode + 256 marks the streams that only the extended run of the bench uses. Mode + 512 or + 1024: the
+bench sets the length counter to PRESET before the stream, and the length in the trailer counts from there.
 A mode of ffffffff ends the file."""
 import random, struct, sys, zlib
 from pathlib import Path
@@ -172,9 +174,11 @@ def inflate(mode, data):
 # ------------------------------------------------------------------ streams
 recs, count = [], {}
 RESET = 0xffffffff
+SLOW = RESET - 3
+SLOWER = RESET - 4
 
 
-def add(mode, data, limit=0, want=None, hcrc_differs=False):
+def add(mode, data, limit=0, want=None, hcrc_differs=False, ext=0):
     """want: the error code this stream was made for"""
     data = bytes(data)
     out, err = inflate(mode, data)
@@ -191,7 +195,7 @@ def add(mode, data, limit=0, want=None, hcrc_differs=False):
         assert not ok or z == out
     assert want is None or err == want, (want, err)
     count[err] = count.get(err, 0) + 1
-    recs.append((mode, data, out, err, limit))
+    recs.append((mode + 256 * ext, data, out, err, limit))
 
 
 class W:
@@ -392,7 +396,7 @@ for d0 in range(1, 21):
 toks = list(noise(40))
 for n in range(3, 259):
     toks += [(n, rnd.randrange(1, 40)), rnd.randrange(256)]
-add(1, frame(1, W().fixed(toks, 1).bytes(), apply(toks)), want=0)
+add(1, frame(1, W().fixed(toks, 1).bytes(), apply(toks)), want=0, ext=1)
 
 # --- every distance symbol with the least and the largest extra bits, up to 32768, across the window end
 base = noise(32768)
@@ -402,7 +406,7 @@ for s in range(30):
         toks += [(rnd.randrange(3, 60), DBASE[s] + x)] + [rnd.randrange(256)] * rnd.randrange(3)
 toks += [(258, 32768), (3, 32767), (258, 32761), (17, 32768)]
 w = W().stored(base).fixed(toks, 1)
-add(2, frame(2, w.bytes(), apply(toks, base)), want=0)
+add(2, frame(2, w.bytes(), apply(toks, base)), want=0, ext=1)
 
 # --- distance limit: exactly the start of the data, and one byte before it
 for n in (1, 2, 3, 4, 5, 7, 8, 9, 24, 100, 255, 256, 257, 4096, 32767):
@@ -410,7 +414,7 @@ for n in (1, 2, 3, 4, 5, 7, 8, 9, 24, 100, 255, 256, 257, 4096, 32767):
     for over in (0, 1):
         w = W().stored(d)
         w.fixed([(5, n + over)], 1)
-        add(0, w.bytes(), want=6 * over)
+        add(0, w.bytes(), want=6 * over, ext=n == 32767)
 for toks in ([(3, 1)], [65, 66, (3, 2), (4, 5), (4, 10)], [65, (258, 1), (3, 260)]):
     add(0, W().fixed(toks, 1).bytes(), want=6)
 
@@ -437,7 +441,7 @@ for k in range(4):
             toks.append((LBASE[s - 257] + rnd.randrange(2 ** e if s != 284 else 31), DBASE[dd] + rnd.randrange(2 ** DEXT[dd])))
     w.dyn(toks, ll, dl, k == 3, runs=k & 1)
     data = apply(toks, data)
-add(2, frame(2, w.bytes(), data), want=0)
+add(2, frame(2, w.bytes(), data), want=0, ext=1)
 for k in range(24):                                 # all symbols, random codes, several blocks
     w, data = W(), noise(64)
     w.stored(data)
@@ -561,7 +565,7 @@ for m, s in short[:3]:
 
 # --- sums at full scale; the largest intermediate value of the Adler-32 reduction
 d = b"\xff" * 66001
-add(1, frame(1, deflate(d), d), want=0)
+add(1, frame(1, deflate(d), d), want=0, ext=1)
 d = d[:9001]
 add(2, frame(2, deflate(d, 1), d), want=0)
 
@@ -586,7 +590,7 @@ for _ in range(2):
     w = W()
     for k in range(0, len(d), 65535):
         w.stored(d[k:k + 65535], k + 65535 >= len(d))
-    add(1, frame(1, w.bytes(), d), want=0)
+    add(1, frame(1, w.bytes(), d), want=0, ext=1)
 
 # --- speed: clocks from the first word taken to the last word delivered, without stalls
 n = 4000
@@ -605,10 +609,10 @@ add(0, w.fixed([], 1).bytes(), limit=100 * 5 + 700, want=0)
 # --- zlib's compressor: levels, strategies, kinds of data
 for k, (lev, strat) in enumerate(((1, 0), (6, 0), (9, 0), (6, 1), (6, 2), (6, 3), (6, 4), (0, 0))):
     for d in (text(6000), noise(1500) + text(700) * 2, bytes(rnd.choices(range(4), k=3000))):
-        add(k % 3, frame(k % 3, deflate(d, lev, strat, 1 + k % 9), d), want=0)
+        add(k % 3, frame(k % 3, deflate(d, lev, strat, 1 + k % 9), d), want=0, ext=1)
 far = noise(30000)
 d = text(30000) + far + text(9000) + far[:20000] + text(5000)
-add(2, frame(2, deflate(d, 9), d), want=0)
+add(2, frame(2, deflate(d, 9), d), want=0, ext=1)
 
 # --- random damage: one to three changed bytes in short streams
 for k in range(1500):
@@ -626,7 +630,7 @@ for k in range(1500):
         s[rnd.randrange(lo, len(s))] = rnd.randrange(256)
     if m == 2 and s[3] & 2:
         s[3] &= ~2
-    add(m, s)
+    add(m, s, ext=k % 11 != 0)
 
 # --- Adler-32 sums that end at exactly 0: a after a whole word and after single bytes, b from M and from 2 M
 def adler_zero(kind):
@@ -659,7 +663,7 @@ def adler_zero(kind):
 
 for kind in range(4):
     d = adler_zero(kind)
-    add(1, frame(1, deflate(d), d), want=0)
+    add(1, frame(1, deflate(d), d), want=0, ext=kind == 3)
 
 # --- the input ends just before a code of a table with a single code: missing bits count as 0, so it is a
 # known code cut short, whatever the unused bytes of the last word hold
@@ -687,10 +691,332 @@ add(0, W().dyn([65] * 9, LIT2 + [0] * 29, [1] + [0] * 29, 1).bytes(), want=0)   
 # --- speed of long copies from far back, after 3000 stored bytes at 2 per clock
 d = noise(3000)
 for dist in (9, 2999):
-    add(0, W().stored(d).fixed([(258, dist)] * 200, 1).bytes(), limit=1500 + 33 * 200 + 700 + 60, want=0)
+    add(0, W().stored(d).fixed([(258, dist)] * 200, 1).bytes(), limit=1500 + 33 * 200 + 700 + 60, want=0, ext=1)
 
 # --- speed of stored bytes on whole words of the bit buffer: 5 + 2 + 5 bytes precede them
 add(0, W().stored(noise(2)).stored(noise(4000), 1).bytes(), limit=1000 + 60, want=0)
+
+# --- length counter: the streams are short, so it starts just below 2^32 and just below 2^31
+PRESET = {512: 0xffffffe8, 1024: 0x7fffffe8}
+for flag, start in PRESET.items():
+    for wrong in (0, 1):
+        d = noise(45)
+        s = frame(2, deflate(d), d)
+        assert inflate(2, s) == (d, 0) and zlib.decompress(s, 31) == d
+        size = (start + len(d)) % 2 ** 32 ^ wrong << 31
+        recs.append((2 + flag, s[:-4] + struct.pack("<I", size), d, 7 * wrong, 0))
+        count[7 * wrong] += 1
+
+# --- one more stream for the directed resets: its code lengths use the repeat symbols
+toks = [65, 66, 65, (3, 2), (3, 3)]
+add(1, frame(1, W().dyn(toks, [0] * 65 + [3] * 4 + [0] * 187 + [3, 3, 3, 3], [2] * 4, 1).bytes(), apply(toks)), limit=RESET - 1, want=0)
+
+# --- short forms of the long streams above that only the extended run has (ext=1)
+def run(n):
+    """n more bytes like the last one: they simulate faster than bytes that change"""
+    return [(258, 1)] * (n // 258 - 1) + [(n % 258 + 255, 1), (3, 1)] if n % 258 < 3 else [(258, 1)] * (n // 258) + [(n % 258, 1)]
+
+
+toks = list(noise(37)) + run(32730)                 # distance limit at the full window
+d = apply(toks)
+assert len(d) == 32767
+for more in (0, 1):
+    add(0, W().fixed(toks + [(5, 32767 + more)], 1).bytes(), want=6 * more)
+
+toks = list(noise(256)) + run(1792)                 # codes of all lengths up to 15; noise every 2048 bytes
+for _ in range(15):
+    toks += [(256, 2048)] + run(1792)
+data = apply(toks)
+assert len(data) == 32768
+w = W().fixed(toks)
+for k in range(4):
+    ls = [256] + rnd.sample([x for x in range(256)] + list(range(257, 286)), 15)
+    ds = rnd.sample(range(30), 16)
+    sh, sd = LADDER[:], LADDER[:]
+    if k & 1:
+        sh.reverse()
+    if k & 2:
+        rnd.shuffle(sh)
+        rnd.shuffle(sd)
+    ll, dl = lengths(ls, 286, shape=sh), lengths(ds, 30, shape=sd)
+    toks = []
+    for s in [x for x in ls if x != 256] + rnd.choices([x for x in ls if x != 256], k=45):
+        if s < 256:
+            toks.append(s)
+        else:
+            e, dd = LEXT[s - 257], rnd.choice(ds)
+            n = LBASE[s - 257] + rnd.randrange(2 ** e if s != 284 else 31)
+            sofar = apply(toks, data)
+            for _ in range(100):                    # prefer a source that is not constant
+                dist = DBASE[dd] + rnd.randrange(2 ** DEXT[dd])
+                if len(set((sofar + b"\0")[-dist - 1:][:min(n, dist, 8)])) >= min(n, dist, 8) - 1:
+                    break
+            toks.append((n, dist))
+    w.dyn(toks, ll, dl, k == 3, runs=k & 1)
+    data = apply(toks, data)
+add(2, frame(2, w.bytes(), data), want=0)
+
+
+def adler_top(extra):
+    """at most 64 words, the last one chosen so that the sum for b is 2 * 65521 + extra before it is reduced"""
+    M = 65521
+    while True:
+        a, b, data = 1, 0, bytearray()
+        for _ in range(63):
+            t2 = 2 * M + extra - b
+            for hi in range(9):
+                x = (hi << 16) + t2 - 15 * hi - 8 * a
+                if 0 <= t2 - 15 * hi < 65536 and 0 <= x <= 36 * 255:
+                    last = []
+                    for i in range(8):
+                        last.append(min(255, x // (8 - i)))
+                        x -= last[-1] * (8 - i)
+                    if x == 0:
+                        data += bytes(last)
+                        assert zlib.adler32(data) >> 16 == extra
+                        return bytes(data)
+            w = rnd.randbytes(8)
+            data += w
+            t = 8 * a + sum((8 - i) * x for i, x in enumerate(w))
+            a, b = (a + sum(w)) % M, (b + t) % M
+
+
+for extra in (0, 1, 20):
+    d = adler_top(extra)
+    add(1, frame(1, W().stored(d, 1).bytes(), d), want=0)
+
+for k, (lev, strat) in enumerate(((1, 0), (6, 0), (9, 0), (6, 1), (6, 2), (6, 3), (6, 4), (0, 0))):
+    for d in (text(900), noise(250) + text(200) * 2, bytes(rnd.choices(range(4), k=500))):
+        add(k % 3, frame(k % 3, deflate(d, lev, strat, 1 + k % 9), d), want=0)
+far = noise(1200)                                   # zlib finds this again, 27700 bytes back
+d = far + text(1500) + b"\x55" * 25000 + far + text(300)
+add(2, frame(2, deflate(d, 9), d), want=0, ext=1)
+
+d = noise(9) + bytes([85]) * 2991                    # one clock more per copy is above the limit
+for dist in (9, 2999):
+    add(0, W().stored(d).fixed([(258, dist)] * 100, 1).bytes(), limit=1500 + 33 * 100 + 700 + 40, want=0)
+
+# --- gzip header whose CRC field is 0000, and right: MTIME is chosen for it
+d = text(20)
+mtime = next(t for t in range(2 ** 24) if zlib.crc32(b"\x1f\x8b\x08\x02" + struct.pack("<I", t) + b"\0\3") & 0xffff == 0)
+add(2, b"\x1f\x8b\x08\x02" + struct.pack("<I", mtime) + b"\0\3\0\0" + deflate(d) + struct.pack("<II", zlib.crc32(d), len(d)), want=0)
+
+# --- sent first after many of the directed resets: its copies read the window, not the last 8 bytes
+toks = list(noise(40)) + [(20, 40), (9, 17), (30, 33), 7, (16, 60), (11, 100)]
+far_toks = toks
+add(1, frame(1, W().fixed(toks, 1).bytes(), apply(toks)), limit=RESET - 2, want=0)
+
+# --- past 65536 bytes, then copies from far back while the number of bytes modulo 65536 is still small
+# the constant part is ff, for sums at full scale
+toks = list(noise(7)) + [255] + run(32468 - 8)
+toks += list(noise(299)) + [255, (258, 300), (42, 300)]                # no literal from here on: noise only by copies
+for at, n in ((41200, 100), (49440, 30), (57640, 50), (65535, 0)):      # what the last copies read
+    toks += run(at - len(apply(toks))) + [(n, at + n - 33068)] * (n > 0)
+assert len(apply(toks)) == 65535
+toks += [(5, 32768), (20, 32767), 7, (258, 32768), (17, 24577), (3, 16385), (40, 8193), 9, (11, 32761)]
+add(1, frame(1, W().fixed(toks, 1).bytes(), apply(toks)), want=0)
+
+# --- all 256 literals with codes of one length, 9 bits
+d = bytes(rnd.sample(range(256), 256))
+add(1, frame(1, W().dyn(d, [9] * 256 + [1], [0], 1).bytes(), d), want=0)
+
+# --- long codes and slow input: the parser has to wait for bits before a distance code
+ll, dl = lengths([32, 101, 116, 97, 256] + list(range(258, 267)) + [269, 270], 286, shape=LADDER), lengths(list(range(2, 18)), 30, shape=LADDER)
+for k in range(2):
+    d = noise(520)
+    toks = [(rnd.randrange(19, 27), rnd.randrange(257, 513)) for _ in range(60)]
+    add(2, frame(2, W().stored(d).dyn(toks, ll, dl, 1).bytes(), apply(toks, d)), limit=SLOW, want=0)
+for s in (30, 31):                                  # and before a reserved one
+    add(0, W().fixed([7, 8, 9, ('l', 260), ('d', s)], end=False).bytes() + bytes(8), limit=SLOW, want=5)
+
+# --- the same data as gzip: a CRC or a byte count left over from before the reset shows only in a gzip stream that comes first
+add(2, frame(2, W().fixed(far_toks, 1).bytes(), apply(far_toks)), limit=RESET - 2, want=0)
+
+# --- the stream at the top with every distance, for the default run: noise only where copies read; a stored block of 65535 bytes, the longest
+STILL = 0x55
+size, toks, blocks, have = 65535, [], [], 65535
+for part in range(3):                               # fixed code, then two codes whose lengths go up to 15
+    block = []
+    for s in (range(30), range(16), range(14, 30))[part]:
+        for x in ((0, 2 ** DEXT[s] - 1, rnd.randrange(2 ** DEXT[s])) if part == 0 else (0, 2 ** DEXT[s] - 1)):
+            block += [(rnd.randrange(3, 24), DBASE[s] + x)] + [rnd.randrange(256)] * rnd.randrange(3)
+    if part == 0:
+        block += [(258, 32768), (3, 32767), (258, 32761), (17, 32768)]
+    blocks.append(block)
+    toks += block
+near = bytearray([STILL]) * size
+for t in toks:
+    if isinstance(t, int):
+        have += 1
+        continue
+    for k in range(have - t[1], min(size, have - t[1] + t[0])):
+        near[k] = rnd.randrange(1, 256)
+    have += t[0]
+w = W().stored(near).fixed(blocks[0])
+for part in (1, 2):
+    lits = sorted({t for t in blocks[part] if isinstance(t, int)})
+    used = sorted({256} | set(lits) | {257 + lsym(t[0]) for t in blocks[part] if not isinstance(t, int)})
+    w.dyn(blocks[part], lengths(used, 286), lengths(list(range(16)) if part == 1 else list(range(14, 30)), 30,
+          shape=LADDER if part == 1 else LADDER[::-1]), part == 2)
+# the extra field puts the block on whole words, so that it goes at 4 bytes per clock; no stalls, as they only cost time here
+add(2, frame(2, w.bytes(), apply(toks, near), 4, b"123"), limit=65536 // 4 + 7 * len(toks) + 3 * 1100, want=0)
+
+# --- every match length, for the default run: three of four long ones repeat one byte
+toks = list(noise(40))
+for n in range(3, 259):
+    toks += [(n, 1 if n > 64 and n % 4 else rnd.randrange(1, 40)), rnd.randrange(256)]
+add(1, frame(1, W().fixed(toks, 1).bytes(), apply(toks)), want=0)
+
+# --- code length code: HCLEN from 5 to 19 lengths, the last one always in use; with 4 there is no length but 0
+for nc in range(5, 20):
+    v, n8, rest = ORDER[nc - 1], 256, []
+    if v < 8:
+        n8, rest = n8 - 2 ** (8 - v), [v]
+    elif v > 8:
+        n8, rest = n8 - 1, [v] * 2 ** (v - 8)
+    while n8 + len(rest) > 286:
+        n8, rest = n8 - 32, rest + [3]
+    shape = [8] * n8 + rest
+    rnd.shuffle(shape)
+    nl = max(257, len(shape), 276 if nc == 8 else 0)
+    syms = [256] + rnd.sample([s for s in range(nl) if s != 256], len(shape) - 1)
+    ll = lengths(syms, nl, shape=shape)
+    toks = [s for s in syms if s < 256][:60]
+    w = W().dyn(toks, ll, [0] * (21 if nc == 9 else 1), 1)
+    add(nc % 3, frame(nc % 3, w.bytes(), bytes(toks)), want=0)
+bad(4, lambda w: w.dyn([], [0] * 257, [0], end=False, cl=[1] + [0] * 17 + [1], nc=4, seq=[(18, 127), (18, 109)]))
+
+# --- symbol 16 in the lengths of the distance codes: repeats that begin before them (every split), with them, or repeat a 0
+def crossing(before, after, v=3):
+    """six symbols from 256 on and eight distances have codes of 3 bits; 16 covers the last (before) and the first (after)"""
+    ll, dl = lengths([65, 66] + list(range(256, 262)), 262, shape=[3] * 8), [3] * 8
+    seq = [(0, 0)] * 65 + [(3, 0), (3, 0), (18, 127), (18, 40)] + [(3, 0)] * (6 - before)
+    seq += [(16, before + after - 3)] + [(3, 0)] * (8 - after)
+    toks = [65, 66, 66, 65, 65, 66, 65, 66, 66, 66, 65, 65, 65, 66, 65, 66] + [(3 + k % 5, DBASE[k] + 2 ** DEXT[k] - 1) for k in range(8)]
+    assert sum(1 if s < 16 else x + (11 if s == 18 else 3) for s, x in seq) == len(ll) + len(dl)
+    return toks, W().dyn(toks, ll, dl, 1, seq=seq)
+
+
+for n in range(3, 7):
+    for before in range(n):                         # 0: starts at the first distance
+        toks, w = crossing(before, n - before)
+        add(n % 3, frame(n % 3, w.bytes(), apply(toks)), want=0)
+toks = [65, (3, 1), (3, 2), (3, 1)]                 # crosses and ends with the last distance
+add(0, W().stored(b"AB").dyn([(3, 1), (3, 2), (3, 1)], [0] * 256 + [1, 1], [1, 1], 1,
+                             seq=[(18, 127), (18, 107), (1, 0), (16, 0)]).bytes(), want=0)
+for first in ((17, 4), (18, 0), (0, 0)):            # 16 after 17, 18 and a single 0 repeats the 0, also across the border
+    n = 1 if first[0] == 0 else first[1] + (3 if first[0] == 17 else 11)
+    nl = 257 + 1 + n + 2
+    ll = [0] * 65 + [2] + [0] * 190 + [2, 1] + [0] * (n + 2)
+    dl = [0] * 4 + [1, 1]
+    seq = [(18, 54), (2, 0), (18, 127), (18, 41), (2, 0), (1, 0), first, (16, 3), (1, 0), (1, 0)]
+    toks = [65] * 9 + [(3, 5), (3, 7)]
+    add(0, W().dyn(toks, ll, dl, 1, seq=seq).bytes(), want=0)
+
+# --- length 258 as symbol 284 with extra bits 31, which zlib accepts too
+add(1, frame(1, W().fixed([9, ('l', 284), ('b', 31, 5), ('d', 0), 8], 1).bytes(), b"\x09" * 259 + b"\x08"), want=0)
+
+# --- unused bits before a stored block and before the trailer are 1, all numbers of them
+for k in range(16):
+    lits, more = [200] * (k % 8) + [65], [201] * (k // 2) + [66]
+    w = W().fixed(lits).put(0, 3)
+    w.put(2 ** (-w.n % 8) - 1, -w.n % 8).put(3, 16).put(0xfffc, 16).put(0x636261, 24)
+    w.fixed(more, 1)
+    w.put(2 ** (-w.n % 8) - 1, -w.n % 8)
+    add(k % 3, frame(k % 3, w.bytes(), bytes(lits) + b"abc" + bytes(more)), want=0)
+
+# --- zlib header: all windows with all levels; every other method, window and check value, and preset dictionaries
+none = W().stored(b"", 1).bytes() + struct.pack(">I", 1)
+
+
+def zhead(cmf, flg, off=0):
+    """FCHECK is right for off = 0"""
+    return bytes([cmf, flg + ((-(cmf * 256 + flg)) % 31 + off) % 32])
+
+
+for c in range(8):
+    for lev in range(4):
+        add(1, zhead(c * 16 + 8, lev * 64) + none, want=0)
+        add(1, zhead(c * 16 + 8, lev * 64 + 32) + none, want=2)
+for m in range(16):
+    if m != 8:
+        add(1, zhead(0x70 + m, 128) + none, want=2)
+        add(1, zhead(16 * m + 8, 128) + none, want=2 if m > 7 else 0)
+for off in range(1, 32):
+    if off != 31 or zhead(0x78, 128)[1] & 31:
+        h = zhead(0x78, 128, off)
+        add(1, h + none, want=0 if (h[0] * 256 + h[1]) % 31 == 0 else 2)
+toks = list(noise(20)) + run(980) + [(20, 1000)]    # a distance above the window that the header names: zlib does not mind
+add(1, zhead(0x08, 0) + W().fixed(toks, 1).bytes() + struct.pack(">I", zlib.adler32(apply(toks))), want=0)
+
+# --- gzip header: every bit of the first three bytes; long extra field, name and comment, with all byte values
+s = frame(2, deflate(b"abc"), b"abc")
+for k in range(24):
+    t = bytearray(s)
+    t[k // 8] ^= 1 << k % 8
+    add(2, t, want=2)
+for n in (255, 256, 65535):                         # ff: a block of the reserved type if it ends too early
+    add(2, frame(2, deflate(b"extra"), b"extra", 4, b"\xff" * n), want=0)
+every = [bytes(rnd.sample(range(1, 256), 255)) + noise(45) for _ in range(2)]
+add(2, frame(2, deflate(b"names"), b"names", 24, b"", every[0], every[1]), want=0)
+
+# --- input so slow that every step of the parser runs out of bits, and steps that need one bit more than there is
+d = text(40)
+w = W().fixed(list(d[:9])).stored(d[9:20]).dyn(list(d[20:]) + [(9, 30)], GL, GD).stored(b"end").fixed([1, 2], 1)
+s = apply(list(d) + [(9, 30)]) + b"end\1\2"
+add(2, frame(2, w.bytes(), s, 31, b"extra", b"name", b"text"), limit=SLOWER, want=0)
+add(1, frame(1, w.bytes(), s), limit=SLOWER, want=0)
+
+
+def until(w, left):
+    """literals until (left) bits remain of the last word. The last ten have 15 bits and take a clock each, much less than a gap,
+    so the bit buffer is empty but for these bits"""
+    while (8 * len(w.out) + w.n + 150 + left) % 32:
+        w.code(lc[65])
+    for _ in range(10):
+        w.code(lc[99])
+    return w
+
+
+LONG = [65] + list(range(66, 76)) + [281, 256, 265, 67 + 32, 284]          # 1 to 15 bits: 281 has 12, 265 has 14
+ll, dl = lengths(LONG, 286, shape=LADDER), lengths([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 2, 3, 0, 1], 30, shape=LADDER)
+lc, dc = codes(ll), codes(dl)
+for k in range(4):
+    w = W().dyn([], ll, dl, 1, end=False)
+    until(w, 14).code(lc[99])                                       # code of 15 bits, 14 left
+    until(w, 14 + 1 + lc[265][0]).tokens([(11 + k % 2, 1 + k % 2)], lc, dc, end=False)     # distance code of 15 bits, 14 left
+    until(w, 4 + lc[281][0]).tokens([(150, 1)], lc, dc, end=False)  # 5 extra bits, 4 left
+    until(w, 14).code(lc[284]).put(3, 5).code(dc[0]).code(lc[256])
+    add(0, w.bytes() + bytes(8), limit=SLOWER, want=0)
+c8, c9 = codes(FIX_L)[65], codes(FIX_L)[200]
+for n, more in [(n, 4 * k) for n in (5, 6) for k in range(4)]:
+    w = W().put(3 if n == 5 else 2, 3)
+    for k in range(11 + more + (n == 6) * 3 + n):   # n codes of 9 bits, the others of 8
+        w.code(c9 if k < n else c8)
+    if n == 5:                                      # 13 extra bits of a distance, 12 left
+        w.code(codes(FIX_L)[260]).code(codes(FIX_D)[28 + more // 4 % 2])
+        assert (8 * len(w.out) + w.n) % 32 == 20
+        add(0, w.put(0x1234, 13).bytes() + bytes(12), limit=SLOWER, want=6)
+    else:                                           # 14 bits of a block header, 13 left
+        w.code(codes(FIX_L)[256])
+        assert (8 * len(w.out) + w.n) % 32 == 16
+        add(0, w.dyn([65] * 3 + [(9, 2)], GL, GD, 1).bytes(), limit=SLOWER, want=0)
+for k in range(6):                                  # 3 bits of a code length length, 2 left: one of three phases does it
+    w = W().fixed([200] * (k % 3) + [65] * 20)
+    add(0, w.dyn([65] * 3 + [(9, 2)], GL, GD, 1).bytes(), limit=SLOWER, want=0)
+
+# nothing left in the bit buffer before a block, or less than the trailer before it
+add(0, W().fixed([65, 66]).stored(b"abcd").fixed([67], 1).bytes(), limit=SLOWER, want=0)
+add(2, frame(2, W().fixed([65], 1).bytes(), b"A", 4, b"1234"), limit=SLOWER, want=0)
+for k in range(8):
+    d = b"trailer"[:k % 4 + 1]
+    add(1 + k // 4, frame(1 + k // 4, W().stored(d, 1).bytes(), d), limit=SLOWER, want=0)
+
+# --- literals alone take the count of bytes from 32768 past 65536; then the longest distance
+ll, dl = lengths([65, 256, 285], 286, shape=[1, 2, 2]), [1] + [0] * 28 + [1]
+toks = [65] + run(32767) + [65] * 32800
+w = W().fixed([65] + run(32767)).dyn([65] * 32800 + [(258, 32768)], ll, dl, 1)
+add(0, w.bytes(), limit=32800 + 33 * 129 + 700 + 1100, want=0)
 
 words = []
 for m, s, o, e, lim in recs:
