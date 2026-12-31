@@ -38,7 +38,9 @@
 // cfg_* must be stable while data is in flight: 64 <= cfg_min <= cfg_avg <= cfg_max,
 //   cfg_max <= 65536 and cfg_max <= 2^(BUF_AW+2), 1 <= cfg_bits_* <= 31.
 // Rate: one byte per clock and lane, less one clock per 64-byte block and about 100 clocks per
-//   chunk of SHA padding. After rst the index is cleared for 2^BKT_AW clocks (ready low).
+//   chunk of SHA padding, as long as the chunk buffer has room and fewer than 8 chunks wait: with
+//   cfg_max near 2^(BUF_AW+2) a lane waits for its own packets.
+// After rst the index is cleared for 2^BKT_AW clocks (ready low).
 // Restrictions: LANES a power of 2, 2..16; 3 <= BKT_AW <= 18; 5 <= BUF_AW <= 16.
 
 // ---------------------------------------------------------------------------- SHA-256
