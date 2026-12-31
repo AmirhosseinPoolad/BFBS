@@ -57,7 +57,7 @@ module order_book #(
     parameter int DEPTH = 128,    // orders per side, power of two >= 4
     parameter int ID_W  = 32,
     parameter int PR_W  = 24,
-    parameter int QT_W  = 20,
+    parameter int QT_W  = 20,     // at least $clog2(DEPTH) + 2: PURGED counts up to 2 * DEPTH
     localparam int LG   = $clog2(DEPTH),
     localparam int SM_W = QT_W + LG
 ) (
