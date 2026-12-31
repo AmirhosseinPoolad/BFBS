@@ -32,17 +32,20 @@
 // Interfaces (single clock, synchronous active-high reset)
 //   imem: request when imem_req_valid & imem_req_ready; imem_req_addr is 16-byte aligned. A request
 //         that has not been accepted may change or be withdrawn after a redirect. One response of 4
-//         instructions per accepted request, in order, any latency >= 1, no backpressure.
+//         instructions per accepted request, in order, any latency >= 1, no backpressure. At most 15
+//         requests are outstanding.
 //   dmem: request when dmem_req_valid & dmem_req_ready, held stable until accepted. Word address
 //         with byte enables. Requests take effect in the order accepted. Only reads are answered:
-//         in order, any latency >= 1, no backpressure.
+//         in order, any latency >= 1, no backpressure; at most 8 reads are outstanding.
 //         Addresses below 2^31 are ordinary memory and may be read speculatively. Addresses with
 //         bit 31 set are device space: each load is performed exactly once, non-speculatively and
 //         after all older stores have been accepted.
 //   irq_*: level-sensitive interrupt lines, seen in mip.
 //   retire_cnt: number of instructions committed in this cycle.
 // After reset the core spends 1024 cycles clearing the predictor tables and filling the free list,
-// then fetches from RESET_PC. Integer registers are undefined after reset.
+// then fetches from RESET_PC (bits 1:0 are ignored). Integer registers are undefined after reset.
+// One clock of reset is enough. It also ends all memory transactions: responses to requests accepted
+// before it must not arrive afterwards.
 
 package ooo_pkg;
     localparam int RS_N = 12;           // entries per reservation station
