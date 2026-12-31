@@ -1,0 +1,22 @@
+{
+ "name": "msm_bn254",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 2599,
+ "atoms": 3858006,
+ "luts": 34227,
+ "ffs": 2780099,
+ "adders": 1019582,
+ "mults": 6480,
+ "ram_slices": 17352,
+ "ios": 266,
+ "atoms_no_io": 3857740,
+ "nets": 4119622,
+ "avg_fanout": 1.9,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 152,
+  "$not": 8
+ }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "chess_movegen",
+  "domain": "Game engines",
+  "language": "SystemVerilog",
+  "description": "Parallel legal chess move generator and perft engine: a splitter expands the first one or two plies and feeds 12 depth-first workers through a job queue; bitboard target generation with parallel-prefix sliding rays, attack map, check and pin masks (one piece per cycle), castling, en passant and promotions, per-worker stack RAM, subtree counts collected per root move",
+  "verified": true,
+  "notes": "TB at the default size: 951 records from gen_vectors.py (independent mailbox model that first reproduces 24 published perft results; both colours; every pin and check direction with every piece type, castling with each first-rank square attacked or occupied, en passant on every file, played-out positions and constructed geometry tests (including en passant positions with impossible predecessors and a nine-pawn range case), 218 root moves at depth 1-3, depth 15 and depth 0): every root move with its subtree count, node/capture/en passant/castling/promotion totals, check flag; plus a published perft total of 422k nodes, and in a separate run with LONG=2 those of 4.1M (depth 4) and 675k nodes (depth 5); resets in mid-run, pipelined readback, live move keys and totals, final-busy writes and starts, first-idle restart, and seeded 48-bit carry, wrap and subsequent clearing. The ordinary run passed 28,956 checks in 340 s. Raise SIM_TIMEOUT above the 600 s default on a slower host. The extended run passed 28,974 checks in 968 s. To reproduce it from benchmarks/chess_movegen, run iverilog -g2012 -s tb_chess_movegen -Ptb_chess_movegen.LONG=2 -o /tmp/chess_movegen_long.vvp tb_chess_movegen.sv chess_movegen.sv then vvp -n /tmp/chess_movegen_long.vvp."
+}

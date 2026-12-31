@@ -1,0 +1,22 @@
+{
+ "name": "lstm_engine",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 401,
+ "atoms": 748824,
+ "luts": 71642,
+ "ffs": 372868,
+ "adders": 158746,
+ "mults": 4224,
+ "ram_slices": 141104,
+ "ios": 240,
+ "atoms_no_io": 748584,
+ "nets": 807748,
+ "avg_fanout": 2.0,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1,
+  "$not": 81
+ }
+}

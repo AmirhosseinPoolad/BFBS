@@ -1,0 +1,22 @@
+{
+ "name": "image_warp",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 16,
+ "atoms": 28947,
+ "luts": 2512,
+ "ffs": 6066,
+ "adders": 1758,
+ "mults": 23,
+ "ram_slices": 18458,
+ "ios": 130,
+ "atoms_no_io": 28817,
+ "nets": 11601,
+ "avg_fanout": 2.3,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 7,
+  "$not": 1
+ }
+}

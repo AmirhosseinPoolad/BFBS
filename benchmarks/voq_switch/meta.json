@@ -1,0 +1,8 @@
+{
+  "name": "voq_switch",
+  "domain": "Networking",
+  "language": "SystemVerilog",
+  "description": "32-port cell switch: 64 virtual output queues per input (32 destinations x 2 priorities, 16 cells of 128 bytes each, in BRAM), prioritised iSLIP scheduler with one iteration per clock and up to 4 per slot, 256-bit two-stage crossbar, per-output pause; line side on chip with a programmable traffic generator (rate, bursts, hot spot, class mix) and a sequence/payload/latency checker per port, error insertion, host cell injection, mirror FIFO, 32-bit host port",
+  "verified": true,
+  "notes": "TB: slot-level model (queues, iSLIP as integer loops) beside the design; all port statistics, match counts per iteration and every mirrored word compared, at the default size (2 random runs, full backlog drained by one iteration in 530 slots for 512 cells per input, no loss at uniform load 0.9) and at 4x128, 8x512 and 16x128 bits with more random runs, one-clock resets under load and with every setting changed, command timing sweeps; counter wrap and saturation by preloading counters at 4 ports. Mutations are caught. The default run (about 5 minutes) has every kind of test at 4 ports with fewer random runs and resets, and at the other sizes host cells, one kind of inserted error each, random runs, a start on a filled switch and resets under load, without the drain and no-loss measurements. Everything above runs with -Ptb_voq_switch.EXTENDED=1 (command in the bench header), 25 to 30 minutes"
+}

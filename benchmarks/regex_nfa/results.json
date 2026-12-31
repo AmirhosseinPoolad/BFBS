@@ -1,0 +1,19 @@
+{
+ "name": "regex_nfa",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 22,
+ "atoms": 24973,
+ "luts": 14815,
+ "ffs": 9868,
+ "adders": 32,
+ "mults": 0,
+ "ram_slices": 128,
+ "ios": 130,
+ "atoms_no_io": 24843,
+ "nets": 24905,
+ "avg_fanout": 3.3,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {}
+}

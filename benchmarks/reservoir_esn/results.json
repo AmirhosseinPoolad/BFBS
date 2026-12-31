@@ -1,0 +1,19 @@
+{
+ "name": "reservoir_esn",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 171,
+ "atoms": 248435,
+ "luts": 42664,
+ "ffs": 125805,
+ "adders": 45362,
+ "mults": 960,
+ "ram_slices": 33496,
+ "ios": 148,
+ "atoms_no_io": 248287,
+ "nets": 275968,
+ "avg_fanout": 2.3,
+ "logic_depth": 4,
+ "comb_loops": false,
+ "other_cells": {}
+}

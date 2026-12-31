@@ -1,0 +1,22 @@
+{
+ "name": "ooo_core",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 351,
+ "atoms": 72691,
+ "luts": 53444,
+ "ffs": 15397,
+ "adders": 2816,
+ "mults": 1,
+ "ram_slices": 758,
+ "ios": 275,
+ "atoms_no_io": 72416,
+ "nets": 72102,
+ "avg_fanout": 4.2,
+ "logic_depth": 35,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1,
+  "$not": 1
+ }
+}

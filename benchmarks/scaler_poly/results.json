@@ -1,0 +1,22 @@
+{
+ "name": "scaler_poly",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 5,
+ "atoms": 6861,
+ "luts": 1933,
+ "ffs": 2852,
+ "adders": 1240,
+ "mults": 24,
+ "ram_slices": 664,
+ "ios": 148,
+ "atoms_no_io": 6713,
+ "nets": 7129,
+ "avg_fanout": 2.5,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 3,
+  "$not": 3
+ }
+}

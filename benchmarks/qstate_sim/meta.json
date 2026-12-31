@@ -1,0 +1,8 @@
+{
+  "name": "qstate_sim",
+  "domain": "Scientific computing",
+  "language": "SystemVerilog",
+  "description": "Quantum state-vector simulator: 22 qubits, 4M complex amplitudes in 256 block RAM banks, 128 complex 2x2 gate units (16 multipliers each) with multi-controlled gates on any qubit at 256 amplitudes per clock, exact probabilities, measurement with collapse and renormalization",
+  "verified": true,
+  "notes": "TB: scripts/sim.sh qstate_sim (about 6 min). A bit-exact integer model of the whole state checks every response. 6 qubits / 4 banks and 4 / 8: Fourier transform, Grover search and GHZ collapse also against theory, both outcomes down to probability 2^-24, norm limits, totals of the two probabilities up to 4, full-scale sums, one-clock resets at every phase of each operation, 100 random commands each with every amplitude read back. 10 / 256: full-scale sums, 7 directed measurements, a control on qubit 7 for every other target and 10 random commands. 17 / 256: controlled gates, probabilities and measurements, half of the gates on the two highest qubits. 16 / 4: the same program with the 14 address bits of the default size. Default size (22 / 256): single amplitudes only, 45 written at indices that differ in one bit and then read back; no gate or measurement. EXTENDED=1 runs gates, a measurement with collapse and 64 reads at the default size, 19 qubits / 4 banks (targets at address bits 15 and 16), and 3450 random commands on 4 / 8, 6 / 4, 6 / 16, 7 / 8 and 10 / 256; it took 43 minutes. 32, 64 and 128 banks were not simulated. From the benchmark directory: iverilog -g2012 -s tb_qstate_sim -Ptb_qstate_sim.EXTENDED=1 -o /tmp/qs.vvp tb_qstate_sim.sv qstate_sim.sv && vvp -n /tmp/qs.vvp."
+}

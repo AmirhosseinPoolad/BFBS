@@ -1,0 +1,21 @@
+{
+ "name": "posit_fma",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3,
+ "atoms": 3362,
+ "luts": 2027,
+ "ffs": 723,
+ "adders": 475,
+ "mults": 1,
+ "ram_slices": 0,
+ "ios": 136,
+ "atoms_no_io": 3226,
+ "nets": 3403,
+ "avg_fanout": 3.0,
+ "logic_depth": 13,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "name": "ecc_scrubber",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 4,
+ "atoms": 2124,
+ "luts": 808,
+ "ffs": 667,
+ "adders": 111,
+ "mults": 0,
+ "ram_slices": 312,
+ "ios": 226,
+ "atoms_no_io": 1898,
+ "nets": 1821,
+ "avg_fanout": 2.9,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1,
+  "$not": 1
+ }
+}

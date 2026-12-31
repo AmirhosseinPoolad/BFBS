@@ -1,0 +1,8 @@
+{
+  "name": "coherent_l2",
+  "domain": "Processor",
+  "language": "SystemVerilog",
+  "description": "Shared inclusive 512 KB 8-way L2 with a MESI directory in its tags, 16 MSHRs, tree-PLRU, back-invalidation and a 4-entry writeback buffer, serving 16 blocking write-back 16 KB 4-way L1 caches over request/probe/writeback/grant/ack channels; word loads, byte-enabled stores and atomics from one tagged host port, 64-bit memory port with out-of-order interleaved refills",
+  "verified": true,
+  "notes": "scripts/sim.sh coherent_l2 runs a default-geometry port sequence and three traffic configurations. Pin-only checks cover 16 outstanding refills, dirty L1 replacement, L2 tree-PLRU, eight counters read on consecutive clocks, and the first accepted request after five joint resets. The traffic tests check responses against a per-word memory at commit, byte stores and atomics, sum/XOR for swaps, directory inclusion, memory transfers, four mid-traffic resets per configuration and 12 protocol races. The ordinary default-geometry sweep spans 12 tags over 16 low sets, with the port sequence also exercising set 1023. The extended regression runs the original traffic lengths and sweeps all 1024 sets. From the benchmark directory run iverilog -g2012 -s tb_coherent_l2 -Ptb_coherent_l2.EXTENDED=1 -I . -o /tmp/coherent_l2_full.vvp tb_coherent_l2.sv coherent_l2.sv && vvp -n /tmp/coherent_l2_full.vvp. The ordinary run took 165 s and the extended run 1539 s on the benchmark host."
+}

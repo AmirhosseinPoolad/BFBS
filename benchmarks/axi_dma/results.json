@@ -1,0 +1,22 @@
+{
+ "name": "axi_dma",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 5,
+ "atoms": 3639,
+ "luts": 1746,
+ "ffs": 1090,
+ "adders": 459,
+ "mults": 0,
+ "ram_slices": 64,
+ "ios": 280,
+ "atoms_no_io": 3359,
+ "nets": 3654,
+ "avg_fanout": 3.1,
+ "logic_depth": 9,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 7,
+  "$not": 3
+ }
+}

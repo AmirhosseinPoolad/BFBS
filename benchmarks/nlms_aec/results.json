@@ -1,0 +1,22 @@
+{
+ "name": "nlms_aec",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 59,
+ "atoms": 17731,
+ "luts": 3846,
+ "ffs": 8507,
+ "adders": 2403,
+ "mults": 35,
+ "ram_slices": 2846,
+ "ios": 94,
+ "atoms_no_io": 17637,
+ "nets": 16944,
+ "avg_fanout": 2.3,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 2,
+  "$not": 1
+ }
+}

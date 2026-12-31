@@ -1,0 +1,8 @@
+{
+  "name": "btree_index",
+  "domain": "Database",
+  "language": "SystemVerilog",
+  "description": "Pipelined B+-tree database index with 32,768 leaves of 16 pairs of 32-bit keys and values. Four inner levels use synchronous memory and the top level uses a register. Supports ordered responses, one search per clock, insertion with cascading splits, deletion and ascending range scans.",
+  "verified": true,
+  "notes": "Run scripts/sim.sh btree_index for the ordinary regression (37 s with Icarus). A pointer-free table model checks each response beat, entry count and settled height. The default RTL and 4x32 instance end insertion streams on cascading splits, then look up every key and scan every stored pair. The 16x16 instance exercises refusal, three fill/delete/refill orders, empty scans, stalled responses and a reset sweep. For the extended regression run from benchmarks/btree_index: iverilog -g2012 -s tb_btree_index -Ptb_btree_index.EXTENDED=1 -o /tmp/btree_extended.vvp tb_btree_index.sv btree_index.sv && vvp -n /tmp/btree_extended.vvp. The seven-size run passed 4,886,773 checks in 4,162 s. It fills the default to capacity, exercises all levels, checks rates and mixes operations. The 4x4, 4x32, 8x64, 16x16 and 16x128 cases test the three fill orders. The 16x512 case checks ascending split timing and mixed traffic. Four sizes sweep reset offsets, with two-clock pulses every eleventh offset and one-clock pulses otherwise."
+}

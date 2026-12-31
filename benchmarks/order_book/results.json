@@ -1,0 +1,19 @@
+{
+ "name": "order_book",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 225,
+ "atoms": 109877,
+ "luts": 65829,
+ "ffs": 31848,
+ "adders": 11855,
+ "mults": 0,
+ "ram_slices": 0,
+ "ios": 345,
+ "atoms_no_io": 109532,
+ "nets": 109868,
+ "avg_fanout": 3.7,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {}
+}

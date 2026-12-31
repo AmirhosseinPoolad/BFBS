@@ -1,0 +1,8 @@
+{
+  "name": "jpegls_codec",
+  "domain": "Data compression",
+  "language": "SystemVerilog",
+  "description": "Lossless JPEG-LS (LOCO-I) encoder for 8-bit grey images up to 4096 pixels wide, one pixel per clock: gradient contexts with bias correction renewed in a one-clock loop around the context memory, run mode, length-limited Golomb codes, bit stuffing and complete file output",
+  "verified": true,
+  "notes": "Encoder only, one component, NEAR 0. gen_images.py holds an encoder written after the procedures of ITU-T T.87 and a decoder that must give every image back; the 4 x 4 example of annex H.3 comes out as printed in the standard. TB compares every byte of the files of 28 images (natural, noise, flat, sparse, one pixel, one row, one column of 65535, 4096 wide with runs over whole lines, and images steered to the limits of the statistics: corrections at -128 and 127 (the generator asserts that a file changes if either limit moves by one), largest errors, longest codes, runs broken by errors of one) at full speed with the rate checked, and again with gaps and a blocked output that fills the codeword memory (all but the 65535-row image), then files whose last byte is held back while the next image starts, and one-clock resets at 204 points of an image, its file and the clearing after it, at 60 points of a run and with a first pixel at the port, each followed by a check of the time to in_ready and of the next image"
+}

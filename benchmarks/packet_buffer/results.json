@@ -1,0 +1,22 @@
+{
+ "name": "packet_buffer",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 3,
+ "atoms": 4506,
+ "luts": 799,
+ "ffs": 406,
+ "adders": 352,
+ "mults": 0,
+ "ram_slices": 2597,
+ "ios": 352,
+ "atoms_no_io": 4154,
+ "nets": 2350,
+ "avg_fanout": 2.5,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 4,
+  "$not": 4
+ }
+}
