@@ -29,22 +29,26 @@
 //   Clauses can be added at any time while not busy, also after a result; an accepted beat then
 //   returns the solver to idle. A clause with more than K literals or more than NC clauses
 //   sets err; only CLEAR or rst removes it and SOLVE is refused until then (the clauses held at
-//   that point are not a meaningful formula).
+//   that point are not a meaningful formula). Literals of an unfinished clause have no effect on a
+//   search; they wait for the rest of their clause.
 // Commands (cmd_valid for one clock)
 //   0 CLEAR  remove all clauses            (ignored while busy)
 //   1 SOLVE  search from the empty assignment (ignored while busy or err)
 //   2 NEXT   after sat: continue with the next solution; unsat then means "no more solutions"
 //            (ignored unless sat is high)
-//   3 ABORT  stop a running search, back to idle; the formula is kept
+//   3 ABORT  stop a running search, back to idle; the formula is kept (ignored unless busy)
 // Result
-//   busy falls and exactly one of sat / unsat is high until the next command or clause beat.
+//   busy falls and exactly one of sat / unsat is high until the next clause beat or the next command
+//   that is not ignored.
 //   Model: rd_var -> rd_assigned, rd_value one clock later, valid while sat is high. Variables
 //   with rd_assigned=0 are don't-care, so a solution is a cube; cubes returned by successive
 //   NEXT commands are disjoint and together cover exactly the set of satisfying assignments.
 //   stat_sel -> stat (combinational): 0 decisions, 1 conflicts, 2 implied assignments (flipped
-//   decisions not included), 3 busy clocks. SOLVE zeroes them, NEXT continues them.
+//   decisions not included), 3 busy clocks. SOLVE and rst zero them, NEXT continues them; they
+//   count modulo 2^32.
 // Speed: up to one implication per clock, L+3 clocks (L = log4 NC) from an assignment to its first
 //   consequence; a decision follows the last assignment after 2L+K+9 clocks.
+//   An implied literal that contradicts the assignment is a conflict in the clock it arrives.
 // Repeated or complementary literals within a clause are allowed; free literals are counted per
 //   slot, so (x or x) is treated as an open two-literal clause and not as a unit.
 // Restrictions: NC a power of 4, at least 64; NV a power of 2; K >= 2.
