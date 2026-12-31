@@ -1,0 +1,8 @@
+{
+  "name": "rvv_core",
+  "domain": "Processor",
+  "language": "SystemVerilog",
+  "description": "RISC-V vector processor: RV32I scalar front end and an integer vector unit (documented subset of RVV 1.0, SEW 8/16/32, LMUL 1/4 to 8, VLEN 16384) with 128 32-bit lanes. Vector register file in four RAM banks behind arbitrated operand queues, in-order issue with a write-pending bit per register word for chaining, and five units that work at the same time on 512 bytes per clock: ALU with fixed-point and mask operations, multiply-accumulate (512 17x17 multipliers), slides/index generation/reduction tree, load and store on a 1 MB byte-banked data memory with unit-stride, strided and indexed accesses; 32-bit host port",
+  "verified": true,
+  "notes": "TB replays programs from gen_rvv.py and compares the memory, to which each program stores all vector and scalar registers, with an instruction-level Python model written from the ISA text (no reference simulator was available). At 8 lanes: directed programs for hazards, memory order, legality, vtype changes, offsets and mask words, random programs, random encodings, every instruction form at least once, and one-clock resets at every step of a program that keeps all units busy, each followed at once by a checked program; at 16 lanes random programs and encodings; at the default size three strip-mined kernels, clock limits, 16-bit indices above 32767 and four random programs, no resets there. Separate 8- and 32-lane cold starts exercise a scalar store immediately followed by a vector load, compare the copied bytes and guard region, and test one-clock resets around the host DMEM commit edge. The full suite takes about 5 hours: raise SIM_TIMEOUT for scripts/sim.sh, e.g. to 36000"
+}

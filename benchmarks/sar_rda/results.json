@@ -1,0 +1,22 @@
+{
+ "name": "sar_rda",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 93,
+ "atoms": 129582,
+ "luts": 25856,
+ "ffs": 40861,
+ "adders": 20523,
+ "mults": 196,
+ "ram_slices": 41920,
+ "ios": 226,
+ "atoms_no_io": 129356,
+ "nets": 100495,
+ "avg_fanout": 2.3,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 3,
+  "$not": 32
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "name": "sph_fluid",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 2340,
+ "atoms": 2263623,
+ "luts": 322479,
+ "ffs": 1448975,
+ "adders": 345302,
+ "mults": 3856,
+ "ram_slices": 142922,
+ "ios": 89,
+ "atoms_no_io": 2263534,
+ "nets": 2296089,
+ "avg_fanout": 2.1,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 419,
+  "$not": 67
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "name": "grid_inverter",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 8,
+ "atoms": 7616,
+ "luts": 2799,
+ "ffs": 1817,
+ "adders": 2782,
+ "mults": 8,
+ "ram_slices": 78,
+ "ios": 132,
+ "atoms_no_io": 7484,
+ "nets": 7367,
+ "avg_fanout": 2.7,
+ "logic_depth": 10,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1,
+  "$not": 1
+ }
+}

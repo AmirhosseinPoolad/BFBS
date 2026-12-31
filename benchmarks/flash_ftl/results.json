@@ -1,0 +1,22 @@
+{
+ "name": "flash_ftl",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 83,
+ "atoms": 43232,
+ "luts": 12770,
+ "ffs": 6649,
+ "adders": 3629,
+ "mults": 0,
+ "ram_slices": 19960,
+ "ios": 224,
+ "atoms_no_io": 43008,
+ "nets": 23702,
+ "avg_fanout": 3.2,
+ "logic_depth": 12,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 24,
+  "$not": 24
+ }
+}

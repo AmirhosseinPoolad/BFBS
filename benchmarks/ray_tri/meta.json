@@ -1,0 +1,8 @@
+{
+  "name": "ray_tri",
+  "domain": "Computer graphics",
+  "language": "SystemVerilog",
+  "description": "Ray-triangle intersection array: 128 fully pipelined Moller-Trumbore units in binary32 arithmetic with block RAM for 131072 triangles, one batch of 128 triangles per clock, exact nearest-hit tree by cross multiplication, pipelined dividers for t, u and v, back-face culling, any-hit rays with early stop, rays in order with credits",
+  "verified": true,
+  "notes": "TB: every result (hit, t, u, v, triangle, tag) compared bit by bit with a python model of the formulas (gen_vectors.py), run times and latencies with the documented clock counts. The adder, multiplier and divider alone on 100000 operand pairs, most at the ends of the number range or at rounding borders, among them the border between subnormal and normal results. Four small sizes (4 units x 8 batches, 2 x 2, 16 x 16, 2 x 256): hits on edges and corners, limits and distances one unit apart, equal and nearly equal distances inside a batch and between batches, culling, any-hit rays with the clock of the early stop, 0 to all batches with wrap, overflow, underflow, infinities and NaN, stalls until every place is used, loading next to rays, a one-clock reset at each clock of a short program, followed at once by checked rays. Default size, without resets or stalls: 313 rays, among them one over all 1024 batches, every third unit as the only one in reach; its memories are first filled directly by the bench. Run time about 54 minutes; raise SIM_TIMEOUT (scripts/sim.sh stops at 600 s by default)."
+}

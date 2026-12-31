@@ -1,0 +1,21 @@
+{
+ "name": "air_quality",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1458,
+ "atoms": 1044396,
+ "luts": 174485,
+ "ffs": 453445,
+ "adders": 270720,
+ "mults": 2488,
+ "ram_slices": 143174,
+ "ios": 84,
+ "atoms_no_io": 1044312,
+ "nets": 1057960,
+ "avg_fanout": 2.0,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 138
+ }
+}

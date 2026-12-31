@@ -1,0 +1,8 @@
+{
+  "name": "sar_rda",
+  "domain": "Radar",
+  "language": "SystemVerilog",
+  "description": "Synthetic aperture radar image formation (range-Doppler algorithm): 1024 x 1024 complex samples per frame at one sample per clock, FFT range compression, corner-turn memory for two frames, four-lane azimuth FFT, range cell migration correction with an 8-tap interpolator, azimuth filter, complex or multilook amplitude output",
+  "verified": true,
+  "notes": "TB: every output sample against a real-number model written from the sums in the header (own transforms, predicted rounding noise). 16x16, 64x32 and 32x64 (range x azimuth): random tables, data and shift masks, gaps, stalls, 1 to 8 looks, amplitude bit by bit from the complex output, each cause of each saturation flag alone; 16x4096 and 1024x16: one random configuration each; 256x256: five radar point targets with hyperbolic range history, position and width, and the loss without migration correction. 1237 one-clock resets on 16x16 over two successive frames and the filling, the frames after each repeat exactly in value and time. Input never held at 64x32 and 32x64. Default size: two frames of the point-target scene back to back, in a separate run of about 2 hours, compiled in with SAR_FULL_SIZE and not part of the delivered run. The delivered simulation takes about 3.5 hours: raise SIM_TIMEOUT (default 600 s)"
+}

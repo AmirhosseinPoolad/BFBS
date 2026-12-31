@@ -1,0 +1,8 @@
+{
+  "name": "usb_fs_device",
+  "domain": "Communications",
+  "language": "SystemVerilog",
+  "description": "USB 2.0 full-speed device controller on one 48 MHz clock: receiver with four samples per bit, NRZI, bit unstuffing and SYNC/EOP detection, CRC5/CRC16, transmitter, transaction layer with data toggles, handshakes, turnaround and time-outs, control endpoint 0 with the standard requests and a descriptor ROM, two pairs of double-buffered 64-byte bulk endpoints with byte streams, bus reset, suspend and frame number",
+  "verified": true,
+  "notes": "A host model encodes and decodes packets on D+/D-, checks device response timing, CRCs and data toggles, and compares endpoint streams byte by byte. Five configurations cover one to four endpoint pairs, host clock tolerance, jitter and skew, descriptors, endpoint halts, retries, malformed packets, reset, suspend and resume. The previous full regression took 23 min 27 s. Raise SIM_TIMEOUT above the 600 s default, for example to 3600."
+}

@@ -1,0 +1,22 @@
+{
+ "name": "ray_tri",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 22032,
+ "atoms": 3738219,
+ "luts": 1227660,
+ "ffs": 1872283,
+ "adders": 585085,
+ "mults": 3582,
+ "ram_slices": 49271,
+ "ios": 338,
+ "atoms_no_io": 3737881,
+ "nets": 4023014,
+ "avg_fanout": 2.4,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 5380,
+  "$not": 2308
+ }
+}

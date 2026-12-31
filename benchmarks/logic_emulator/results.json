@@ -1,0 +1,22 @@
+{
+ "name": "logic_emulator",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 1785,
+ "atoms": 594238,
+ "luts": 174273,
+ "ffs": 280328,
+ "adders": 142,
+ "mults": 0,
+ "ram_slices": 139336,
+ "ios": 159,
+ "atoms_no_io": 594079,
+ "nets": 594284,
+ "avg_fanout": 3.3,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 4,
+  "$not": 4
+ }
+}

@@ -1,0 +1,22 @@
+{
+ "name": "volume_render",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 381,
+ "atoms": 309127,
+ "luts": 32989,
+ "ffs": 125903,
+ "adders": 34236,
+ "mults": 990,
+ "ram_slices": 114868,
+ "ios": 141,
+ "atoms_no_io": 308986,
+ "nets": 235211,
+ "avg_fanout": 2.2,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 125,
+  "$not": 26
+ }
+}

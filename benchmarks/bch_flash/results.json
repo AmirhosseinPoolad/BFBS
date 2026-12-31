@@ -1,0 +1,22 @@
+{
+ "name": "bch_flash",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 334,
+ "atoms": 48676,
+ "luts": 36938,
+ "ffs": 11316,
+ "adders": 183,
+ "mults": 0,
+ "ram_slices": 87,
+ "ios": 152,
+ "atoms_no_io": 48524,
+ "nets": 48772,
+ "avg_fanout": 3.9,
+ "logic_depth": 7,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 31,
+  "$not": 1
+ }
+}

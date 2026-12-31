@@ -1,0 +1,8 @@
+{
+  "name": "air_quality",
+  "domain": "Scientific computing",
+  "language": "SystemVerilog",
+  "description": "Three-dimensional chemical transport model: 128 x 128 columns of 20 levels and 8 species in block RAM, one whole column per clock through slope-limited advection in x and y, emission and dry deposition, implicit vertical exchange (tridiagonal elimination as a chain over the levels) and photochemistry (Generic Reaction Set, implicit Euler with three Newton rounds per step)",
+  "verified": true,
+  "notes": "TB: every cell read back and compared with an integer model of the whole grid; each step of that model held against a real-number model written from the equations (own elimination order, Newton on the residuals). scripts/sim.sh air_quality runs 8x8x3 with three chemistry rounds (6 min): realistic and full-range random runs, overflow flag, time slots, step count and run length, refused transfers while busy, one-clock resets in idle and at offsets over two steps, vertical exchange against the closed-form solution of two levels, a limited Newton step against the converged solution. EXTENDED=1 runs six sizes, one each with ONLY=0..5: 8x8x3 with resets at every offset, 16x16x4, 8x16x2, 16x8x7, 128x128x2 and the default 128x128x20, with mass and nitrogen balance, photostationary state, uniform air and drift of a cloud on the four small ones. The two 128x128 sizes run on areas of up to 9x7 and 128x7 columns and read 64 cells across the whole memory; a full default grid was not stepped. From the benchmark directory: iverilog -g2012 -s tb_air_quality -Ptb_air_quality.EXTENDED=1 -Ptb_air_quality.ONLY=5 -o /tmp/aq.vvp tb_air_quality.sv air_quality.sv && vvp -n /tmp/aq.vvp. The longest one takes about 2.5 hours, the default size 40 minutes."
+}

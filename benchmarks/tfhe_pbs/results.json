@@ -1,0 +1,22 @@
+{
+ "name": "tfhe_pbs",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 2299,
+ "atoms": 2578144,
+ "luts": 362455,
+ "ffs": 1020095,
+ "adders": 1068705,
+ "mults": 3328,
+ "ram_slices": 123461,
+ "ios": 100,
+ "atoms_no_io": 2578044,
+ "nets": 3098842,
+ "avg_fanout": 1.9,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 5888,
+  "$not": 5632
+ }
+}

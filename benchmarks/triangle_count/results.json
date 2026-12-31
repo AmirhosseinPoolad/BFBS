@@ -1,0 +1,22 @@
+{
+ "name": "triangle_count",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 488,
+ "atoms": 166525,
+ "luts": 108845,
+ "ffs": 24586,
+ "adders": 12765,
+ "mults": 0,
+ "ram_slices": 20160,
+ "ios": 169,
+ "atoms_no_io": 166356,
+ "nets": 168256,
+ "avg_fanout": 4.0,
+ "logic_depth": 11,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 224,
+  "$not": 128
+ }
+}

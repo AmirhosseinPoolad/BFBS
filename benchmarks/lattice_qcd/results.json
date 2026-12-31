@@ -1,0 +1,22 @@
+{
+ "name": "lattice_qcd",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 20573,
+ "atoms": 3180900,
+ "luts": 1487983,
+ "ffs": 961354,
+ "adders": 660588,
+ "mults": 2400,
+ "ram_slices": 68352,
+ "ios": 223,
+ "atoms_no_io": 3180677,
+ "nets": 3412112,
+ "avg_fanout": 2.7,
+ "logic_depth": 8,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 5480,
+  "$not": 3072
+ }
+}

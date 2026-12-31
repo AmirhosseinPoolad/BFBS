@@ -1,0 +1,21 @@
+{
+ "name": "heston_mc",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 331,
+ "atoms": 134185,
+ "luts": 26275,
+ "ffs": 72552,
+ "adders": 22443,
+ "mults": 364,
+ "ram_slices": 12472,
+ "ios": 79,
+ "atoms_no_io": 134106,
+ "nets": 149424,
+ "avg_fanout": 2.2,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 114
+ }
+}

@@ -1,0 +1,8 @@
+{
+  "name": "turbo_dec",
+  "domain": "Error correction",
+  "language": "SystemVerilog",
+  "description": "LTE turbo decoder for all 188 block sizes (40 to 6144 bits): up to 32 parallel max-log-MAP units with sub-windows, contention-free interleaver with a switching network that follows from the quadratic permutation polynomial, early stop, CRC24A/B check, double-buffered input and output",
+  "verified": true,
+  "notes": "Decoded bits, half-iteration count and checksum flag are compared with a model written from the algorithm (gen_vectors.py: whole windows as arrays, metrics without a word length, no memories or clocks). The bench makes the blocks itself (random bits, encoder of the standard, noise), the model does so a second time. Three sizes: 8 units (all 188 block sizes, 1 to 15 iterations with and without the stop, noise around the limit of the code, full scale), 16 and the default 32 units (23 block sizes across the range, 40 and 6144 included, the same kinds of blocks). In each: clocks per half iteration and per block, blocks without a pause, gaps, stalls, closed output, sizes that do not exist, one-clock resets (8 units: at each of 1000 offsets of a run of blocks, else every 47th; in all sizes also between the sub-windows of a 6144-bit block), each followed at once by checked blocks. Simulation takes about 3 h 20 min: run scripts/sim.sh with SIM_TIMEOUT=18000"
+}

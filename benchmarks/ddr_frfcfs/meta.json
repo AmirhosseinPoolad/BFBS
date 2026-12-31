@@ -1,0 +1,8 @@
+{
+  "name": "ddr_frfcfs",
+  "domain": "Memory controllers",
+  "language": "SystemVerilog",
+  "description": "DDR4 controller front end with FR-FCFS scheduling: 32-entry read and write queues with age matrices and row-hit tracking, open rows, bank-group timing (tCCD, tRRD, tWTR short and long, tFAW), ordering of requests to the same address, write batching with watermarks, a limit on overtaking, postponed refresh, recovery after a reset with open rows",
+  "verified": true,
+  "notes": "Nine Icarus configurations passed in 67 min 24 s. From the repository root run SIM_TIMEOUT=7200 scripts/sim.sh ddr_frfcfs. A behavioral DRAM checks pin timing and read data. An arrival-order scheduler model checks each command, req_ready and idle. Seven traffic configurations cover the DDR4-2400 defaults with 32-entry queues, unequal queues at DDR4-3200, timing and queue extremes, PHY delays, long column spacing across direction changes and the four-activate window. Two of these configurations sweep one-clock resets under traffic. Two additional configurations reset one clock after a read and offer a second read to the same bank. The pin monitor retains its timing history across reset and checks the precharge and read deadlines. Each case checks all four response beats."
+}

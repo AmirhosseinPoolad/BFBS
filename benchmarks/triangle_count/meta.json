@@ -1,0 +1,8 @@
+{
+  "name": "triangle_count",
+  "domain": "Graph processing",
+  "language": "SystemVerilog",
+  "description": "Exact triangle counting on a graph held on the chip (up to 16383 vertices, 131072 edges): a loader turns streamed sorted neighbour lists into blocks of eight 14-bit numbers in 32 interleaved RAM banks plus a banked vertex table; 32 engines intersect lists by comparing 8x8 numbers per clock, with double list buffers, edge queues, tagged block streams that are cut off when a list ends early, and round-robin access to all banks; one result per vertex, total, and checks of the input format and all capacity limits",
+  "verified": true,
+  "notes": "TB compares the result of every vertex, total, sizes and error bits with a set-based Python model (gen_tri.py). Six environments: 4 engines on 4 banks (random graphs, every input error alone and at the ends of the graph, all limits met exactly and exceeded by one, input gaps, stalled results), 1 engine with 2 banks and small lists, 1 engine with lists of up to 128 and clock limits from a work model, 16 engines on 4 banks, one-clock resets at every step of a correct and of a faulty graph with a beat on offer, each followed by a checked graph at once or after idle clocks, and the default size with three graphs (one with 16383 vertices and a list of 512) at full speed, without resets or stalls there. The sim takes about 50 minutes: raise SIM_TIMEOUT for scripts/sim.sh, e.g. to 7200"
+}

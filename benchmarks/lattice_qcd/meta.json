@@ -1,0 +1,8 @@
+{
+  "name": "lattice_qcd",
+  "domain": "High-energy physics",
+  "language": "SystemVerilog",
+  "description": "Wilson fermion hopping term of lattice QCD on a periodic 4 x 8 x 8 x 16 lattice, four sites per clock in binary32: spin projection, SU(3) link times half spinor in all eight directions, sum, scaling and source term, with a Jacobi solver loop over two banked spinor buffers",
+  "verified": true,
+  "notes": "gen_fields.py builds the operator from the full gamma matrices in double precision, checks it against plane waves, gauge covariance and G5 D G5 = D^H, and writes random SU(3) fields and results. The TB reference repeats the operations with the simulator's double precision rounded to binary32 and is compared bit by bit with every word of x: adder and multiplier alone on 400016 operand pairs, a 2 x 8 x 4 x 8 lattice through D, its adjoint, solver runs, cancelling and special numbers, port handshake and one-clock resets at 58 places (52 of them in or just after a run), and the default size for one ordinary and one adjoint sweep, without resets. There the results agree with double precision to 2e-6. Most of each field is put into the memories directly, the rest and the corrections go through the port. The sweep counter is tested by setting it near its end. The sim takes about 1 h 45 min: set SIM_TIMEOUT above the 600 s default of scripts/sim.sh"
+}

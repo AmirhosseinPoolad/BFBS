@@ -1,0 +1,8 @@
+{
+  "name": "logic_emulator",
+  "domain": "Processor",
+  "language": "SystemVerilog",
+  "description": "Processor-based logic emulator: 32 clusters of 64 one-bit processors run a gate netlist that a compiler has mapped to 4-input tables and scheduled in up to 256 steps per emulated clock (524288 tables); two-level interconnect with received-bit memories, scheduled input and output words with FIFOs, trigger, run control, host access to instructions and to all data bits",
+  "verified": true,
+  "notes": "The expected outputs come from gen_programs.py. It holds a small compiler for the machine (placement, routing, scheduling of 4-input tables and flip-flops) and two references without the pipeline: circuits are compared with ordinary arithmetic on the input words (16-bit multiplier, small processor with 8 registers, CRC-32, counter with trigger; random netlists with an evaluation of the netlist), random programs that use every processor and step are compared with a step-by-step model, including all data bits at the end. Simulated: 2 clusters x 32 processors x 32 steps (every parameter at its minimum), 4 x 64 x 64, 8 x 32 x 256 and the default 32 x 64 x 256 (one random program, two circuits; the bench loads the random program directly into the memories and reads every fifth step of the data bits). In the smaller sizes also gaps, stalls, full FIFOs, start and stop around the border of two emulated clocks, run limit, trigger, accesses while the machine runs, an input and an output word in every step, and one-clock resets at each of 263 offsets followed at once by a checked run. The simulation takes longer than 600 s: about 85 min in Icarus, run scripts/sim.sh with SIM_TIMEOUT=10800."
+}

@@ -1,0 +1,22 @@
+{
+ "name": "gnn_accel",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 555,
+ "atoms": 632987,
+ "luts": 176071,
+ "ffs": 239292,
+ "adders": 102370,
+ "mults": 2688,
+ "ram_slices": 112368,
+ "ios": 198,
+ "atoms_no_io": 632789,
+ "nets": 632017,
+ "avg_fanout": 2.4,
+ "logic_depth": 6,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 16,
+  "$not": 16
+ }
+}

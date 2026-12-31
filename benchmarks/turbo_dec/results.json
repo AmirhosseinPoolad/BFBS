@@ -1,0 +1,21 @@
+{
+ "name": "turbo_dec",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 122,
+ "atoms": 122566,
+ "luts": 34397,
+ "ffs": 48307,
+ "adders": 31237,
+ "mults": 0,
+ "ram_slices": 8554,
+ "ios": 71,
+ "atoms_no_io": 122495,
+ "nets": 111723,
+ "avg_fanout": 2.9,
+ "logic_depth": 5,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 1
+ }
+}

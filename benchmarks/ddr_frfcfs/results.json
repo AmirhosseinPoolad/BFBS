@@ -1,0 +1,22 @@
+{
+ "name": "ddr_frfcfs",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 63,
+ "atoms": 28967,
+ "luts": 20003,
+ "ffs": 7319,
+ "adders": 1326,
+ "mults": 0,
+ "ram_slices": 106,
+ "ios": 213,
+ "atoms_no_io": 28754,
+ "nets": 29228,
+ "avg_fanout": 3.5,
+ "logic_depth": 14,
+ "comb_loops": false,
+ "other_cells": {
+  "$fa": 3,
+  "$not": 3
+ }
+}

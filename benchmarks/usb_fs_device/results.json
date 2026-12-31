@@ -1,0 +1,19 @@
+{
+ "name": "usb_fs_device",
+ "flow": "yosys-generic",
+ "status": "ok",
+ "flow_seconds": 4,
+ "atoms": 1602,
+ "luts": 777,
+ "ffs": 424,
+ "adders": 283,
+ "mults": 0,
+ "ram_slices": 40,
+ "ios": 78,
+ "atoms_no_io": 1524,
+ "nets": 1516,
+ "avg_fanout": 3.0,
+ "logic_depth": 9,
+ "comb_loops": false,
+ "other_cells": {}
+}
