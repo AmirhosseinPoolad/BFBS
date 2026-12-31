@@ -7,7 +7,7 @@ analysis filters of JPEG 2000, which knows nothing of the lifting steps.
 
 usage: gen_images.py [seed]
 
-Hexadecimal words: per image  cols, rows, levels, flags (1: speed test, 2: reset test), number of beats, then
+Hexadecimal words: per image  cols, rows, levels, flags (1: speed test, 2: reset test, 8: largest values), number of beats, then
 the samples, then for every level its beats {out_lo_v, out_hi_v, out_lo, out_hi}, row by row, columns L0 H0 L1 H1 ..
 A beat without any coefficient (it is not sent) is 0. A word ffffffff ends the file."""
 import sys
@@ -22,8 +22,8 @@ FULL = 1 << (DW - 1)
 
 
 # ------------------------------------------------------------------ integer model
-def mul(c, v):
-    return (round(c * 65536) * v + 32768) >> 16
+def mul(c, v, half=32768):
+    return (round(c * 65536) * v + half) >> 16
 
 
 def mirror(i, n):
@@ -87,24 +87,27 @@ def reference(img, levels):
 # ------------------------------------------------------------------ images
 def pattern_max(n, level, node, sign, part):
     """full-scale image that drives one node of the lifting network to its largest value: the signs of its impulse
-    response. node 0..3: the row steps, 4..11: the column steps behind the low or the high output of the rows"""
-    def steps(m):                                   # rows: the values after every step as functions of the input
-        x, r = np.eye(m), []
+    response. node 0..3: the row steps, 4..11: the column steps behind the low or the high output of the rows,
+    12..23: the same for the sum of the two neighbours that a step multiplies"""
+    def steps(m):                                   # rows: values after every step, then sums, as functions of the input
+        x, r, q = np.eye(m), [], []
         for start, c in ((1, A), (0, B), (1, G), (0, D)):
             i = np.arange(start, m, 2)
-            x[i] += c * (x[[mirror(k - 1, m) for k in i]] + x[[mirror(k + 1, m) for k in i]])
+            q.append(x[[mirror(k - 1, m) for k in i]] + x[[mirror(k + 1, m) for k in i]])
+            x[i] += c * q[-1]
             r.append(x[i].copy())
-        return r
+        return r + q
     low, m = np.eye(n), n
     for _ in range(level):
         low = steps(m)[3] @ low / K
         m = len(low)
     st = [s @ low for s in steps(m)]
     mid = lambda s: s[int(np.abs(s).sum(1).argmax()) if part else len(s) // 2]
+    node, s = node % 12, node // 12 * 4
     if node < 4:
-        v, h = mid(low), mid(st[node])
+        v, h = mid(low), mid(st[node + s])
     else:
-        v, h = mid(st[node % 4]), mid(st[3 if node < 8 else 2])
+        v, h = mid(st[node % 4 + s]), mid(st[3 if node < 8 else 2])
     p = np.outer(v, h) * sign
     return np.where(p >= 0, FULL - 1, -FULL)
 
@@ -119,6 +122,30 @@ def smooth(h, w):
     return np.clip(np.rint(s), -FULL, FULL - 1).astype(int)
 
 
+def ties(place):
+    """3 x 3 image, one level, in which a product of one place lies halfway between two results, and rounding it down
+    instead of up changes a coefficient. place 0..3: the row steps, 4..7: the column steps, 8: LL, 9: HH scaling"""
+    def run(p, down):
+        v, k = p << F, 0
+        for axis in (1, 0):
+            v = np.moveaxis(v, axis, 0).copy()
+            for start, c in ((1, A), (0, B), (1, G), (0, D)):
+                i = np.arange(start, 3, 2)
+                v[i] += mul(c, v[[mirror(j - 1, 3) for j in i]] + v[[mirror(j + 1, 3) for j in i]], 32768 - (k == down))
+                k += 1
+            v = np.moveaxis(v, 0, axis)
+        v[0::2, 0::2] = mul(1 / K ** 2, v[0::2, 0::2], 32768 - (down == 8))
+        v[1::2, 1::2] = mul(K ** 2, v[1::2, 1::2], 32768 - (down == 9))
+        return v
+    while True:
+        p = rng2.integers(-FULL, FULL, (3, 3, 50000))
+        hit = np.nonzero((run(p, -1) != run(p, place)).any((0, 1)))[0]
+        if len(hit):
+            return p[:, :, hit[0]]
+
+
+rng2 = np.random.default_rng(97)
+tie_images = [ties(k) for k in range(10)]
 words, stats, peak, worst = [], [0, 0], [0], [0.0]
 
 
@@ -161,30 +188,35 @@ for l in range(1, 6):                               # the least size for every n
     m = 2 ** (l - 1) + 1
     add(noise(m, m), l)
     add(noise(m, 64), l)
-    add(noise(40 + l, m), l)
-for level in (0, 1):                                # every node of the network at its largest value
-    for node in range(12):
-        for sign in (1, -1):
-            n = 16 << level
-            add(pattern_max(n, level, node, sign, 0), level + 1)
-            if node > 3:
-                add(pattern_max(n, level, node, sign, 1), level + 1)
+    add(noise(20 + l, m), l)
 for v in (FULL - 1, -FULL):
     add(np.full((20, 33), v), 5)
 y, x = np.mgrid[0:24, 0:24]
 for s in (x, y, x + y):                             # the highest frequencies
     add(np.where(s % 2, FULL - 1, -FULL), 3)
-for w, h in ((64, 48), (64, 47), (63, 40), (61, 33), (57, 35)):
+for p in tie_images:
+    add(p, 1)
+for w, h in ((64, 36), (63, 40), (61, 33)):
     add(smooth(h, w), 5)
-for w, h, l in ((64, 64, 5), (64, 32, 1), (63, 33, 3), (64, 33, 2), (48, 64, 5), (40, 64, 5), (32, 64, 5), (24, 64, 5), (17, 64, 5), (16, 64, 4), (16, 64, 1),
+for w, h, l in ((64, 34, 5), (64, 20, 1), (63, 33, 3), (64, 33, 2), (48, 33, 5), (40, 34, 5), (32, 35, 5), (24, 64, 5), (17, 64, 5), (16, 64, 4), (16, 64, 1),
                 (18, 63, 5), (19, 64, 3), (20, 50, 5), (23, 41, 2), (16, 33, 3)):         # speed
     add(noise(h, w), l, 1)
 finish("small.hex")
 
-# full.hex: the default size
-add(smooth(24, 4096), 5, 1)
-add(noise(19, 4095), 5)
-add(noise(700, 17), 5)
-add(smooth(17, 2050), 5)
-add(noise(8191, 2), 1)                              # the most rows
+# full.hex: the default size (the longer images of that size are made by the bench)
+add(noise(17, 17), 5, 2)
+add(noise(40, 17), 5)
+add(smooth(17, 520), 5)
+add(noise(47, 38), 4)
+for level in (0, 1):                                # every node of the network at its largest value
+    for node in range(12):
+        for sign in (1, -1):
+            n = (16, 24)[level]
+            add(pattern_max(n, level, node, sign, level), level + 1, 8)
+for node in range(12, 24):                           # the sums, at level 2, where most are largest
+    for sign in (1, -1):
+        add(pattern_max(24, 1, node, sign, 1), 2, 8)
+add(noise(3, 2), 1)
+for p in tie_images:
+    add(p, 1)
 finish("full.hex")
