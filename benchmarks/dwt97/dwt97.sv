@@ -34,7 +34,7 @@
 // Reset (rst): synchronous, active high, one clock is enough at any time. The image in progress is dropped with its
 //   output, and a configuration offered in that clock is not taken; the next one may follow in the next clock.
 //
-// Parameters: DW sample width, LW log2 of the largest number of columns (6 or more), LH bits of the row count.
+// Parameters: DW sample width, LW log2 of the largest number of columns (6 to 16), LH bits of the row count (6 or more).
 // Memories: synchronous read, except the output FIFO of 32 beats, a small distributed RAM.
 
 // ------------------------------------------------------------------------- y = x + round(c (a + b)), 3 clocks
