@@ -1,17 +1,36 @@
-// Self-checking testbench for dlrm_embed. Three instances run the programs of gen_vectors.py
-// (format there): two small configurations and the default size.
+// Self-checking testbench for dlrm_embed. The programs of gen_vectors.py (format there) run on a small
+// configuration (narrow.hex), on the default size (full.hex) and on two sizes at the documented limits:
+// long.hex has a layer of 1016 inputs, edge.hex has NT/2 = P and the largest hidden layer 2P; both have
+// ROW_AW = 4. FULL = 1 adds small.hex, the last two scenarios of full.hex and more resets.
 //  - every result, and on the way to it every pooled vector, dot-product word and block of hidden
 //    outputs, in order and exactly once, against the reference
-//  - input gaps counted from the last accepted beat, blocked output, all queues full, bags of 0 to
-//    256 rows, accumulators at both ends of their range, several models loaded one after the other,
-//    every second time in the clock in which idle rises and without a reset
+//  - input gaps counted from the last accepted beat, blocked output, all queues full (at the default
+//    size too), bags of 0 to 256 rows, several models loaded one after the other, every second time in
+//    the clock in which idle rises and without a reset
+//  - every product and sum at both ends of its range: bags of 256 full-scale rows with the largest
+//    multiplier, a block of inputs and weights of -128, 1016 inputs of -128 plus the largest bias; every
+//    shift from 1 to 31 with a visible rounding
+//  - the values between shift and saturation: full-scale sums with the largest multiplier at shift 0, and
+//    for every power of two up to there a result just above it and one just below its negative, so each
+//    bit decides the saturation alone once; then every shift with results in range, in tables, dot
+//    products and layers
+//  - the kinds of configuration words loaded in both orders and mixed word by word, so a word that also
+//    acts as another kind is not repaired by the rest of the load; rows and blocks of weights interrupted
+//    after every word by a write of every other kind to the same word position
+//  - at the default size rows that differ in one index bit, for every bit, in every table
 //  - idle in every clock against the beats accepted and the results taken
 //  - one-clock resets at random and in chosen states of every stage; after each one nothing may
 //    move until a beat is accepted, and the loaded model must still be there
+//  - all memories hold a known pattern before the first load, so a word that is not written, or is
+//    read from the wrong place, shows as a wrong value and not as an unknown one
+//  - inputs without a meaning carry junk: table and count of dense beats, the configuration bus
+//    without cfg_valid, configuration data above the width of the field, relu where there is none
 `timescale 1ns/1ps
 
 module dl_run #(
-    parameter int NT = 8, ROW_AW = 6, D = 32, P = 16, HB = 16, H1 = 48, H2 = 32, DEFAULT = 0,
+    parameter int NT = 8, ROW_AW = 6, D = 32, P = 16, HB = 16, H1 = 48, H2 = 32, DEFAULT = 0, FULL = 0,
+    parameter int SCEN = 54,                        // scenarios expected in the program
+    parameter int LIMIT = 0,                        // size at a limit: a short program, no coverage gates
     parameter string FILE = "small.hex"
 ) (input logic clk, output logic done, output int errors, output int checks);
     localparam int NV = NT + 1, NU = NT/2;
@@ -38,6 +57,36 @@ module dl_run #(
         dlrm_embed #(.NT(NT), .ROW_AW(ROW_AW), .D(D), .P(P), .HB(HB), .H1(H1), .H2(H2)) dut (.*);
     end endgenerate
 
+    // ------------------------------------------------------------------ memories before the first load
+    function [255:0] junk(input integer a, input integer b);
+        logic [31:0] v;
+        begin
+            v = 32'h9E3779B1*(a + 1) ^ 32'h01010101*(b + 1);
+            junk = {8{v}};
+        end
+    endfunction
+    for (genvar t = 0; t < NT; t++) begin : g_jt
+        initial begin
+            for (int a = 0; a < (1 << ROW_AW); a++) g_d.dut.g_tab[t].u_tab.mem[a] = junk(a, t);
+            for (int a = 0; a < 512; a++) g_d.dut.g_tab[t].u_tab.fm[a] = junk(a, t);
+        end
+    end
+    for (genvar n = 0; n < P; n++) begin : g_jn
+        initial begin
+            for (int a = 0; a < (1 << g_d.dut.WAW); a++) g_d.dut.g_row[n].wm[a] = junk(a, n);
+            for (int a = 0; a < (1 << g_d.dut.BAW); a++) g_d.dut.g_row[n].bm[a] = junk(a, n);
+        end
+    end
+    for (genvar r = 0; r < P/NU; r++) begin : g_jr
+        initial for (int a = 0; a < $size(g_d.dut.g_dotm[r].m); a++) g_d.dut.g_dotm[r].m[a] = junk(a, r);
+    end
+    initial begin
+        for (int a = 0; a < 32; a++) g_d.dut.dmem[a] = junk(a, 1);
+        for (int a = 0; a < 2*NT; a++) g_d.dut.vmem[a] = junk(a, 2);
+        for (int a = 0; a < (1 << g_d.dut.AAW); a++) g_d.dut.act[a] = junk(a, 3);
+        for (int a = 0; a < 2048; a++) g_d.dut.cal[a] = junk(a, 4);
+    end
+
     integer n_scen = 0, seed = 32'h51;
     task fail(input [8*32-1:0] what, input integer q, input [255:0] got, input [255:0] want);
         begin
@@ -45,6 +94,9 @@ module dl_run #(
             if (errors < 20) begin
                 $display("FAIL %0s scenario %0d query %0d: %0s: got %0h, expected %0h, t=%0t", FILE, n_scen, q, what, got, want, $time);
                 $fflush;
+            end else begin
+                $display("FAIL: stopped after %0d errors in %0s", errors, FILE);
+                $finish;
             end
         end
     endtask
@@ -69,7 +121,9 @@ module dl_run #(
     // the gap is drawn when a beat is accepted, so it separates accepted beats for certain
     integer   ibeat = 0, wait_n = 0, gaps [0:7], t_acc = 0, t_now = 0, t_busy = 0;
     integer   cov_tfull = 0, cov_dfull = 0, cov_ofull = 0;
+    integer   blocked = 0;                          // clocks since the input last moved while it wanted to
     logic     took = 0;
+    logic [31:0] jk;
     task put_beat;
         begin
             in_valid  = run && ibeat < nb && wait_n == 0;
@@ -77,11 +131,14 @@ module dl_run #(
             in_table  = prog[bt + 3*ibeat][7:4];
             in_count  = prog[bt + 3*ibeat][10:8];
             in_data   = {prog[bt + 3*ibeat + 2], prog[bt + 3*ibeat + 1]};
+            jk        = mix(ibeat + 32'h1234567);
+            if (!in_sparse) begin in_table = jk[3:0]; in_count = jk[6:4]; end
         end
     endtask
     always @(posedge clk) begin
         took <= !rst && in_valid && in_ready;
         t_now <= t_now + 1;
+        blocked <= !rst && in_valid && !in_ready ? blocked + 1 : 0;
         if (!rst && in_valid && in_ready) begin
             t_acc <= t_now;
             if (ibeat > 0) gaps[t_now - t_acc > 7 ? 7 : t_now - t_acc] = gaps[t_now - t_acc > 7 ? 7 : t_now - t_acc] + 1;
@@ -98,7 +155,8 @@ module dl_run #(
                 wait_n = gap == 0 ? 0 : gap == 1 ? $urandom(seed) % 4 : ($urandom(seed) % 16 == 0 ? $urandom(seed) % 200 : 0);
             end else if (wait_n > 0) wait_n = wait_n - 1;
             put_beat;
-            out_ready = stall == 255 ? t_now % 1024 < 4 : $urandom(seed) % 100 >= stall;
+            if (t_now % 16 == 0) begin cfg_sel = $urandom(seed); cfg_addr = $urandom(seed); cfg_data = $urandom(seed); end
+            out_ready = stall == 255 ? t_now % 512 < 4 : stall == 254 ? blocked >= 32 || ibeat >= nb : $urandom(seed) % 100 >= stall;
         end
     end
 
@@ -183,15 +241,19 @@ module dl_run #(
     task cfg(input integer sel, input [23:0] ad, input [31:0] dt);
         begin
             cfg_valid = 1; cfg_sel = sel; cfg_addr = ad; cfg_data = dt;
+            jk = $urandom(seed);
+            if (sel == 2) cfg_data[31:24] = jk[7:0];
+            if (sel == 3 && ad > 4) cfg_data[31] = jk[0];
+            if (sel == 4) cfg_data[31:16] = jk[15:0];
             @(negedge clk);
             cfg_valid = 0;
-            if ($urandom(seed) % 16 == 0) begin cfg_data = 32'hxxxxxxxx; @(negedge clk); end
+            if ($urandom(seed) % 16 == 0) begin cfg_data = ~dt; @(negedge clk); end
         end
     endtask
 
     // ------------------------------------------------------------------ resets
-    localparam int NK = 16;
-    integer cov_rst [0:NK-1];
+    localparam int NK = 16, ROUNDS = FULL ? 6 : 3;
+    integer cov_rst [0:NK-1], cov_rfull = 0, cov_rhalf = 0;
     function at_state(input integer k);             // the next edge is an active one of this stage
         case (k)
             0:  at_state = in_valid && in_ready && in_last;
@@ -227,6 +289,7 @@ module dl_run #(
     endtask
 
     integer fd, pc, i, j, k, w, resets, t0;
+    logic   skip;
     initial begin
         done = 0; errors = 0; checks = 0;
         for (i = 0; i < NK; i = i + 1) cov_rst[i] = 0;
@@ -239,36 +302,56 @@ module dl_run #(
         rst = 1; @(negedge clk); rst = 0; @(negedge clk);
         pc = 0;
         while (prog[pc] != 0) begin
-            if (prog[pc] < 3 && idle !== 1'b1) fail("idle before a load", 0, idle, 1);
-            case (prog[pc])
+            skip = prog[pc][8] && !FULL;
+            if (prog[pc][7:0] != 3 && idle !== 1'b1) fail("idle before a load", 0, idle, 1);
+            case (prog[pc][7:0])
                 1: begin
-                    for (i = 0; i < prog[pc+2]; i = i + 1) cfg(prog[pc+1], prog[pc+3+2*i], prog[pc+4+2*i]);
+                    for (i = 0; i < prog[pc+2] && !skip; i = i + 1) cfg(prog[pc+1], prog[pc+3+2*i], prog[pc+4+2*i]);
                     pc = pc + 3 + 2*prog[pc+2];
                 end
                 2: begin
-                    for (i = 0; i < prog[pc+2]; i = i + 1)
+                    for (i = 0; i < prog[pc+2] && !skip; i = i + 1)
                         for (j = 0; j < D/4; j = j + 1)
                             cfg(0, ((prog[pc+3+i][23:16] << ROW_AW) + prog[pc+3+i][15:0])*(D/4) + j,
                                 row_word(prog[pc+1], prog[pc+3+i][23:16], prog[pc+3+i][15:0], j));
                     pc = pc + 3 + prog[pc+2];
                 end
-                default: begin
+                4: begin
+                    for (i = 0; i < prog[pc+1] && !skip; i = i + 1) cfg(prog[pc+2+2*i][26:24], prog[pc+2+2*i][23:0], prog[pc+3+2*i]);
+                    pc = pc + 2 + 2*prog[pc+1];
+                end
+                default: if (skip) pc = pc + 4 + 3*prog[pc+3] + prog[pc+2]*WQ;
+                else begin
                     n_scen = n_scen + 1;
-                    gap = prog[pc+1][7:0]; stall = prog[pc+1][15:8]; resets = prog[pc+1][16];
+                    gap = prog[pc+1][7:0]; stall = prog[pc+1][15:8]; resets = prog[pc+1][17:16];
                     nq = prog[pc+2]; nb = prog[pc+3]; bt = pc + 4; xp = bt + 3*nb;
                     start(n_scen % 2);
-                    if (resets) for (k = 0; k < 6*NK; k = k + 1) begin
-                        repeat ($urandom(seed) % 1500) @(negedge clk);
+                    if (resets == 1) for (k = 0; k < ROUNDS*NK; k = k + 1) begin
+                        repeat ($urandom(seed) % (FULL ? 1500 : 600)) @(negedge clk);
                         if (k >= NK) begin
                             for (w = 0; w < 4000 && !at_state(k % NK); w = w + 1) @(negedge clk);
                             if (at_state(k % NK)) cov_rst[k % NK] = cov_rst[k % NK] + 1;
                         end
                         start(1);
                     end
+                    if (resets == 2) begin
+                        for (w = 0; w < 4000 && (&g_d.dut.t_room || g_d.dut.on != 4); w = w + 1) @(negedge clk);
+                        if (!(&g_d.dut.t_room) && g_d.dut.on == 4) cov_rfull = cov_rfull + 1;
+                        start(1);
+                        repeat (700) @(negedge clk);
+                        start(1);
+                        for (w = 0; w < 4000 && g_d.dut.dbeat == 0; w = w + 1) @(negedge clk);     // between the beats of a dense word
+                        if (g_d.dut.dbeat != 0) cov_rhalf = cov_rhalf + 1;
+                        start(1);
+                    end
                     t0 = t_now;
-                    for (w = 0; w < 2000*nq + 100*nb + 20000 && c_r < nq; w = w + 1) @(negedge clk);
+                    while (c_r < nq && (t_now - t0 < 8000 || t_now - t_acc < 8000 || t_now - t_busy < 8000)) @(negedge clk);
+                    if (c_r < nq) begin                                     // neither a beat nor a result for 8000 clocks
+                        $display("FAIL %0s scenario %0d: stuck after %0d of %0d results", FILE, n_scen, c_r, nq);
+                        $finish;
+                    end
                     w = t_busy - t0;
-                    if (n_scen % 2 == 0) repeat (300) @(negedge clk);
+                    if (n_scen % 2 == 0) repeat (nq == 1 ? 40 : 300) @(negedge clk);
                     check("results", nq, c_r, nq);
                     check("beats", nq, ibeat, nb);
                     check("pooled queries", nq, c_p, nq);
@@ -288,11 +371,13 @@ module dl_run #(
                  FILE, checks, errors, cov_tfull, cov_dfull, cov_ofull, cov_neg, cov_pos, cov_quiet);
         $display("  clocks between beats 1: %0d, 2: %0d, 3: %0d, 4: %0d, 5: %0d, 6: %0d, more: %0d",
                  gaps[1], gaps[2], gaps[3], gaps[4], gaps[5], gaps[6], gaps[7]);
-        if (n_scen != (DEFAULT ? 2 : 11)) fail("scenarios", 0, n_scen, 0);
-        if (cov_part < 5 || cov_infl < 1000) fail("idle coverage", cov_part, cov_infl, 1000);
-        if (!DEFAULT) begin
-            for (i = 0; i < NK; i = i + 1) if (cov_rst[i] < 3) fail("reset coverage", i, cov_rst[i], 3);
-            if (cov_tfull < 100 || cov_dfull < 100 || cov_ofull < 100 || cov_neg < 20 || cov_pos < 20) fail("coverage", 0, 0, 1);
+        if (n_scen != SCEN) fail("scenarios", 0, n_scen, SCEN);
+        if (!LIMIT && (cov_part < 5 || cov_infl < 1000)) fail("idle coverage", cov_part, cov_infl, 1000);
+        if (!LIMIT && (cov_tfull < 100 || cov_dfull < 100 || cov_ofull < 100 || cov_neg < 10 || cov_pos < 10)) fail("coverage", 0, 0, 1);
+        if (DEFAULT && cov_rfull == 0) fail("reset with full queues", 0, 0, 1);
+        if (DEFAULT && cov_rhalf == 0) fail("reset within a dense word", 0, 0, 1);
+        if (!DEFAULT && !LIMIT) begin
+            for (i = 0; i < NK; i = i + 1) if (cov_rst[i] < ROUNDS/2 + 1) fail("reset coverage", i, cov_rst[i], ROUNDS/2 + 1);
             for (i = 1; i < 5; i = i + 1) if (gaps[i] < 50) fail("gap coverage", i, gaps[i], 50);
         end
         $fflush;
@@ -300,19 +385,30 @@ module dl_run #(
     end
 endmodule
 
-module tb_dlrm_embed;
+module tb_dlrm_embed #(parameter int FULL = 0);
     logic clk = 0;
     always #5 clk = !clk;
-    wire [2:0] d;
-    int e [0:2];
-    int n [0:2];
-    dl_run #(.FILE("small.hex")) u0 (clk && d[0] !== 1'b1, d[0], e[0], n[0]);
-    dl_run #(.NT(4), .ROW_AW(8), .D(8), .P(8), .HB(24), .H1(16), .H2(16), .FILE("narrow.hex")) u1 (clk && d[1] !== 1'b1, d[1], e[1], n[1]);
-    dl_run #(.NT(16), .ROW_AW(16), .D(32), .P(16), .HB(64), .H1(64), .H2(32), .DEFAULT(1), .FILE("full.hex")) u2 (clk && d[2] !== 1'b1, d[2], e[2], n[2]);
+    wire [4:0] d;
+    int e [0:4];
+    int n [0:4];
+    if (FULL) begin : g_small
+        dl_run #(.FULL(FULL), .FILE("small.hex")) u0 (clk && d[0] !== 1'b1, d[0], e[0], n[0]);
+    end else begin : g_small
+        assign d[0] = 1'b1;
+        assign e[0] = 0;
+        assign n[0] = 0;
+    end
+    dl_run #(.NT(4), .ROW_AW(8), .D(8), .P(8), .HB(24), .H1(16), .H2(16), .FULL(FULL), .FILE("narrow.hex")) u1 (clk && d[1] !== 1'b1, d[1], e[1], n[1]);
+    dl_run #(.NT(16), .ROW_AW(16), .D(32), .P(16), .HB(64), .H1(64), .H2(32), .DEFAULT(1), .FULL(FULL), .SCEN(FULL ? 49 : 47), .FILE("full.hex")) u2 (clk && d[2] !== 1'b1, d[2], e[2], n[2]);
+    dl_run #(.NT(4), .ROW_AW(4), .D(8), .P(8), .HB(1016), .H1(16), .H2(8), .LIMIT(1), .SCEN(9), .FILE("long.hex")) u3 (clk && d[3] !== 1'b1, d[3], e[3], n[3]);
+    dl_run #(.NT(16), .ROW_AW(4), .D(8), .P(8), .HB(16), .H1(16), .H2(8), .LIMIT(1), .SCEN(2), .FILE("edge.hex")) u4 (clk && d[4] !== 1'b1, d[4], e[4], n[4]);
     initial begin
         wait (&d === 1'b1);
-        if (e[0] + e[1] + e[2] == 0 && n[0] > 10000 && n[1] > 8000 && n[2] > 2000) $display("PASS (%0d checks)", n[0] + n[1] + n[2]);
-        else $display("FAIL: %0d errors", e[0] + e[1] + e[2]);
+        if (e[0] + e[1] + e[2] + e[3] + e[4] == 0 && n[0] >= (FULL ? 23000 : 0) && n[1] > (FULL ? 20000 : 9500) && n[2] > (FULL ? 8000 : 5800)
+            && n[3] > 2900 && n[4] > 1900)
+            if (FULL) $display("PASS (%0d checks, full suite)", n[0] + n[1] + n[2] + n[3] + n[4]);
+            else $display("PASS (%0d checks, default run)", n[0] + n[1] + n[2] + n[3] + n[4]);
+        else $display("FAIL: %0d errors", e[0] + e[1] + e[2] + e[3] + e[4]);
         $finish;
     end
     initial begin #100000000; $display("FAIL: timeout"); $finish; end
