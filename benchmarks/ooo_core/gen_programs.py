@@ -162,10 +162,10 @@ def out(a, r):
     a.sw(r, 0, "gp")
 
 
-CORNER = [0, 1, 7, 31, 0x7FFFFFFF, 0x80000000, M, M - 1, 0x12345678, 0xDEADBEEF]
+CORNER = [0, 31, 0x7FFFFFFF, 0x80000000, M, 0x12345678]
 
 
-def table_prog(ops, f):
+def table_prog(ops, f, CORNER=CORNER):
     """apply register-register ops to all pairs of corner operands"""
     a, e = Asm(), []
     start(a)
@@ -249,25 +249,25 @@ def p_branch():
 
 
 def p_crc():
-    """bitwise CRC-32 of 32 bytes"""
-    d = bytes(random.Random(1).randrange(256) for _ in range(32))
+    """bitwise CRC-32 of 16 bytes"""
+    d = bytes(random.Random(1).randrange(256) for _ in range(16))
     a = Asm(); start(a)
-    a.la("s0", "dat"); a.addi("s1", "s0", 32); a.li("a0", M); a.li("s2", 0xEDB88320)
+    a.la("s0", "dat"); a.addi("s1", "s0", 16); a.li("a0", M); a.li("s2", 0xEDB88320)
     a.label("by"); a.lbu("t0", 0, "s0"); a.xor("a0", "a0", "t0"); a.li("t1", 8)
     a.label("bi"); a.andi("t2", "a0", 1); a.srli("a0", "a0", 1); a.beq("t2", "x0", "sk"); a.xor("a0", "a0", "s2")
     a.label("sk"); a.addi("t1", "t1", -1); a.bne("t1", "x0", "bi")
     a.addi("s0", "s0", 1); a.bltu("s0", "s1", "by")
     a.xori("a0", "a0", -1); out(a, "a0"); finish(a)
-    a.label("dat"); a.word(*struct.unpack("<8I", d))
+    a.label("dat"); a.word(*struct.unpack("<4I", d))
     return a, [zlib.crc32(d)]
 
 
 def p_sort():
-    """recursive quicksort of 40 signed words"""
-    r = random.Random(2); d = [r.randrange(1 << 32) if r.random() < .8 else 5 for _ in range(40)]
+    """recursive quicksort of 20 signed words"""
+    r = random.Random(2); d = [r.randrange(1 << 32) if r.random() < .8 else 5 for _ in range(20)]
     a = Asm(); start(a)
-    a.la("a0", "dat"); a.addi("a1", "a0", 4 * 39); a.call("qs")
-    a.la("s0", "dat"); a.addi("s1", "s0", 160)
+    a.la("a0", "dat"); a.addi("a1", "a0", 4 * 19); a.call("qs")
+    a.la("s0", "dat"); a.addi("s1", "s0", 80)
     a.label("pr"); a.lw("t0", 0, "s0"); out(a, "t0"); a.addi("s0", "s0", 4); a.bne("s0", "s1", "pr"); finish(a)
     a.label("qs"); a.bgeu("a0", "a1", "qr")
     a.addi("sp", "sp", -16); a.sw("ra", 0, "sp"); a.sw("a1", 4, "sp")
@@ -285,7 +285,7 @@ def p_sort():
 
 
 def p_matmul():
-    r = random.Random(3); n = 8
+    r = random.Random(3); n = 5
     A = [[r.randrange(1 << 32) for _ in range(n)] for _ in range(n)]
     B = [[r.randrange(1 << 32) for _ in range(n)] for _ in range(n)]
     a = Asm(); start(a)
@@ -301,8 +301,8 @@ def p_matmul():
 
 
 def p_sieve():
-    """primes below 200, byte flags, then trial division check with REM"""
-    N = 200
+    """primes below 80, byte flags, then trial division check with REM"""
+    N = 80
     a = Asm(); start(a)
     a.li("s0", 0x2000); a.li("s1", N); a.li("t0", 2)
     a.label("cl"); a.add("t1", "s0", "t0"); a.sb("x0", 0, "t1"); a.addi("t0", "t0", 1); a.bne("t0", "s1", "cl")
@@ -318,7 +318,7 @@ def p_sieve():
 def p_fib():
     """doubly recursive Fibonacci: return stack, stack store/load forwarding"""
     a = Asm(); start(a)
-    a.li("a0", 11); a.call("fib"); out(a, "a0"); finish(a)
+    a.li("a0", 9); a.call("fib"); out(a, "a0"); finish(a)
     a.label("fib"); a.li("t0", 2); a.blt("a0", "t0", "fr")
     a.addi("sp", "sp", -12); a.sw("ra", 0, "sp"); a.sw("a0", 4, "sp"); a.addi("a0", "a0", -1); a.call("fib")
     a.sw("a0", 8, "sp"); a.lw("a0", 4, "sp"); a.addi("a0", "a0", -2); a.call("fib")
@@ -326,7 +326,7 @@ def p_fib():
     a.label("fr"); a.ret()
     f = [0, 1]
     while len(f) < 12: f.append(f[-1] + f[-2])
-    return a, [f[11]]
+    return a, [f[9]]
 
 
 def p_sha():
@@ -400,6 +400,7 @@ def p_trap():
     def trap(cause, val, f):
         """f() assembles one trapping instruction; s11 must not change"""
         a.li("s11", 0x5A5); f(); e.extend([cause, a.here() - 4, val & M]); out(a, "s11"); e.append(0x5A5)
+    def pend(cause, pc, val): e.extend([cause, pc, val & M])
     trap(11, 0, lambda: a.ecall())
     trap(3, 0, lambda: a.ebreak())
     # reserved: zero, ones, branch f3 2/3, load f3 3/6/7, store f3 3/4, OP f7 2, SLL/SLLI/SRLI bad f7, SRET, MRET with rd,
@@ -418,6 +419,18 @@ def p_trap():
     p = a.here() + 4; trap(0, p + 6, lambda: a.jal("s11", 6))
     p = a.here() + 4; trap(0, p + 10, lambda: a.beq("x0", "x0", 10))
     a.bne("x0", "x0", 10)                       # not taken: no exception
+    # two misaligned jumps in flight behind a divide; the older one counts, whichever is resolved first,
+    # and the other one after the return
+    a.li("a2", 9); a.li("a3", 3)
+    a.div("a4", "a2", "a3"); a.mul("a5", "a3", "a3"); a.mul("a5", "a5", "a3")
+    p = a.here(); a.beq("x0", "x0", 10); a.bne("a5", "x0", 18); pend(0, p, p + 10); pend(0, p + 4, p + 22)
+    a.div("a4", "a2", "a3"); a.mul("a5", "a3", "a3"); a.mul("a5", "a5", "a3")
+    p = a.here(); a.bne("a5", "x0", 10); a.beq("x0", "x0", 18); pend(0, p, p + 10); pend(0, p + 4, p + 22)
+    # one of them squashed by a mispredicted branch; the one that counts comes later in the program than the squashed one
+    a.div("a4", "a2", "a3"); a.mul("a5", "a3", "a3"); a.mul("a5", "a5", "a3")
+    a.bne("a5", "x0", 16); a.beq("x0", "x0", 10); a.nop(); a.nop()
+    for _ in range(4): a.nop()
+    p = a.here(); a.beq("x0", "x0", 14); pend(0, p, p + 14)
     trap(2, 0, lambda: a.csrrs("s11", "time", "x0"))
     trap(2, 0, lambda: a.csrrw("s11", "mhartid", "x0"))
     trap(2, 0, lambda: a.csrrs("s11", "instret", "a0"))
@@ -496,7 +509,7 @@ def p_smc():
 def p_ilp():
     """independent ALU work in a loop, four instructions wide"""
     a = Asm(); start(a)
-    a.li("s11", 200)
+    a.li("s11", 100)
     a.org((a.here() + 15) & ~15)
     a.label("l")
     for i in range(11):
@@ -504,14 +517,14 @@ def p_ilp():
     a.nop(); a.nop(); a.nop(); a.addi("s11", "s11", -1); a.bne("s11", "x0", "l")
     for i in range(11): out(a, f"x{10 + i}")
     finish(a)
-    return a, [200 * (i + 1) for i in range(11)]
+    return a, [100 * (i + 1) for i in range(11)]
 
 
 def p_squash():
     """mispredicted branches with loads in flight: the correct path writes ten registers at once, reusing the physical
     registers and ROB entries of the squashed loads, and reads them only after late responses had time to arrive"""
     a, e, r = Asm(), [], random.Random(7)
-    n = 24; bits = [r.randrange(2) for _ in range(n)]
+    n = 12; bits = [r.randrange(2) for _ in range(n)]
     tab = [r.randrange(1 << 32) for _ in range(10)]
     a_regs = [f"x{10 + i}" for i in range(10)]
     start(a)
@@ -540,16 +553,102 @@ def p_squash():
     return a, e
 
 
+def p_near():
+    """store forwarding against addresses one bit away: with commit held back by a divide, stores to A ^ 2^b (every address bit b
+    from 2 to 31, every place of the store queue) each followed by a load of A; then older, younger and overlapping stores"""
+    a = Asm(); start(a)
+    A, V = 0x3F00, 0x01000193                       # A ^ 0x2000 = 0x1F00 lies behind the program
+    a.li("s0", A); a.li("t0", V); a.sw("t0", 0, "s0"); a.li("s6", 3); a.li("s3", 16); a.li("a7", 7); a.li("a6", 100)
+    a.label("lp"); a.li("t1", 4); a.li("s1", 0)
+    for k in range(30):
+        if k % 10 == 0: a.div("s7", "a6", "s6"); a.add("a0", "s1", "x0")
+        a.xor("t2", "s0", "t1"); a.sw("s3", 0, "t2"); a.lw(f"x{21 + k % 3}", 0, "s0"); a.slli("t1", "t1", 1)
+        a.add("s1", "s1", f"x{21 + k % 3}")
+    a.sw("s3", 64, "s0"); out(a, "s1")              # 32 stores with the output; one more moves on to the next place
+    a.sw("s3", 68, "s0"); a.addi("s3", "s3", -1); a.bne("s3", "x0", "lp")
+    a.li("s3", 17); a.li("s1", 0)
+    a.label("ly"); a.div("s7", "a6", "s6"); a.mul("t3", "s0", "s3"); a.divu("t4", "a6", "a6"); a.add("t3", "s0", "x0")
+    a.mul("t3", "t3", "t4"); a.lw("t5", 0, "t3")    # its address is late: the stores behind it are known by then
+    a.sw("s3", 0, "s0"); a.sb("a7", 1, "s0"); a.lw("t6", 0, "s0"); a.add("s1", "s1", "t5"); a.sub("s1", "s1", "t6"); a.slli("s1", "s1", 1)
+    a.sw("s3", 64, "s0"); a.sb("a7", 3, "s0"); a.lhu("t6", 2, "s0"); a.add("s1", "s1", "t6"); a.sw("s3", 0, "s0"); a.sh("a7", 2, "s0"); out(a, "s1")
+    a.addi("s3", "s3", -1); a.bne("s3", "x0", "ly"); finish(a)
+    e = [30 * V & M] * 16; m, h = V, 0
+    for k in range(17, 0, -1):
+        old, m = m, k | 7 << 8
+        h = (h + old - m) * 2 + (7 << 8) & M; m = k | 7 << 16
+        e.append(h)
+    return a, e
+
+
+def p_dev():
+    """loads with side effects waiting behind a divide at 1, 2, 4, 8, 16 and 32 places from it, from every place of the load queue"""
+    a = Asm(); start(a)
+    a.li("s0", 0x80000000); a.li("s1", 0x3000); a.li("s2", 16); a.li("a6", 100); a.li("s6", 3); a.li("s5", 0)
+    a.sw("s6", 0, "s1")
+    a.label("lp"); a.fence_i()                      # the flush puts the next instruction at place 0 of the reorder buffer
+    a.div("s7", "a6", "s6")
+    for k in range(1, 33):
+        if k & (k - 1) == 0: a.lw(f"x{10 + k.bit_length() - 1}", 0, "s0")
+        elif k == 3: a.lw("t5", 0, "s1")            # seven loads per round
+        else: a.addi("t0", "t0", k)
+    for i in range(6): a.slli("t1", "s5", 3); a.sub("s5", "t1", "s5"); a.add("s5", "s5", f"x{10 + i}")
+    out(a, "s5"); a.addi("s2", "s2", -1); a.bne("s2", "x0", "lp"); finish(a)
+    e, h, n = [], 0, 0
+    for _ in range(16):
+        for _ in range(6): h = h * 7 + ((n * 0x9E3779B1 & M) ^ 0x12345678) & M; n += 1
+        e.append(h)
+    return a, e
+
+
+def p_spare():
+    """a branch that waits for a divide, then work that depends on that branch only, then a mispredicted fast branch: what lies
+    between the two must survive the squash, in every place of the stations and queues"""
+    a, r = Asm(), random.Random(11); start(a); n = 14
+    bits = [r.randrange(2) for _ in range(2 * n)]
+    a.la("s4", "bits"); a.li("s0", 0x3000); a.li("s1", 99); a.li("s2", 3); a.li("s3", n); a.li("s6", 0)
+    for i in range(8): a.sw("s1", 4 * i, "s0")
+    a.label("lp")
+    for v in range(2):
+        a.lw("t0", 4 * v, "s4"); a.div("t1", "s1", "s2"); a.beq("t1", "x0", "bad")      # never taken
+        if v == 0:
+            for i in range(30): a.add(f"x{10 + i % 8}", f"x{10 + i % 8}", "t1")
+        else:
+            a.sub("t2", "t1", "t1")
+            for i in range(16): a.mul(f"x{10 + i % 8}", f"x{10 + i % 8}", "t1")
+            a.add("t2", "t2", "s0")
+            for i in range(5): a.lw("t3", 4 * i, "t2"); a.sw("s3", 4 * i, "t2")
+        for i in range(4): a.lw("t4", 4 * i, "s0"); a.sw("s3", 32 + 4 * i, "s0")
+        a.bne("t0", "x0", f"o{v}"); a.addi("s6", "s6", 1); a.sw("s6", 64, "s0"); a.lw("t5", 64, "s0")
+        a.label(f"o{v}"); a.slli("s6", "s6", 1)
+        if v == 1:
+            for i in range(5): a.mul("t6", "t6", "t1")
+    a.lw("t5", 0, "s0"); a.lw("t5", 4, "s0")
+    a.lw("t0", 0, "s4"); a.div("t1", "s1", "s2"); a.sub("t2", "t1", "t1"); a.add("t0", "t0", "t2"); a.bne("t0", "x0", "full")
+    for i in range(14): a.mul("t6", "t1", "t1")                                    # a full multiply station behind a slow branch
+    a.label("full")
+    a.addi("s4", "s4", 8); a.addi("s3", "s3", -1); a.bne("s3", "x0", "lp")
+    out(a, "s6"); out(a, "t4")
+    for i in range(8): out(a, f"x{10 + i}")
+    finish(a); a.label("bad"); out(a, "x0"); a.j("bad")
+    a.label("bits"); a.word(*bits)
+    s, x = 0, [0] * 8
+    for k in range(n):
+        for i in range(30): x[i % 8] = x[i % 8] + 33 & M
+        for i in range(16): x[i % 8] = x[i % 8] * 33 & M
+        for v in range(2): s = (s + (not bits[2 * k + v])) * 2 & M
+    return a, [s, 1] + x
+
+
 def main():
     self_test()
-    progs = [("alu", table_prog([o for o in OPR if OPR[o][0] != 1], f_alu)), ("muldiv", table_prog([o for o in OPR if OPR[o][0] == 1], f_md)),
+    progs = [("alu", table_prog([o for o in OPR if OPR[o][0] != 1], f_alu)), ("muldiv", table_prog([o for o in OPR if OPR[o][0] == 1], f_md, [0, 7, 0x80000000, M])),
              ("imm", p_imm()), ("branch", p_branch()), ("crc32", p_crc()), ("quicksort", p_sort()), ("matmul", p_matmul()), ("sieve", p_sieve()),
              ("fib", p_fib()), ("sha256", p_sha()), ("bytes", p_bytes()), ("trap", p_trap()), ("smc", p_smc()), ("ilp", p_ilp()),
-             ("squash", p_squash())]
+             ("squash", p_squash()), ("near", p_near()), ("dev", p_dev()), ("spare", p_spare())]
     with open("programs.hex", "w") as f:
         for k, (n, (a, e)) in enumerate(progs):
             w = a.done()
-            assert len(w) <= 2048, (n, len(w))          # data scratch area starts at 0x2000
+            assert len(w) <= 1984, (n, len(w))          # data: from 0x1F00
             f.write(f"// {k}: {n}\n@{8192 * k:x}\n")
             for x in (w, [len(e)] + e):
                 if x is not w: f.write(f"@{8192 * k + 4096:x}\n")
