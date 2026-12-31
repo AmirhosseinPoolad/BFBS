@@ -201,16 +201,96 @@ Streaming all `128×96 = 12,288` stereo pixel pairs produces `8,556` valid inter
 
 ---
 
+## 9. `mandelbrot` — Fixed-Point Deep-Zoom Fractal Renderer
+
+- **RTL circuit:** [`benchmarks/mandelbrot/mandelbrot.sv`](../benchmarks/mandelbrot/mandelbrot.sv) — Fixed-point Mandelbrot/Julia renderer (`LIMBS=2`, `UNITS=4` for fast simulation) with 9-stage pipelined iteration loops, Brent cycle detection, and hardware smooth-iteration interpolation over a loadable 1024-entry RGB palette RAM.
+- **Demo testbench:** [`benchmarks/mandelbrot/tb_demo_mandelbrot.sv`](../benchmarks/mandelbrot/tb_demo_mandelbrot.sv)
+- **What it computes & outputs:** Renders 16 `64×64` frames zooming `1.0× → 406.3×` into an embedded mini-Mandelbrot at `(-0.1528, 1.0397)` (`mandel_frame_00.bmp`..`mandel_frame_15.bmp`, [`mandelbrot_zoom.gif`](mandelbrot/mandelbrot_zoom.gif), [`mandelbrot_strip.png`](mandelbrot/mandelbrot_strip.png)).
+
+---
+
+## 10. `cgh_hologram` — Dual-Plane Fresnel Computer-Generated Hologram
+
+- **RTL circuit:** [`benchmarks/cgh_hologram/cgh_hologram.sv`](../benchmarks/cgh_hologram/cgh_hologram.sv) — Systolic pixel array computing spherical-wave Fresnel sums and 26-clock CORDIC phase (kinoform) outputs (`COLS=8, ROWS=8, LANES=4, POINTS=128`).
+- **Demo testbench:** [`benchmarks/cgh_hologram/tb_demo_hologram.sv`](../benchmarks/cgh_hologram/tb_demo_hologram.sv)
+- **What it computes & outputs:** Synthesizes a `192×192` 8-bit kinoform phase hologram of a 76-point 3D two-plane cloud (near 5-point star at `rho1 = 0.00095`, far hollow square at `rho2 = 0.00045` with randomized initial phases). Discrete Fresnel back-propagation confirms `40.3×` near-plane and `10.0×` far-plane depth selectivity ([`hologram_strip.png`](cgh_hologram/hologram_strip.png), [`hologram_focus_sweep.gif`](cgh_hologram/hologram_focus_sweep.gif)).
+
+---
+
+## 11. `simt_gpu` — Programmable FP32 SIMT GPU 3D Ray-Tracing Shader
+
+- **RTL circuit:** [`benchmarks/simt_gpu/simt_gpu.sv`](../benchmarks/simt_gpu/simt_gpu.sv) — Programmable SIMT processor (`CORES=1, LANES=8, WARPS=16`) with 64-bit ISA, FP32 FMA/FRSQ/FRCP, warp divergence stack, and on-chip global memory.
+- **Demo testbench:** [`benchmarks/simt_gpu/tb_demo_shader.sv`](../benchmarks/simt_gpu/tb_demo_shader.sv)
+- **What it computes & outputs:** Assembles and executes a 280-instruction FP32 3D ray-tracing kernel across 4,096 threads/frame, rendering an orbiting chrome-gold reflective sphere over an infinite checkerboard horizon with ray-traced cast shadows, Fresnel rim, and sky gradient across 8 frames—bit-exact against `gpu_model.py` (`simt_frame_00.bmp`..`simt_frame_07.bmp`, [`simt_raytracer.gif`](simt_gpu/simt_raytracer.gif), [`simt_raytracer_strip.png`](simt_gpu/simt_raytracer_strip.png)).
+
+---
+
+## 12. `cfd_euler_weno5` — 2D Compressible Euler Colliding Twin-Blast Wave
+
+- **RTL circuit:** [`benchmarks/cfd_euler_weno5/cfd_euler_weno5.v`](../benchmarks/cfd_euler_weno5/cfd_euler_weno5.v) — 2D shock-capturing hydrodynamics solver (5th-order WENO5-JS, HLL Riemann flux, 3-stage SSP-RK3 in Q8.16 fixed-point, `NX=16, NY=16, PAR_X=4`).
+- **Demo testbench:** [`benchmarks/cfd_euler_weno5/tb_demo_cfd.v`](../benchmarks/cfd_euler_weno5/tb_demo_cfd.v)
+- **What it computes & outputs:** Evolves twin high-pressure blast cores over 20 SSP-RK3 steps (`max_dMass = 2.3e-5`, `max_dEnergy = 1.3e-5`, X/Y symmetry `< 3e-4`) as they expand, hollow into rarefaction cavities, collide into a central Mach-stem compression wall, split into transverse jets, and re-collide across the periodic boundaries ([`cfd_twin_blast.gif`](cfd_euler_weno5/cfd_twin_blast.gif), [`cfd_twin_blast_strip.png`](cfd_euler_weno5/cfd_twin_blast_strip.png)).
+
+---
+
+## 13. `fhp_lattice_gas` — 2D Hexagonal Lattice-Gas Wind Tunnel
+
+- **RTL circuit:** [`benchmarks/fhp_lattice_gas/fhp_lattice_gas.sv`](../benchmarks/fhp_lattice_gas/fhp_lattice_gas.sv) — Single-cycle whole-lattice FHP-I hexagonal hydrodynamics cellular automaton with obstacle bounce-back and rule-30 chirality RNG (`ROWS=18, COLS=28`).
+- **Demo testbench:** [`benchmarks/fhp_lattice_gas/tb_demo_windtunnel.sv`](../benchmarks/fhp_lattice_gas/tb_demo_windtunnel.sv)
+- **What it computes & outputs:** Loads and unloads the lattice strictly via the shift-chain port (`sh_en`/`sh_in`/`sh_out`), driving a dense rightward particle shock past a solid circular cylinder between no-slip channel walls for 45 steps (16 frames, exact particle conservation `N=547, dP=0`), forming a bow-shock reflection, shadow wake, and converging rear jets ([`fhp_windtunnel.gif`](fhp_lattice_gas/fhp_windtunnel.gif), [`fhp_windtunnel_strip.png`](fhp_lattice_gas/fhp_windtunnel_strip.png)).
+
+---
+
+## 14. `qstate_sim` — 6-Qubit Grover Quantum Search & Measurement Collapse
+
+- **RTL circuit:** [`benchmarks/qstate_sim/qstate_sim.sv`](../benchmarks/qstate_sim/qstate_sim.sv) — Quantum state-vector simulator supporting multi-controlled 2×2 gates, exact probabilities, and hardware projective measurement with renormalization (`N=6, LP=2`).
+- **Demo testbench:** [`benchmarks/qstate_sim/tb_demo_grover.sv`](../benchmarks/qstate_sim/tb_demo_grover.sv)
+- **What it computes & outputs:** Executes 6 Grover iterations (162 hardware gates, max amplitude error `< 8.5e-5`) amplifying target `|42>` (`|101010>`) from `1.56% → 99.68%`, then performs sequential hardware `MEASURE` collapse onto `|101010>` ([`grover_search.gif`](qstate_sim/grover_search.gif), [`grover_summary.png`](qstate_sim/grover_summary.png)).
+
+---
+
+## 15. `hh_neurons` — 2D Hodgkin-Huxley Cortical Traveling-Wave Sheet
+
+- **RTL circuit:** [`benchmarks/hh_neurons/hh_neurons.sv`](../benchmarks/hh_neurons/hh_neurons.sv) — Biophysical Hodgkin-Huxley neuron array with interpolated `m/h/n` kinetics and exponential synaptic coupling (`LOGL=4, LOGM=3` = 128 neurons in a `16×8` cortical sheet).
+- **Demo testbench:** [`benchmarks/hh_neurons/tb_demo_brainwave.sv`](../benchmarks/hh_neurons/tb_demo_brainwave.sv)
+- **What it computes & outputs:** Stimulates a corner pacemaker and simulates 23.2 ms (580 steps, 186 spikes, `128/128` exact spike-count match against a double-precision HH ODE reference) as two full action-potential waves (`-72.2 mV → +39.8 mV`) sweep across the sheet ([`hh_cortical_wave.gif`](hh_neurons/hh_cortical_wave.gif), [`hh_dashboard.png`](hh_neurons/hh_dashboard.png)).
+
+---
+
+## 16. `sudoku_solver` — Single-Cycle Constraint-Propagation Solver
+
+- **RTL circuit:** [`benchmarks/sudoku_solver/sudoku_solver.v`](../benchmarks/sudoku_solver/sudoku_solver.v) — Hardware Sudoku solver with single-cycle whole-board naked/hidden-single propagation, MRV selection tree, and BRAM backtracking stack (`BS=3`, `9×9`).
+- **Demo testbench:** [`benchmarks/sudoku_solver/tb_demo_sudoku.v`](../benchmarks/sudoku_solver/tb_demo_sudoku.v)
+- **What it computes & outputs:** Solves Arto Inkala's **AI Escargot** (23 givens) in exactly **88 clock cycles** (62 propagations, 10 MRV guesses, 5 backtracks, max stack depth 6), recording full 81-cell candidate masks every clock ([`sudoku_solve.gif`](sudoku_solver/sudoku_solve.gif), [`sudoku_strip.png`](sudoku_solver/sudoku_strip.png)).
+
+---
+
+## 17. `chess_movegen` — 12-Worker Parallel Bitboard Perft(3) Visualizer
+
+- **RTL circuit:** [`benchmarks/chess_movegen/chess_movegen.sv`](../benchmarks/chess_movegen/chess_movegen.sv) — Default `NW=12` parallel legal chess move generator and `perft` engine with parallel-prefix sliding rays, pin/check masks, castling, en passant, and promotions.
+- **Demo testbench:** [`benchmarks/chess_movegen/tb_demo_chess.sv`](../benchmarks/chess_movegen/tb_demo_chess.sv)
+- **What it computes & outputs:** Computes exact `perft(3)` on **Kiwipete** (`48` moves, `97,862` nodes, `3,162` castles, `45` en passant in `5,063` cycles) and **CPW Pos 4** (`6` check-evasion moves, `9,467` nodes, `120` promotions in `919` cycles), bit-exact on all 54 root subtrees ([`chess_perft_viz.png`](chess_movegen/chess_perft_viz.png)).
+
+---
+
+## 18. `snn_aer` — 3-Core LIF Neuromorphic AER Sobel Edge Detector
+
+- **RTL circuit:** [`benchmarks/snn_aer/snn_aer.v`](../benchmarks/snn_aer/snn_aer.v) — TrueNorth-style multi-core LIF spiking neural network with binary crossbars, 4 typed axon weights, and hardware AER spike routing (`NCORES=3, N=32`).
+- **Demo testbench:** [`benchmarks/snn_aer/tb_demo_snn_edge.v`](../benchmarks/snn_aer/tb_demo_snn_edge.v)
+- **What it computes & outputs:** Runs a genuine 2-layer spiking Sobel network over a `32×32` geometric scene (Core 0 horizontal edges + Core 1 vertical edges routing AER spikes to Core 2 combined edges), achieving `0` false spikes across all `737` flat pixels and `1,093` spikes across `182` edge pixels ([`snn_edge_viz.png`](snn_aer/snn_edge_viz.png)).
+
+---
+
 ## Re-Running the Demos
 
 Run [`demos/run_demos.sh`](run_demos.sh) from anywhere to compile, simulate, and build all labeled PNGs, GIFs, and plots (or pass specific demo names to run a subset):
 
 ```bash
-# Run all 8 demos and build the gallery
+# Run all 18 demos and build the gallery
 ./demos/run_demos.sh
 
 # Or run a subset (use --list to see all demo names)
-./demos/run_demos.sh median5x5 census_stereo
+./demos/run_demos.sh qstate_sim sudoku_solver chess_movegen
 ```
 
 Individual commands (from the repository root), followed by `python3 demos/make_gallery.py`:

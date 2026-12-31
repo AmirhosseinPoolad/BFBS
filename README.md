@@ -1,4 +1,13 @@
-![gpu_tile_raster_pipe orbiting camera](assets/gpu_camera_orbit.gif) ![mesh_skinning into gpu_tile_raster_pipe](assets/skinned_mesh_gpu.gif)
+<p>
+  <img src="assets/gpu_camera_orbit.gif" height="220" alt="gpu_tile_raster_pipe orbiting camera">
+  <img src="assets/skinned_mesh_gpu.gif" height="220" alt="mesh_skinning into gpu_tile_raster_pipe">
+  <img src="assets/simt_raytracer.gif" height="220" alt="simt_gpu programmable FP32 ray-tracing shader">
+</p>
+<p>
+  <img src="assets/nbody_galaxy_merger.gif" height="220" alt="nbody_grav colliding spiral galaxies">
+  <img src="assets/sudoku_solve.gif" height="220" alt="sudoku_solver cycle-by-cycle constraint propagation">
+  <img src="assets/cfd_twin_blast.gif" height="220" alt="cfd_euler_weno5 2D colliding twin-blast wave">
+</p>
 
 # BFBS
 
@@ -8,7 +17,7 @@ See [BENCHMARKS.md](BENCHMARKS.md) (or [benchmarks.csv](benchmarks.csv)) for the
 
 ## RTL Simulation Demos
 
-Real circuits simulated directly in Icarus Verilog (`iverilog`/`vvp`)—see [demos/README.md](demos/README.md) and [`demos/run_demos.sh`](demos/run_demos.sh) to reproduce all 8 visual/audio demos locally.
+Real circuits simulated directly in Icarus Verilog (`iverilog`/`vvp`)—see [demos/README.md](demos/README.md) and [`demos/run_demos.sh`](demos/run_demos.sh) to reproduce all 18 visual/audio demos locally.
 
 ## Requirements
 

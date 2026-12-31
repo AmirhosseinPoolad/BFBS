@@ -3,7 +3,7 @@
 # animated GIFs, and plots) under demos/.
 #
 # Usage:
-#   ./demos/run_demos.sh                  # run all 8 demos + make_gallery.py
+#   ./demos/run_demos.sh                  # run all 18 demos + make_gallery.py
 #   ./demos/run_demos.sh median5x5 ...    # run selected demos + make_gallery.py
 #   ./demos/run_demos.sh --list           # list available demo names
 set -euo pipefail
@@ -25,6 +25,16 @@ ALL_DEMOS=(
     nbody_grav
     median5x5
     census_stereo
+    mandelbrot
+    cgh_hologram
+    simt_gpu
+    cfd_euler_weno5
+    fhp_lattice_gas
+    qstate_sim
+    hh_neurons
+    sudoku_solver
+    chess_movegen
+    snn_aer
 )
 
 usage() {
@@ -99,6 +109,88 @@ run_one() {
                 "$ROOT_DIR/benchmarks/census_stereo/tb_demo_stereo.sv" \
                 "$ROOT_DIR/benchmarks/census_stereo/census_stereo.sv"
             (cd "$DEMOS_DIR/census_stereo" && vvp -n "$TMP_DIR/demo_stereo.vvp")
+            ;;
+        mandelbrot)
+            mkdir -p "$DEMOS_DIR/mandelbrot"
+            iverilog -g2012 -o "$TMP_DIR/demo_mandel.vvp" \
+                "$ROOT_DIR/benchmarks/mandelbrot/tb_demo_mandelbrot.sv" \
+                "$ROOT_DIR/benchmarks/mandelbrot/mandelbrot.sv"
+            (cd "$DEMOS_DIR/mandelbrot" && seq 0 15 | xargs -P "$JOBS" -I{} vvp -n "$TMP_DIR/demo_mandel.vvp" +FRAME={} +N_FRAMES=16)
+            ;;
+        cgh_hologram)
+            mkdir -p "$DEMOS_DIR/cgh_hologram"
+            iverilog -g2012 -o "$TMP_DIR/demo_cgh.vvp" \
+                "$ROOT_DIR/benchmarks/cgh_hologram/tb_demo_hologram.sv" \
+                "$ROOT_DIR/benchmarks/cgh_hologram/cgh_hologram.sv"
+            (cd "$DEMOS_DIR/cgh_hologram" && vvp -n "$TMP_DIR/demo_cgh.vvp")
+            ;;
+        simt_gpu)
+            mkdir -p "$DEMOS_DIR/simt_gpu"
+            iverilog -g2012 -I "$ROOT_DIR/benchmarks/simt_gpu" -o "$TMP_DIR/demo_simt.vvp" \
+                "$ROOT_DIR/benchmarks/simt_gpu/tb_demo_shader.sv" \
+                "$ROOT_DIR/benchmarks/simt_gpu/simt_gpu.sv"
+            (cd "$DEMOS_DIR/simt_gpu" && seq 0 7 | xargs -P "$JOBS" -I{} vvp -n "$TMP_DIR/demo_simt.vvp" +FRAME={} +N_FRAMES=8)
+            ;;
+        cfd_euler_weno5)
+            mkdir -p "$DEMOS_DIR/cfd_euler_weno5"
+            iverilog -g2005 -o "$TMP_DIR/demo_cfd.vvp" \
+                "$ROOT_DIR/benchmarks/cfd_euler_weno5/tb_demo_cfd.v" \
+                "$ROOT_DIR/benchmarks/cfd_euler_weno5/cfd_euler_weno5.v"
+            (cd "$DEMOS_DIR/cfd_euler_weno5" && vvp -n "$TMP_DIR/demo_cfd.vvp")
+            ;;
+        fhp_lattice_gas)
+            mkdir -p "$DEMOS_DIR/fhp_lattice_gas"
+            iverilog -g2012 -o "$TMP_DIR/demo_fhp.vvp" \
+                "$ROOT_DIR/benchmarks/fhp_lattice_gas/tb_demo_windtunnel.sv" \
+                "$ROOT_DIR/benchmarks/fhp_lattice_gas/fhp_lattice_gas.sv"
+            (cd "$DEMOS_DIR/fhp_lattice_gas" && \
+                seq 0 15 | xargs -P "$JOBS" -I{} vvp -n "$TMP_DIR/demo_fhp.vvp" +FRAME={} +N_FRAMES=16 && \
+                { echo "frame,step,r,c,obs,p_mask"; for i in $(seq -w 0 15); do tail -n +2 "fhp_frame_${i}.csv"; done; } > fhp_frames.csv && \
+                rm -f fhp_frame_*.csv)
+            ;;
+        qstate_sim)
+            mkdir -p "$DEMOS_DIR/qstate_sim"
+            iverilog -g2012 -o "$TMP_DIR/demo_grover.vvp" \
+                "$ROOT_DIR/benchmarks/qstate_sim/qstate_sim.sv" \
+                "$ROOT_DIR/benchmarks/qstate_sim/tb_demo_grover.sv"
+            (cd "$DEMOS_DIR/qstate_sim" && vvp -n "$TMP_DIR/demo_grover.vvp")
+            ;;
+        hh_neurons)
+            mkdir -p "$DEMOS_DIR/hh_neurons"
+            # Minimal Icarus 13.0 enum-ternary cast shim on a temp copy (benchmark RTL untouched)
+            sed "s/st <= steps == 32'd1 ? S_IDLE : S_BEGIN;/st <= state_t'(steps == 32'd1 ? S_IDLE : S_BEGIN);/" \
+                "$ROOT_DIR/benchmarks/hh_neurons/hh_neurons.sv" > "$TMP_DIR/hh_neurons_iv13.sv"
+            iverilog -g2012 -o "$TMP_DIR/demo_hh.vvp" \
+                "$ROOT_DIR/benchmarks/hh_neurons/tb_demo_brainwave.sv" \
+                "$TMP_DIR/hh_neurons_iv13.sv"
+            (cd "$DEMOS_DIR/hh_neurons" && vvp -n "$TMP_DIR/demo_hh.vvp")
+            ;;
+        sudoku_solver)
+            mkdir -p "$DEMOS_DIR/sudoku_solver"
+            iverilog -g2005 -o "$TMP_DIR/demo_sudoku.vvp" \
+                "$ROOT_DIR/benchmarks/sudoku_solver/tb_demo_sudoku.v" \
+                "$ROOT_DIR/benchmarks/sudoku_solver/sudoku_solver.v"
+            (cd "$DEMOS_DIR/sudoku_solver" && vvp -n "$TMP_DIR/demo_sudoku.vvp")
+            ;;
+        chess_movegen)
+            mkdir -p "$DEMOS_DIR/chess_movegen"
+            # Minimal Icarus 13.0 enum-ternary cast shim on a temp copy (benchmark RTL untouched)
+            sed -E \
+                -e "s/st <= (\(!SPLIT && dep == 4'd1\) \? LEAF : SEL);/st <= state_t'(\1);/" \
+                -e "s/st <= (\(sp == 4'd0\) \? DONE : POP1);/st <= state_t'(\1);/" \
+                -e "s/st <= (\(stale & rest\) \? AN1 : SEL);/st <= state_t'(\1);/" \
+                "$ROOT_DIR/benchmarks/chess_movegen/chess_movegen.sv" > "$TMP_DIR/chess_movegen_iv13.sv"
+            iverilog -g2012 -o "$TMP_DIR/demo_chess.vvp" \
+                "$ROOT_DIR/benchmarks/chess_movegen/tb_demo_chess.sv" \
+                "$TMP_DIR/chess_movegen_iv13.sv"
+            (cd "$DEMOS_DIR/chess_movegen" && vvp -n "$TMP_DIR/demo_chess.vvp")
+            ;;
+        snn_aer)
+            mkdir -p "$DEMOS_DIR/snn_aer"
+            iverilog -g2005 -o "$TMP_DIR/demo_snn.vvp" \
+                "$ROOT_DIR/benchmarks/snn_aer/tb_demo_snn_edge.v" \
+                "$ROOT_DIR/benchmarks/snn_aer/snn_aer.v"
+            (cd "$DEMOS_DIR/snn_aer" && vvp -n "$TMP_DIR/demo_snn.vvp")
             ;;
         *)
             echo "Unknown demo: $name" >&2
